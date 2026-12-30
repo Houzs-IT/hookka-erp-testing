@@ -19,7 +19,9 @@ import { HEADER_ORDER_STANDS_SQL } from "../lib/do-header-order";
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
-import { busyReply, requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { busyReply, hasPermission, requireAnyRead, requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { CASE_FIELDS, CASE_ORDER_READ, caseOrder, caseOrderWithLines, caseQuery } from "../lib/case-source-order";
+import { mayUseServiceOrder, mayUseServiceOrders } from "../lib/service-order-access";
 import { archiveUnionSource } from "../lib/archive-union";
 import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
 import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite, denyForeignRecord, foreignRecordIds } from "../lib/customer-scope";
@@ -212,8 +214,11 @@ const app = new Hono<Env>();
 // so this filter is a no-op in single-tenant mode but enforces isolation
 // the moment a second tenant is seeded.
 app.get("/", async (c) => {
-  const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  // A service case picks the order it is about: number, customer and status, no price.
+  const forCase = c.req.query("fields") === CASE_FIELDS;
+  const denied = forCase ? await requireAnyRead(c, CASE_ORDER_READ) : await requirePermission(c, "sales-orders", "read");
+  if (forCase && denied) return denied;
+  if (denied && !(c.req.query("isServiceOrder") === "true" && (await mayUseServiceOrders(c, "read")))) return denied;
   const db = c.var.DB;
   // This list filters on is_stock, which a fresh DB may not have yet — no SO
   // write need ever have run here. Memoized per isolate, so only the first
@@ -221,7 +226,7 @@ app.get("/", async (c) => {
   await selfApplyForRead("sales-orders", () => ensurePendingMigrations(db)); // a READ: never 500 on it (BUG-2026-11-21)
   const pageParam = c.req.query("page");
   const limitParam = c.req.query("limit");
-  const paginate = pageParam !== undefined || limitParam !== undefined;
+  const paginate = forCase || pageParam !== undefined || limitParam !== undefined;
   const includeArchive = c.req.query("includeArchive") === "true";
   // 0134 — Service Order vs Sales Order filter.
   //
@@ -237,7 +242,7 @@ app.get("/", async (c) => {
   // cache is bypassed whenever the filter is anything other than the
   // default (false) so we don't end up serving a service-orders list out
   // of the normal SO cache key.
-  const isServiceOrderParam = c.req.query("isServiceOrder");
+  const isServiceOrderParam = forCase ? "false" : c.req.query("isServiceOrder");
   const serviceOrderFilter: "true" | "false" | "all" =
     isServiceOrderParam === "true"
       ? "true"
@@ -694,12 +699,13 @@ app.get("/", async (c) => {
 
   const page = Math.max(1, parseInt(pageParam ?? "1", 10) || 1);
   const rawLimit = parseInt(limitParam ?? "50", 10) || 50;
-  const limit = Math.min(500, Math.max(1, rawLimit));
+  const limit = Math.min(forCase ? 50 : 500, Math.max(1, rawLimit));
   const offset = (page - 1) * limit;
 
-  const filter = await soListFilter((k) => c.req.query(k), itemsSourceSql, (period) => lateOrderIds(c, period));
+  const ask = caseQuery(forCase, (k) => c.req.query(k));
+  const filter = await soListFilter(ask, itemsSourceSql, (period) => lateOrderIds(c, period));
   if (!filter.ok) return c.json({ success: false, error: filter.error }, 400);
-  const orderBy = soListOrder(c.req.query("sort"));
+  const orderBy = soListOrder(ask("sort"));
   if (!orderBy) return c.json({ success: false, error: "sort must be expectedDD, orderDate, customer or amount, then :asc or :desc" }, 400);
 
   // Narrow the PAGE and the COUNT with the same predicate. The response filter
@@ -732,6 +738,7 @@ app.get("/", async (c) => {
   ]);
   const total = countRes?.n ?? 0;
   const soRows = pageRes.results ?? [];
+  if (forCase) return c.json({ success: true, data: soRows.map((s) => caseOrder(rowToSOList(s, []))), page, limit, total });
 
   let items: SalesOrderItemRow[] = [];
   if (soRows.length > 0) {
@@ -1038,7 +1045,7 @@ app.get("/status-changes", async (c) => {
 app.get("/stats", async (c) => {
   // The Sales dashboard tab shows these figures to a tab-limited role.
   const denied = await requireReadOrDashboardTab(c, "sales-orders", "sales");
-  if (denied) return denied;
+  if (denied && !(c.req.query("isServiceOrder") === "true" && (await mayUseServiceOrders(c, "read")))) return denied;
   const orgId = getOrgId(c);
   // Reads is_stock — ensure it exists on this DB first, same as GET / above.
   await selfApplyForRead("sales-orders", () => ensurePendingMigrations(c.var.DB)); // a READ (BUG-2026-11-21)
@@ -1350,7 +1357,7 @@ app.get("/late-to-customer", async (c) => {
 // ---------------------------------------------------------------------------
 app.get("/empty-wip", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrders(c, "read"))) return denied;
   const codes = (c.req.query("productCodes") ?? "").split(",");
   const data = await findEmptyWipProducts(c.var.DB, codes);
   return c.json({ success: true, data });
@@ -1378,7 +1385,7 @@ app.get("/empty-wip", async (c) => {
 // ---------------------------------------------------------------------------
 app.get("/repair-components", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrders(c, "read"))) return denied;
   const productCode = (c.req.query("productCode") ?? "").trim();
   if (!productCode) {
     return c.json({ success: false, error: "productCode is required" }, 400);
@@ -1489,7 +1496,7 @@ async function missingHubError(
 
 app.get("/:id/edit-eligibility", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "read"))) return denied;
   const id = c.req.param("id");
   // Read right after a cancel, release or edit to decide the page's buttons.
   const fresh = freshReads(c.var.DB);
@@ -1840,7 +1847,7 @@ app.post("/:id/override-edit-lock", async (c) => {
 app.post("/", async (c) => {
   // RBAC gate (P3.3) — only roles with sales-orders:create may create SOs.
   const denied = await requirePermission(c, "sales-orders", "create");
-  if (denied) return denied;
+  if (denied && !((await c.req.json().catch(() => null))?.isServiceOrder === true && (await mayUseServiceOrders(c, "create")))) return denied;
   await ensurePendingMigrations(c.var.DB);
 
   // Sprint 3 #4 — idempotency. If the client sends an `Idempotency-Key`
@@ -2607,7 +2614,7 @@ app.post("/:id/confirm", async (c) => {
   // Reuses the dedicated confirm action so a "create-only" role can be
   // configured separately from "create + confirm".
   const denied = await requirePermission(c, "sales-orders", "confirm");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "confirm"))) return denied;
 
   // Sprint 3 #4 — idempotency. Confirm is mutating (writes
   // production_orders, cascades job_cards). Wrap so a duplicate retry
@@ -3055,8 +3062,18 @@ app.get("/:ref/footprint", async (c) => {
 });
 
 app.get("/:id", async (c) => {
+  if (c.req.query("fields") === CASE_FIELDS) {
+    const refused = await requireAnyRead(c, CASE_ORDER_READ);
+    if (refused) return refused;
+    const [order, lines] = await Promise.all([
+      c.var.DB.prepare("SELECT * FROM sales_orders WHERE id = ?").bind(c.req.param("id")).first<SalesOrderRow>(),
+      c.var.DB.prepare("SELECT * FROM sales_order_items WHERE salesOrderId = ?").bind(c.req.param("id")).all<SalesOrderItemRow>(),
+    ]);
+    if (!order) return c.json({ success: false, error: "Order not found" }, 404);
+    return c.json({ success: true, data: caseOrderWithLines(rowToSOList(order, lines.results ?? [])) });
+  }
   const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "read"))) return denied;
   let id = c.req.param("id");
   // Doc-chain callers (the DO / Invoice relationship graph, incl. consolidated
   // DOs that carry no salesOrderId) may anchor on the SO NUMBER rather than its
@@ -3265,7 +3282,10 @@ app.get("/:id", async (c) => {
       paidAmount: number | null;
       paymentDate: string | null;
     }>();
-  const linkedInvoices = (invRes.results ?? []).map((i) => ({
+  // Opened on service-orders alone (`denied`): invoice and payment money needs its own right.
+  const mayInvoices = !denied || (await hasPermission(c, "invoices", "read"));
+  const mayPayments = !denied || (await hasPermission(c, "payments", "read"));
+  const linkedInvoices = (mayInvoices ? (invRes.results ?? []) : []).map((i) => ({
     id: i.id,
     invoiceNo: i.invoiceNo ?? "",
     status: i.status ?? "",
@@ -3284,7 +3304,7 @@ app.get("/:id", async (c) => {
     status: string;
   }> = [];
   const invIds = linkedInvoices.map((i) => i.id);
-  if (invIds.length > 0) {
+  if (mayPayments && invIds.length > 0) {
     const payRes = await c.var.DB.prepare(
       `SELECT DISTINCT id, receiptNumber, date, amount, status
          FROM payment_records
@@ -3409,7 +3429,7 @@ app.get("/:id", async (c) => {
 // ---------------------------------------------------------------------------
 app.put("/:id", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   // Self-applying columns (incl. 0160 repairScope) — PUT replaces items via
   // DELETE+INSERT, so the column must exist before the INSERT runs on a
   // fresh isolate that never served a POST.
@@ -3439,6 +3459,8 @@ app.put("/:id", async (c) => {
     let deadStockTaken = 0;
     const lockMsg = await checkSalesOrderLocked(fresh, id);
     const body = await c.req.json();
+    // Only a sales-orders role may turn a service order into a normal one.
+    if (denied && (body?.isServiceOrder ?? true) !== true) return denied;
     // BUG-2026-12-01-656 (mobile QA polish 7): the status history names the signed-in user. Screens
     // sent changedBy "Admin" (desktop bulk confirm) or nothing, so the timeline said "by Admin".
     if (body && typeof body === "object") body.changedBy = await actorName(c, body.changedBy);
@@ -3582,6 +3604,13 @@ app.put("/:id", async (c) => {
       isDraftToConfirmed =
         (existing.status === "DRAFT" || existing.status === "PENDING") &&
         (newStatus === "CONFIRMED" || newStatus === "IN_PRODUCTION");
+      // Service order accounts need `confirm` here too, as on POST /:id/confirm. An order
+      // cancelled as a draft was never confirmed; bringing it back with lines starts production.
+      const before = existing.status === "CANCELLED"
+        ? existing.preCancelStatus ?? existing.pre_cancel_status ?? "DRAFT"
+        : existing.status;
+      if (denied && (before === "DRAFT" || before === "PENDING") && newStatus !== "CANCELLED" &&
+        !(await mayUseServiceOrders(c, "confirm"))) return denied;
 
       // ON HOLD reason gate (0185). Putting an order on hold REQUIRES a
       // non-empty reason — the FE hold modal enforces this too; this is the
@@ -4866,7 +4895,7 @@ app.put("/:id", async (c) => {
 // ---------------------------------------------------------------------------
 app.patch("/:id/hub", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   const idParam = c.req.param("id");
   try {
     const body = await c.req.json().catch(() => ({}));
@@ -5558,7 +5587,7 @@ app.patch("/:id/hub", async (c) => {
 // ---------------------------------------------------------------------------
 app.patch("/:id/customer", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   if (isCustomerScoped(c)) {
     return c.json({ success: false, error: "Forbidden" }, 403);
   }
@@ -6112,7 +6141,7 @@ async function soDatesLockReason(db: D1Database, soId: string, status: string): 
 
 app.patch("/:id/dates", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   if (isCustomerScoped(c)) {
     return c.json({ success: false, error: "Forbidden" }, 403);
   }
@@ -6236,7 +6265,7 @@ app.patch("/:id/dates", async (c) => {
 // ---------------------------------------------------------------------------
 app.patch("/:id/fabric", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   if (isCustomerScoped(c)) {
     return c.json({ success: false, error: "Forbidden" }, 403);
   }
@@ -6415,7 +6444,7 @@ app.patch("/:id/fabric", async (c) => {
 // ---------------------------------------------------------------------------
 app.patch("/:id/prices", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   if (isCustomerScoped(c)) {
     return c.json({ success: false, error: "Forbidden" }, 403);
   }
@@ -6490,7 +6519,7 @@ app.patch("/:id/prices", async (c) => {
 // ---------------------------------------------------------------------------
 app.delete("/:id", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "delete");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "delete"))) return denied;
   const id = c.req.param("id");
   const existing = await c.var.DB.prepare(
     "SELECT id, companySOId, status FROM sales_orders WHERE id = ?",
@@ -6596,7 +6625,7 @@ app.delete("/:id", async (c) => {
 // ---------------------------------------------------------------------------
 app.post("/copy-for-service-order", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "create");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrders(c, "create"))) return denied;
   try {
     const body = await c.req.json();
     const sourceType: string =
