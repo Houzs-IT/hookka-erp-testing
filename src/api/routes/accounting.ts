@@ -11456,7 +11456,7 @@ async function loadCashflowForecast(
       const acct = resolveAcct(f.accountCode);
       const lender = f.lender || "lender";
       for (const d of f.draws)
-        out.push({ kind: "tf", partyId: acct, partyName: lender, no: d.paidSupplier ? `${d.drawSourceId} · ${d.paidSupplier}` : d.drawSourceId, date: d.dueDate, sen: d.outstandingSen, accountCode: acct, label: `Repaid to ${lender}`, ...(d.drawDate ? { drawnOn: d.drawDate } : {}) });
+        out.push({ kind: "tf", partyId: acct, partyName: lender, no: d.paidSupplier ? `${d.drawNo ?? d.drawSourceId} · ${d.paidSupplier}` : d.drawNo ?? d.drawSourceId, date: d.dueDate, sen: d.outstandingSen, accountCode: acct, label: `Repaid to ${lender}`, ...(d.drawDate ? { drawnOn: d.drawDate } : {}) });
       // Repaid but not yet allocated to a draw: a credit on the facility.
       if (f.unallocatedSen < 0) out.push({ kind: "tf", partyId: acct, partyName: lender, no: "unallocated repayment", date: "", sen: f.unallocatedSen, accountCode: acct });
     }
@@ -13428,7 +13428,7 @@ async function pvOpenBillsFor(
       const bills: PvOpenBill[] = open.map((d) => {
         const rsv = reserved.get(`TF|${d.drawSourceId}`);
         return {
-          docKind: "TF", id: d.drawSourceId, no: d.drawSourceId, ref: forBy.get(d.drawSourceId) ?? "",
+          docKind: "TF", id: d.drawSourceId, no: d.drawNo ?? d.drawSourceId, ref: forBy.get(d.drawSourceId) ?? "",
           date: d.drawDate, dueDate: d.dueDate || null,
           totalSen: d.amountSen, paidSen: d.repaidSen, outstandingSen: d.outstandingSen,
           reservedSen: rsv?.sen ?? 0, reservedBy: rsv?.vouchers ?? [], availableSen: Math.max(0, d.outstandingSen - (rsv?.sen ?? 0)),

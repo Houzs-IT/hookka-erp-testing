@@ -27,6 +27,7 @@ function db({ billed = 10, returns = [] } = {}) {
           if (/WHERE purchase_invoice_item_id = \?$/.test(sql)) return total(returns.filter((r) => r.line === a[0]));
           throw new Error("unexpected: " + sql);
         },
+        all: async () => ({ results: [] }), // no draft invoice in the way
       }),
     }),
   };

@@ -14,6 +14,8 @@ export type TfDrawMeta = { drawSourceId: string; drawDate: string; dueDate: stri
 export type TfAlloc = { repayPaymentNo: string; drawSourceId: string; amountSen: number };
 export type TfDraw = {
   drawSourceId: string;
+  /** The drawing document's number, for people. Filled by the loaders; the source id of a voucher is internal. */
+  drawNo?: string;
   drawDate: string;
   dueDate: string;
   /** Ledger family net for this draw INCLUDING interest and bank-charge legs. */

@@ -95,8 +95,9 @@ export default function PurchaseReturnsPage() {
   const confirmStock = async (r: PurchaseReturn) => {
     if (!(await confirm({ title: "Confirm purchase return", danger: true, confirmLabel: "Remove from stock", message: `Confirm ${r.returnNo} and REMOVE the returned goods from stock?\n\nThis reverses inventory (FIFO). The supplier Debit Note is the next step.` }))) return;
     const res = await fetch(`/api/purchase-returns/${r.id}/confirm`, { method: "POST" });
-    const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+    const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: { stockNote?: string } };
     if (!res.ok || !j.success) { window.alert(serverWords(j.error, res.status, "Confirm failed")); return; }
+    if (j.data?.stockNote) window.alert(j.data.stockNote);
     await reload();
   };
 

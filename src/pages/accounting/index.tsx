@@ -5725,9 +5725,9 @@ function APTab({ apData }: { apData: APAgingEntry[]; onRefresh: () => void }) {
       const row: AgingListRow = {
         key: `f:${d.drawSourceId}`, kind: "tf", name: src.lenderName, code: src.accountCode,
         // The interest and charges are in the row's detail (›), not this line.
-        sub: [d.drawSourceId, d.paidSupplier, `drawn ${formatDateDMY(d.drawDate)}`].filter(Boolean).join(" · "),
+        sub: [d.drawNo ?? d.drawSourceId, d.paidSupplier, `drawn ${formatDateDMY(d.drawDate)}`].filter(Boolean).join(" · "),
         currentSen: 0, days30Sen: 0, days60Sen: 0, days90Sen: 0, over90Sen: 0,
-        docs: [{ no: d.drawSourceId, date: d.drawDate, mo, amountSen: d.outstandingSen, due: d.dueDate }],
+        docs: [{ no: d.drawNo ?? d.drawSourceId, date: d.drawDate, mo, amountSen: d.outstandingSen, due: d.dueDate }],
         nextDue: d.dueDate,
       };
       row[AGING_KEYS[mo]] = d.outstandingSen;

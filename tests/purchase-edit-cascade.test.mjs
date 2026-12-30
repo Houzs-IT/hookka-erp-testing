@@ -339,10 +339,10 @@ function makeDb() {
     if (/FROM purchase_invoices WHERE id = \?/i.test(sql)) {
       return tables.purchase_invoices.filter((r) => String(r.id) === String(binds[0]));
     }
-    if (/SELECT piNo AS "no" FROM purchase_invoices WHERE status != 'CANCELLED' AND \(grn_id = \?/i.test(sql)) {
+    if (/SELECT piNo AS "no", status AS "status" FROM purchase_invoices WHERE status != 'CANCELLED' AND \(grn_id = \?/i.test(sql)) {
       return tables.purchase_invoices
         .filter((r) => String(getCol(r, "grn_id")) === String(binds[0]) && r.status !== "CANCELLED")
-        .map((r) => ({ no: r.piNo }));
+        .map((r) => ({ no: r.piNo, status: r.status }));
     }
     if (/SELECT grn_item_id, qty FROM purchase_invoice_items WHERE pi_id = \?/i.test(sql)) {
       return tables.purchase_invoice_items

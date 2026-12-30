@@ -410,9 +410,9 @@ export async function validateTfRepayment(
     const paySen = Math.round(Number(a.paySen) || 0);
     if (!drawSourceId || paySen === 0) continue;
     const d = byId.get(drawSourceId);
-    if (!d) return { ok: false, error: `Unknown draw ${drawSourceId}` };
+    if (!d) return { ok: false, error: "One of the picked drawdowns is no longer open. Reload the page and pick again." };
     const chk = clampRepayAlloc(d.outstandingSen, paySen);
-    if (!chk.ok) return { ok: false, error: `${drawSourceId}: ${chk.error}` };
+    if (!chk.ok) return { ok: false, error: `${d.drawNo ?? drawSourceId}: ${chk.error}` };
     allocations.push({ drawSourceId, paySen });
     totalSen += paySen;
   }
@@ -515,11 +515,10 @@ export async function buildSupplierPaymentCreate(
     )
       .bind(piId)
       .first<PiRow>();
-    if (
-      !pi ||
-      (pi.status !== "CONFIRMED" && pi.status !== "APPROVED" && pi.status !== "PARTIAL_PAID")
-    ) {
-      return { ok: false, error: `PI ${piId} not found or not in a payable status (APPROVED / PARTIAL_PAID)` };
+    if (!pi) return { ok: false, error: "One of the picked invoices is no longer in the ERP. Reload the page and pick again." };
+    if (pi.status !== "CONFIRMED" && pi.status !== "APPROVED" && pi.status !== "PARTIAL_PAID") {
+      const state = String(pi.status ?? "").toLowerCase().replace("_", " ");
+      return { ok: false, error: `Invoice ${pi.piNo ?? pi.pi_no} cannot be paid because it is ${state}. Reload the page and pick the invoices again.` };
     }
     // A PV-road allocation must be this supplier's — the immediate route's
     // dialog only ever lists the picked supplier's PIs, so this is a no-op
