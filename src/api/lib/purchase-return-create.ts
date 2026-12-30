@@ -21,6 +21,8 @@ import { nextMonthlyNumber } from "./monthly-number";
 import { claimAgainst, inOneTransaction, invoiceToClaimFrom, loadChargedGoods, loadInvoicePosting, loadReturnedGoods, lockInvoices, lockReceiptLines, returnedGoods, returnRowGoods, roundReturnQty } from "./purchase-return-claim";
 import { checkUnlinkedReturns } from "./purchase-return-unlinked";
 import { piReturnBlockedError } from "../../lib/purchase-edit-rules";
+import { sameUom } from "../../lib/material-variants";
+import { draftHold } from "./pi-draft-holds";
 
 export type PRCreateItem = {
   purchaseInvoiceItemId?: string;
@@ -225,7 +227,7 @@ export async function applyPurchaseReturnStockOut(
   db: D1Database,
   returnId: string,
   orgId: string | null,
-): Promise<{ ok: boolean; error?: string; reversedItems?: number }> {
+): Promise<{ ok: boolean; error?: string; reversedItems?: number; stockNote?: string }> {
   return withOpenReturn(db, returnId, orgId, "already processed — stock reverses only once", (tx) => stockOut(tx, returnId, orgId));
 }
 
@@ -275,7 +277,26 @@ export async function deleteOpenPurchaseReturn(
   });
 }
 
-async function stockOut(db: D1Database, returnId: string, orgId: string | null): Promise<{ ok: true; reversedItems: number }> {
+/** The unit an invoice bills a return line in, when that is not its order's unit; null otherwise. */
+async function billedUnit(db: D1Database, returnId: string, piItemId: string, materialCode: string): Promise<string | null> {
+  // An edit of the invoice gives its lines new ids, so the material is the fallback.
+  const rows =
+    (
+      await db
+        .prepare(
+          `SELECT pii.id AS "id", pii.uom AS "uom" FROM purchase_invoice_items pii
+             JOIN purchase_returns pr ON pr.purchase_invoice_id = pii.pi_id
+            WHERE pr.id = ? AND (pii.id = ? OR pii.material_code = ?)`,
+        )
+        .bind(returnId, piItemId, materialCode)
+        .all<{ id: string; uom: string | null }>()
+    ).results ?? [];
+  const own = rows.find((r) => String(r.id) === piItemId);
+  if (own) return own.uom || null;
+  return rows.length > 0 && rows.every((r) => r.uom) ? rows[0].uom : null;
+}
+
+async function stockOut(db: D1Database, returnId: string, orgId: string | null): Promise<{ ok: true; reversedItems: number; stockNote?: string }> {
   const itemsRes = await db
     .prepare("SELECT * FROM purchase_return_items WHERE purchase_return_id = ?")
     .bind(returnId)
@@ -286,16 +307,33 @@ async function stockOut(db: D1Database, returnId: string, orgId: string | null):
   const stmts: D1PreparedStatement[] = [];
   let ledgerN = 0;
   let reversedItems = 0;
+  // Lines whose goods stay in the stock figures, each with why.
+  const notMoved: string[] = [];
   for (const it of items) {
     const materialCode = String((it.material_code ?? it.materialCode) ?? "").trim();
     const qty = Number(it.quantity ?? 0);
-    if (!materialCode || !(qty > 0)) continue;
+    if (!(qty > 0)) continue;
+    const name = String((it.material_name ?? it.materialName) || materialCode || "a line");
+    if (!materialCode) {
+      notMoved.push(`"${name}": it has no material code`);
+      continue;
+    }
     // Item codes are not unique across orgs (the unique index is dropped in raw-materials.ts), so scope by org.
     const rm = await db
-      .prepare("SELECT id FROM raw_materials WHERE itemCode = ? AND orgId = ? LIMIT 1")
+      .prepare(`SELECT id, baseUOM AS "baseUOM" FROM raw_materials WHERE itemCode = ? AND orgId = ? LIMIT 1`)
       .bind(materialCode, orgId)
-      .first<{ id: string }>();
-    if (!rm) continue; // unresolvable material — skip (never guess which stock to move)
+      .first<{ id: string; baseUOM: string | null }>();
+    if (!rm) {
+      // Never guess which stock to move.
+      notMoved.push(`"${name}": ${materialCode} is not in the raw material list`);
+      continue;
+    }
+    // As on the way in: metres move stock only when the stock is kept in metres.
+    const unit = await billedUnit(db, returnId, String((it.purchase_invoice_item_id ?? it.purchaseInvoiceItemId) ?? ""), materialCode);
+    if (unit && !sameUom(unit, rm.baseUOM ?? "")) {
+      notMoved.push(`"${name}": it was billed in ${unit} but its stock is kept in ${rm.baseUOM}`);
+      continue;
+    }
 
     // FIFO plan: oldest batches first, same as consumption.
     const batchesRes = await db
@@ -357,7 +395,9 @@ async function stockOut(db: D1Database, returnId: string, orgId: string | null):
     db.prepare("UPDATE purchase_returns SET status = 'STOCK_OUT', updated_at = ? WHERE id = ?").bind(now, returnId),
   );
   await db.batch(stmts);
-  return { ok: true, reversedItems };
+  if (notMoved.length === 0) return { ok: true, reversedItems };
+  const stockNote = `Stock was not changed for ${notMoved.join("; ")}. If these goods are counted in stock, correct the count under Stock Adjustments.`;
+  return { ok: true, reversedItems, stockNote };
 }
 
 // ---------------------------------------------------------------------------
@@ -566,7 +606,9 @@ export async function checkPurchaseReturnQty(
         .first<{ qty: number | null }>();
       const cap = roundReturnQty(src.cap);
       const already = roundReturnQty(prior?.qty);
-      if (roundReturnQty(already + qty) > cap) return overCap(name, qty, label, cap, already);
+      if (roundReturnQty(already + qty) <= cap) continue;
+      const hold = priorFilter ? await draftHold(db, { grnItemIds: [id] }, null) : "";
+      return overCap(name, qty, label, cap, already) + hold;
     }
   }
   for (const [grnItemId, { qty, name }] of sum("grnItemId", [...billed])) {

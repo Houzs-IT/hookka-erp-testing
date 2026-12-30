@@ -27,6 +27,7 @@ import { formatDateDMY } from "@/lib/utils";
 
 export type TfDrawRow = {
   drawSourceId: string;
+  drawNo?: string;
   drawDate: string;
   dueDate: string;
   amountSen: number;
@@ -152,7 +153,7 @@ export function TfDrawDetail({ d, editable, onSaved }: { d: TfDrawRow; editable:
           <dt className={termCls}>Paid to</dt>
           <dd className="font-medium text-[#1F1D1B]">{d.paidSupplier || "-"}</dd>
           <dt className={termCls}>Drawn</dt>
-          <dd className="tabular-nums">{d.drawDate ? formatDateDMY(d.drawDate) : "-"}<span className="text-[#9CA3AF]"> · {d.drawSourceId}</span></dd>
+          <dd className="tabular-nums">{d.drawDate ? formatDateDMY(d.drawDate) : "-"}<span className="text-[#9CA3AF]"> · {d.drawNo ?? d.drawSourceId}</span></dd>
           <dt className={termCls}>Due date</dt>
           <dd>
             {editable ? (
@@ -250,7 +251,7 @@ export function TfRepaidRows({ draws, colSpan, editable, onSaved }: { draws: TfR
                   {isOpen ? <ChevronDown className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6B5C32]" /> : <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6B5C32]" />}
                   <span className="font-medium">
                     {d.lenderName}
-                    <span className="block text-[11px] font-normal">{[d.drawSourceId, d.paidSupplier, `drawn ${formatDateDMY(d.drawDate)}`].filter(Boolean).join(" · ")}</span>
+                    <span className="block text-[11px] font-normal">{[d.drawNo ?? d.drawSourceId, d.paidSupplier, `drawn ${formatDateDMY(d.drawDate)}`].filter(Boolean).join(" · ")}</span>
                   </span>
                 </button>
               </td>

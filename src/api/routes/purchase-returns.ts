@@ -237,7 +237,7 @@ app.post("/:id/confirm", async (c) => {
     return c.json({ success: false, error: result.error || "confirm failed" }, code);
   }
   await emitAudit(c, { resource: "purchase-returns", resourceId: id, action: "confirm", before: { status: "OPEN" }, after: { status: "STOCK_OUT", reversedItems: result.reversedItems } });
-  return c.json({ success: true, data: { id, status: "STOCK_OUT", reversedItems: result.reversedItems } });
+  return c.json({ success: true, data: { id, status: "STOCK_OUT", reversedItems: result.reversedItems, stockNote: result.stockNote } });
 });
 
 // POST /api/purchase-returns/:id/issue-dn — slice 3: issue the supplier Debit

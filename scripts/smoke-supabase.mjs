@@ -1,6 +1,6 @@
 // One-shot connection smoke test for Supabase Transaction pooler.
 // Reads .dev.vars (simple KEY=VALUE) to avoid adding dotenv dep.
-// Usage: node scripts/test-supabase.mjs
+// Usage: node scripts/smoke-supabase.mjs
 import fs from 'node:fs'
 import postgres from 'postgres'
 

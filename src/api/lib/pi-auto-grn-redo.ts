@@ -5,6 +5,7 @@
 // cancel pass (live return, used stock, another bill, closed PO).
 import { autoGrnIdForPi, dryPlanPiAutoGrn, type AutoGrnPiLine } from "./pi-auto-grn";
 import { resolvePiLineUoms } from "./pi-line-uom";
+import { sameUom } from "../../lib/material-variants";
 import {
   buildGrnLotReversal,
   buildPoReceivedDecrements,
@@ -28,6 +29,8 @@ export type OldPiLine = {
   qty?: number | string | null;
   poQty?: number | string | null;
   po_qty?: number | string | null;
+  materialCode?: string | null;
+  material_code?: string | null;
 };
 
 const RECEIVING = new Set<string>(RECEIVING_PO_STATUSES);
@@ -76,6 +79,32 @@ export function giveBackFor(
 }
 
 /**
+ * A line billed in another unit (metres for rolls) keeps no link to its receipt line, so nothing posts it again when
+ * that unit is taken off. The same rule as the other way round: stock is only in the unit it is kept in.
+ */
+async function unitHeldByStock(db: D1Database, piId: string, rows: AutoGrnPiLine[], oldLines: readonly OldPiLine[]): Promise<string | null> {
+  const poItem = (l: OldPiLine | AutoGrnPiLine): string => String(("po_item_id" in l ? l.po_item_id : null) ?? l.poItemId ?? "");
+  for (const old of oldLines) {
+    if (!old.uom) continue;
+    const now = rows.filter((r) => String(r.poItemId ?? "") === poItem(old));
+    if (now.length === 0 || now.some((r) => r.uom && sameUom(r.uom, old.uom!))) continue;
+    const code = old.materialCode ?? old.material_code ?? "";
+    const held = await db
+      .prepare(
+        `SELECT rm.baseUOM AS "baseUOM" FROM grn_items gi
+           JOIN raw_materials rm ON rm.itemCode = ?
+          WHERE gi.grnId = ? AND gi.po_item_id = ? LIMIT 1`,
+      )
+      .bind(code, autoGrnIdForPi(piId), poItem(old))
+      .first<{ baseUOM: string | null }>();
+    if (held && sameUom(old.uom, held.baseUOM ?? "")) {
+      return `"${code}": ${Number(old.qty)} ${old.uom} from this invoice are already in stock in ${old.uom}, so the unit of this line stays ${old.uom} and nothing was saved. To correct the stock, make a purchase return or a stock adjustment.`;
+    }
+  }
+  return null;
+}
+
+/**
  * Resolves the units of an invoice's lines and, when a unit changes on a line
  * the own stock-in received, returns the statements that take that receipt back.
  * The caller batches them before its save and re-posts the receipt after it.
@@ -92,6 +121,10 @@ export async function resolveUomsWithAutoReceipt(
   const onReceipt = rows.filter((r) => r.grnItemId && autoIds.has(r.grnItemId));
   const uoms = await resolvePiLineUoms(db, rows, new Set(onReceipt.map((r) => String(r.grnItemId))));
   if (!uoms.ok) return { ok: false, status: 400, error: uoms.error };
+  if (autoIds.size > 0) {
+    const stuck = await unitHeldByStock(db, piId, rows, oldLines);
+    if (stuck) return fail(stuck);
+  }
   // A receipt line keeps no unit of its own, so a unit on one is a change.
   if (!onReceipt.some((r) => r.uom)) return { ok: true, undo: null };
 

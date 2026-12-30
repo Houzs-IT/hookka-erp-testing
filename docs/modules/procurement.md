@@ -98,15 +98,15 @@ Owns the buy-side document chain: **Purchase Orders** (PO) → **Goods Receipt N
 | `app.put("/:id")` (PO edit) | `src/api/routes/purchase-orders.ts:885` | PO edit + status lifecycle |
 | `ensurePendingMigrations` (PO) | `src/api/routes/purchase-orders.ts:1271` | Runtime column self-apply |
 | `buildGRNStockStatements` | `src/api/routes/grn.ts:654` | Stock + cost_ledger statements for the post's own batch (T-006 R3) |
-| `buildPoReceiptStatements` | `src/api/routes/grn.ts:1137` | Guarded PO counter bump + PO status → RECEIVED/PARTIAL_RECEIVED, in the post's batch |
+| `buildPoReceiptStatements` | `src/api/routes/grn.ts:1153` | Guarded PO counter bump + PO status → RECEIVED/PARTIAL_RECEIVED, in the post's batch |
 | `buildPostedGRNStockAdjustment` | `src/api/routes/grn.ts:806` | Compensating DELTA for POSTED-line edit |
 | `poCounterIncrements` | `src/api/routes/grn.ts:950` | PO line receivedQty += qty with the 110% ceiling in the UPDATE (T-006 R2) |
-| `restorePOReceivedQtyForGRN` | `src/api/routes/grn.ts:1421` | Un-post/cancel/delete: give back PO qty |
+| `restorePOReceivedQtyForGRN` | `src/api/routes/grn.ts:1437` | Un-post/cancel/delete: give back PO qty |
 | `resolveRmForGRNItem` | `src/api/routes/grn.ts:591` | Resolve GRN line → raw_material |
-| `app.post("/")` (GRN create) | `src/api/routes/grn.ts:1611` | GRN create; status derived from arrival |
-| `app.put("/:id/arrival")` | `src/api/routes/grn.ts:2686` | Arrival state transition (gate) |
-| `app.post("/")` (PI create) | `src/api/routes/purchase-invoices.ts:1715` | PI create + convert-chain + GL post |
-| `app.put("/:id")` (PI edit) | `src/api/routes/purchase-invoices.ts:2612` | PI edit (DRAFT/CONFIRMED/legacy APPROVED) + GL correction |
+| `app.post("/")` (GRN create) | `src/api/routes/grn.ts:1627` | GRN create; status derived from arrival |
+| `app.put("/:id/arrival")` | `src/api/routes/grn.ts:2703` | Arrival state transition (gate) |
+| `app.post("/")` (PI create) | `src/api/routes/purchase-invoices.ts:1727` | PI create + convert-chain + GL post |
+| `app.put("/:id")` (PI edit) | `src/api/routes/purchase-invoices.ts:2625` | PI edit (DRAFT/CONFIRMED/legacy APPROVED) + GL correction |
 | `checkInvoicedQtyCeilingAfterEdit` | `src/api/routes/purchase-invoices.ts:947` | Ceiling on re-synced invoiced_qty |
 | `mapPurchaseLinesToAccounts` | `src/api/routes/purchase-invoices.ts:221` | PI lines → GL account buckets |
 | `autoReceivePiStock` | `src/api/lib/pi-auto-grn.ts:410` | PI confirm → system GRN → stock in |
@@ -144,6 +144,8 @@ Owns the buy-side document chain: **Purchase Orders** (PO) → **Goods Receipt N
 - **An order is billed once, for goods that are in** (BUG-2026-12-30-075905, -075907, -075908, -075909). `checkOrdersNotOverbilled` looks again at what the order allows (`poInvoiceCeiling`: ordered, or received when that is more) inside the save at confirm, create as CONFIRMED, restore and an edit of a confirmed PI. Its lock is per order, after the receipt lines and before the ledger. Restore needs every linked receipt still posted (`checkReceiptsPosted`). `autoReceivePiStock` holds the invoice row, links again, and moves `updated_at`. A save that throws `InvoiceRefused` in its transaction saves nothing and answers 409 with that text. `grns.posted_at` is when goods came in, for items without a stock lot. Tests: `tests/pg/purchase-invoice-order-limits.test.mjs`.
 - **After an over-receipt, an edit or a return** (BUG-2026-12-30-091515, -091516, -091517, -091518). When `checkPoRemaining` is about to refuse, `returnedStillBilled` adds back goods that went back but are still billed, so the invoice stays correctable; a new bill gets no more room. `receiveOnce` splits an invoice line received over several receipt lines. An edit of a confirmed PI links what it adds to receipts (`linkAddedLines`) and refuses raw materials no receipt holds. Write `grn_items.invoiced_qty` only through `billReceiptLine`, and compare quantities after `roundQty` (`convert-chain.ts`). Tests: `tests/pg/purchase-invoice-over-receipt.test.mjs`.
 - **Issued supplier debit notes come off open bills** (BUG-2026-12-30-060104) in `/ap-control`, `/aging`, `/ap-reconciliation`, the payments board and `rebuildApCounterSen`, all through `loadIssuedSupplierNotes` (`accounting.ts`).
+- **A refusal names what is in the way** (BUG-2026-12-30-112645, -112646). A draft holds quantity until it is deleted: add `draftHold` (`pi-draft-holds.ts`) to a refusal that a billed quantity causes. A confirmed invoice already refused as stored says to void it and bill again (`voidAndBillAgain`).
+- **Stock is only in the unit it is kept in, both ways** (BUG-2026-12-30-112648, -112649). Metres stocked by an invoice's own stock-in can't be relabelled rolls (`unitHeldByStock`, `pi-auto-grn-redo.ts`). A return line billed in another unit, or with no listed material code, moves no stock; confirm answers `stockNote` and the screen shows it. Tests: `tests/pg/purchase-follow-ups.test.mjs`.
 
 ## Common tasks (mini-playbook)
 - **Add a field to a PO/GRN/PI** → snake_case column + runtime `ALTER … ADD COLUMN IF NOT EXISTS` in the route's `ensure*Migrations` before the first write; add a `column-rename-map.json` entry; persist in POST/PUT; surface in the `rowTo*` mapper; render in the page. Read dual-keyed.
