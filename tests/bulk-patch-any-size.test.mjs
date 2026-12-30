@@ -1707,17 +1707,21 @@ test("a change that lands between the read and the write is kept, one card or ma
   }
 });
 
-test("a failed second look costs only the card it was for", async () => {
+// A read refused once is asked again by itself (db-reads.ts askBatch).
+for (const [title, refused, errors, statuses] of [
+  ["a failed second look costs only the card it was for", [2, 3], ["read refused", null, null], ["WAITING", "COMPLETED", "COMPLETED"]],
+  ["a second look refused once costs nothing", [2], [null, null, null], ["COMPLETED", "COMPLETED", "COMPLETED"]],
+]) test(title, async () => {
   const w = manyOrders(3);
   w.db.allOrNothing = undefined; // the step-by-step way: in one transaction the group is simply written again
   let reads = 0;
   w.db.before = (sql) => {
     if (/^\s*UPDATE job_cards/.test(sql)) w.sqlite.exec("UPDATE job_cards SET dueDate = '2027-05-05' WHERE id = 'jc0'");
-    if (/^\s*SELECT \* FROM job_cards WHERE productionOrderId/.test(sql) && ++reads === 2) throw new Error("read refused");
+    if (/^\s*SELECT \* FROM job_cards WHERE productionOrderId/.test(sql) && refused.includes(++reads)) throw new Error("read refused");
   };
   const { body } = await w.save(patchAll(3, DONE));
-  assert.deepEqual(body.results.map((r) => r.error ?? null), ["read refused", null, null]);
-  assert.deepEqual([0, 1, 2].map((i) => w.card(`jc${i}`).status), ["WAITING", "COMPLETED", "COMPLETED"]);
+  assert.deepEqual(body.results.map((r) => r.error ?? null), errors);
+  assert.deepEqual([0, 1, 2].map((i) => w.card(`jc${i}`).status), statuses);
 });
 
 test("a card that changes at every try is refused, and says why", async () => {

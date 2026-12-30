@@ -25,6 +25,7 @@
 // FG batch cost and the WIP_COMPLETED marker: fg-completion.ts.
 // ---------------------------------------------------------------------------
 import { deadStockOrdersAmong } from "./dead-stock-marks";
+import { joinedReads } from "./db-reads";
 import { fifoConsume, QTY_EPSILON } from "../../lib/costing";
 import {
   productionCostRatePerMinuteSen,
@@ -1076,12 +1077,13 @@ export async function loadConsumeState(
   for (let i = 0; i < poIds.length; i += CHUNK) {
     const ids = poIds.slice(i, i + CHUNK);
     const ph = ids.map(() => "?").join(",");
-    // In a transaction: Hyperdrive may answer a plain SELECT from its cache.
-    const [marks, issues] = await db.batch<Record<string, unknown>>([
-      db
+    // Joined: one trip, and never from Hyperdrive's cache.
+    const read = joinedReads(db);
+    const [marks, issues] = await read.batch<Record<string, unknown>>([
+      read
         .prepare(`SELECT po_id, wip_key, dept_code FROM rm_consume_marks WHERE po_id IN (${ph})`)
         .bind(...ids),
-      db
+      read
         .prepare(
           `SELECT DISTINCT refId FROM cost_ledger WHERE refType = 'PRODUCTION_ORDER' AND type = 'RM_ISSUE' AND refId IN (${ph})`,
         )
