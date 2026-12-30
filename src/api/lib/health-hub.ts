@@ -113,6 +113,10 @@ const EMAIL_STUCK_MIN = 60;
 const SCAN_LATE_MIN = 60;
 // Same figure that turns the System Health banner red on its own (health-status.ts).
 const SLOW_MS = 2000;
+/** Addresses of the timer jobs: nobody waits for them. The one condition for every figure that says "people". */
+export const TIMER_JOBS = "/api/internal/";
+/** A timer job this slow (p95) is still worth a warning. */
+const SLOW_JOB_MS = 60_000;
 /** Quiet for this long = over. */
 export const OVER_AFTER_HOURS = 2;
 const OVER_AFTER_MS = OVER_AFTER_HOURS * 3_600_000;
@@ -339,10 +343,10 @@ function bannerCheck(b: BannerMeasure | null, nowMs: number, stillWaiting: boole
 
 function endpointCheck(rows: EndpointRow[] | null): HubCheck | null {
   if (!rows || rows.length === 0) return null;
-  const top = (by: "p95" | "hits") => {
+  const top = (from: EndpointRow[], by: "p95" | "hits") => {
     const seen = new Set<string>();
     const out: (EndpointRow & { name: string })[] = [];
-    for (const r of [...rows].sort((a, b) => b[by] - a[by])) {
+    for (const r of [...from].sort((a, b) => b[by] - a[by])) {
       const name = maskRoute(r.route);
       if (seen.has(name)) continue;
       seen.add(name);
@@ -351,19 +355,29 @@ function endpointCheck(rows: EndpointRow[] | null): HubCheck | null {
     }
     return out;
   };
-  const slow = top("p95");
-  const busy = top("hits");
-  const isSlow = slow[0]!.p95 >= SLOW_MS;
+  // A person or a person's AI waits for these; the timer jobs are told apart.
+  const waitedFor = rows.filter((r) => !r.route.startsWith(TIMER_JOBS));
+  const job = top(rows.filter((r) => r.route.startsWith(TIMER_JOBS)), "p95")[0];
+  const slow = top(waitedFor, "p95");
+  const busy = top(waitedFor, "hits");
+  const isSlow = !!slow[0] && slow[0].p95 >= SLOW_MS;
+  const isJobSlow = !!job && job.p95 > SLOW_JOB_MS;
+  // First, so that the 400-character limit never cuts it off.
+  const jobSaid = job ? `Background job nobody waits for: ${job.name} ${job.p95} ms. ` : "";
   return {
     key: "apis",
     label: "Slow or busy APIs",
-    value: `Slowest ${slow[0]!.p95} ms`,
-    status: isSlow ? "warning" : "ok",
+    value: slow[0] ? `Slowest ${slow[0].p95} ms` : "Nobody waiting",
+    status: isSlow || isJobSlow ? "warning" : "ok",
     summary: isSlow
       ? "Some pages are slow. IT: look at the slowest addresses below in Admin, System Health."
-      : "No busy address is unusually slow.",
+      : isJobSlow
+        ? "A background job nobody waits for takes over a minute. IT: look at the timer jobs."
+        : "No busy address is unusually slow.",
     // Only the 20 busiest are measured, the same set the System Health page ranks.
-    detail: `Slowest: ${slow.map((r) => `${r.name} ${r.p95} ms`).join(", ")}. Busiest: ${busy.map((r) => `${r.name} ${r.hits}x`).join(", ")}.`,
+    detail: slow[0]
+      ? `${jobSaid}Slowest: ${slow.map((r) => `${r.name} ${r.p95} ms`).join(", ")}. Busiest: ${busy.map((r) => `${r.name} ${r.hits}x`).join(", ")}.`
+      : jobSaid.trim(),
   };
 }
 
