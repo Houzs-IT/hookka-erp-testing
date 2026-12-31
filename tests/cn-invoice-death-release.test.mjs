@@ -390,7 +390,7 @@ test("HK-0109: no route updates a customers column that does not exist", async (
     }
     return out;
   };
-  const selfApplied = ["currency", "bank_account", "ocrpromptrules"];
+  const selfApplied = ["currency", "bank_account", "ocrpromptrules", "own_combo_prices"];
   const known = new Set([...SCHEMA.customers, ...selfApplied]);
   const bad = [];
   for (const f of walk("src/api")) {

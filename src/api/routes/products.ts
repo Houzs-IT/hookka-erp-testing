@@ -24,6 +24,7 @@ import {
 } from "../lib/product-bulk-import";
 import { todayYmdMY } from "../../lib/utils";
 import { mergeSeatHeightPrices } from "../lib/seat-height-merge";
+import { isFromCompany } from "../lib/own-combo-prices";
 import { freezeCustomerPrices } from "../lib/freeze-customer-prices";
 import { buildNewModels, NEW_MODELS_PRICE_NOTE, type NmCombo, type NmProduct } from "../../lib/new-models-export";
 import { getFile } from "../lib/supabase-storage";
@@ -664,13 +665,13 @@ app.get("/new-models", async (c) => {
   let combos: NmCombo[] = [];
   if (canPrice && canCombo) {
     const cr = await c.var.DB.prepare(
-      `SELECT scr.baseModel AS "baseModel", scr.componentSizes AS "componentSizes",
-              scr.pricesByHeight AS "pricesByHeight", scr.fabricTier AS "fabricTier", cu.name AS "customerName"
+      `SELECT scr.*, cu.name AS "customerName"
          FROM sofa_combo_rules scr LEFT JOIN customers cu ON cu.id = scr.customerId
         WHERE scr.effectiveFrom IS NULL OR scr.effectiveFrom <= ?`,
     ).bind(today).all<{ baseModel: string; componentSizes: string | null; pricesByHeight: string | null; fabricTier: string | null; customerName: string | null }>()
       .catch(() => ({ results: [] as never[] }));
-    combos = (cr.results ?? []).map((r) => ({
+    // A customer's kept copy of a company price is not another price to list.
+    combos = (cr.results ?? []).filter((r) => !isFromCompany(r)).map((r) => ({
       baseModel: r.baseModel,
       componentSizes: parseJson<string[][]>(r.componentSizes, []),
       pricesByHeight: parseJson<Record<string, number>>(r.pricesByHeight, {}),

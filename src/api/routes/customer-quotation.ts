@@ -28,6 +28,7 @@ import { resolveCustomerPricesAsOfBatch } from "./customer-products";
 import { resolveMaintenanceConfigAsOf } from "./maintenance-config";
 import { todayYmdMY } from "../../lib/utils";
 import { isMasterComboShadowed } from "../lib/sofa-combo";
+import { isFromCompany, ownComboCustomers } from "../lib/own-combo-prices";
 
 const app = new Hono<Env>();
 
@@ -200,9 +201,7 @@ app.get("/", async (c) => {
   // taking precedence over company-wide for the same shape.
   // ---------------------------------------------------------------
   const comboRes = await c.var.DB.prepare(
-    `SELECT scr.id, scr.baseModel, scr.componentSizes, scr.fabricTier,
-            scr.pricesByHeight, scr.customerId, scr.effectiveFrom,
-            cu.name AS "customerName"
+    `SELECT scr.*, cu.name AS "customerName"
        FROM sofa_combo_rules scr
        LEFT JOIN customers cu ON cu.id = scr.customerId
       WHERE (scr.customerId = ? OR scr.customerId IS NULL)
@@ -212,13 +211,17 @@ app.get("/", async (c) => {
   )
     .bind(customerId, asOf)
     .all<SofaComboRow>();
-  const comboRows = comboRes.results ?? [];
+  // Once the customer has combo prices of its own, the company's do not apply.
+  const ownCombos = (await ownComboCustomers(c.var.DB, customerId)).has(customerId);
+  const comboRows = (comboRes.results ?? [])
+    .map((r) => ({ ...r, fromCompany: isFromCompany(r) }))
+    .filter((r) => r.customerId !== null || !ownCombos);
 
   // First pass: pick newest per (baseModel|componentSizes|fabricTier|scope)
   // separately so customer-scope and company-wide both have a candidate.
-  const newestByScopedKey = new Map<string, SofaComboRow>();
+  const newestByScopedKey = new Map<string, (typeof comboRows)[number]>();
   for (const r of comboRows) {
-    const scope = r.customerId ? "C" : "M";
+    const scope = r.customerId && !r.fromCompany ? "C" : "M";
     const k = `${scope}|${r.baseModel}|${r.componentSizes}|${r.fabricTier}`;
     if (!newestByScopedKey.has(k)) newestByScopedKey.set(k, r);
   }
@@ -237,10 +240,10 @@ app.get("/", async (c) => {
     cpRows.map((r) => (r.productCode || "").split("-")[0]).filter(Boolean),
   );
   const scoped = Array.from(newestByScopedKey.values());
-  const customerRules = scoped.filter((r) => r.customerId !== null);
+  const customerRules = scoped.filter((r) => r.customerId !== null && !r.fromCompany);
   const finalRows = scoped.filter(
     (r) =>
-      r.customerId !== null ||
+      (r.customerId !== null && !r.fromCompany) ||
       (assignedBaseModels.has(r.baseModel) &&
         !isMasterComboShadowed(r, customerRules, customerId)),
   );

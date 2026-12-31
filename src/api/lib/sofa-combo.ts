@@ -60,6 +60,8 @@ export type ComboRuleInput = {
   pricesByHeight: Record<string, number>;
   customerId: string | null;
   effectiveFrom: string;
+  /** This customer's own copy of a company-wide price: it keeps the company's place in the ranking. */
+  fromCompany?: boolean;
 };
 
 export type ComboMatch = {
@@ -205,20 +207,24 @@ export function distributeComboUnitPrices(
  *   4 = this customer + exact tier, 3 = this customer + ANY,
  *   2 = company-wide (master) + exact tier, 1 = master + ANY,
  *   0 = not applicable (another customer's rule, or a different tier).
+ * A price kept for the customer from the company list (`fromCompany`) ranks as
+ * the company rule it was, so a price agreed with the customer still wins.
  * Exported so the customer quotation shows exactly the combos an SO would
  * apply (BUG-2026-11-30-631) — never re-derive this order elsewhere.
  */
 export function comboRulePriority(
-  r: { customerId: string | null; fabricTier: string },
+  r: { customerId: string | null; fabricTier: string; fromCompany?: boolean },
   customerId: string,
   groupTier: SofaTier,
 ): number {
-  const isCustomer = r.customerId === customerId && customerId !== "";
+  const theirs = r.customerId === customerId && customerId !== "";
+  const isCustomer = theirs && !r.fromCompany;
+  const isCompany = !r.customerId || (theirs && !!r.fromCompany);
   const tierMatch = r.fabricTier === groupTier;
   if (isCustomer && tierMatch) return 4;
   if (isCustomer && r.fabricTier === "ANY") return 3;
-  if (!r.customerId && tierMatch) return 2;
-  if (!r.customerId && r.fabricTier === "ANY") return 1;
+  if (isCompany && tierMatch) return 2;
+  if (isCompany && r.fabricTier === "ANY") return 1;
   return 0;
 }
 
@@ -246,7 +252,8 @@ export function comboShapeKey(sizes: string[] | string[][] | string): string {
 }
 
 /**
- * True when Sales-Order pricing could NEVER apply this company-wide combo to
+ * True when Sales-Order pricing could NEVER apply this company-wide combo (or
+ * the customer's kept copy of one) to
  * `customerId`: for every fabric tier the master rule covers, one of the
  * customer's own rules for the same base model + shape outranks it under
  * comboRulePriority. A customer rule with the same shape always matches the
@@ -254,15 +261,16 @@ export function comboShapeKey(sizes: string[] | string[][] | string): string {
  * should already be filtered to those in effect on the date in question.
  */
 export function isMasterComboShadowed(
-  master: { baseModel: string; componentSizes: string[] | string[][] | string; fabricTier: string; customerId: string | null },
-  customerRules: Array<{ baseModel: string; componentSizes: string[] | string[][] | string; fabricTier: string; customerId: string | null }>,
+  master: { baseModel: string; componentSizes: string[] | string[][] | string; fabricTier: string; customerId: string | null; fromCompany?: boolean },
+  customerRules: Array<{ baseModel: string; componentSizes: string[] | string[][] | string; fabricTier: string; customerId: string | null; fromCompany?: boolean }>,
   customerId: string,
 ): boolean {
-  if (master.customerId || !customerId) return false;
+  if ((master.customerId && !master.fromCompany) || !customerId) return false;
   const shape = comboShapeKey(master.componentSizes);
   const rivals = customerRules.filter(
     (r) =>
       r.customerId === customerId &&
+      !r.fromCompany &&
       r.baseModel === master.baseModel &&
       comboShapeKey(r.componentSizes) === shape,
   );

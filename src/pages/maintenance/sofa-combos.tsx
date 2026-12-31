@@ -34,6 +34,7 @@ import {
 } from "./SofaComboHistoryDialog";
 import { OLD_SO_SAFE_BANNER } from "../products/MaintenanceConfigHistoryDialog";
 import { useSofaSeatHeights } from "@/lib/use-sofa-seat-heights";
+import { isMasterComboShadowed } from "@/api/lib/sofa-combo";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 
 // ---------------------------------------------------------------------------
@@ -63,6 +64,7 @@ type SofaComboRule = {
   pricesByHeight: Record<string, number>;
   customerId: string | null;
   customerName: string | null;
+  fromCompany?: boolean;
   effectiveFrom: string;
   notes: string;
   createdAt: string;
@@ -240,7 +242,7 @@ function groupByCombo(rules: SofaComboRule[]): ComboGroup[] {
   };
   const perCustomer = new Map<string, PerCC>();
   for (const r of rules) {
-    const k = `${comboGroupKey(r)}|${r.customerId ?? ""}`;
+    const k = `${comboGroupKey(r)}|${r.customerId ?? ""}|${r.fromCompany ? 1 : 0}`;
     let e = perCustomer.get(k);
     if (!e) {
       e = { rules: [], active: r, hasActive: false };
@@ -267,7 +269,9 @@ function groupByCombo(rules: SofaComboRule[]): ComboGroup[] {
   // when customers share the same current active price.
   const cards = new Map<string, ComboGroup>();
   for (const e of perCustomer.values()) {
-    const cardKey = `${comboGroupKey(e.active)}|${JSON.stringify(e.active.pricesByHeight)}`;
+    // The company price and customers' prices never share a card, also when they
+    // are equal: editing the company card must not write to a customer.
+    const cardKey = `${comboGroupKey(e.active)}|${JSON.stringify(e.active.pricesByHeight)}|${e.active.customerId ? "customers" : "company"}`;
     let g = cards.get(cardKey);
     if (!g) {
       g = {
@@ -355,7 +359,7 @@ function toComboRow(g: ComboGroup): ComboRow {
     components: renderComponentSizes(rep.componentSizes),
     fabricTier: rep.fabricTier,
     customerNames,
-    customerLabel: customerNames.length === 0 ? "All customers" : customerNames.join(", "),
+    customerLabel: customerNames.length === 0 ? "Company (reference)" : customerNames.join(", "),
     p24: price("24"),
     p28: price("28"),
     p30: price("30"),
@@ -382,7 +386,13 @@ export default function SofaCombosPage() {
   const { data: customersResp } = useCachedJson<unknown>("/api/customers");
 
   const rules: SofaComboRule[] = useMemo(
-    () => asArray<SofaComboRule>(rulesResp),
+    () => {
+      const all = asArray<SofaComboRule>(rulesResp);
+      // A price kept from the company list is no longer used once the customer
+      // has a price of its own in force for the same set.
+      const inForce = all.filter((r) => r.customerId && r.effectiveFrom <= todayIso());
+      return all.filter((r) => !r.fromCompany || !isMasterComboShadowed(r, inForce, r.customerId ?? ""));
+    },
     [rulesResp],
   );
   const products: Product[] = useMemo(
@@ -616,7 +626,7 @@ export default function SofaCombosPage() {
       noClip: true,
       render: (_v, r) =>
         r.customerNames.length === 0 ? (
-          <span className="text-xs text-[#6B7280]">All customers</span>
+          <span className="text-xs text-[#6B7280]" title="Changing it does not change the price of any existing customer.">Company (reference)</span>
         ) : (
           <div className="flex flex-wrap gap-1">
             {r.customerNames.map((c) => (
@@ -1616,9 +1626,9 @@ function CreateComboDialog({
                   </>
                 ) : (
                   <>
-                    Pick none → company-wide (visible to every customer). Pick
-                    one or more → creates a separate combo row for each
-                    selected customer (only those customers see the deal).
+                    Pick none → company-wide, a reference price: customers you
+                    already have keep the prices they have. Pick one or more →
+                    creates a separate combo row for each selected customer.
                   </>
                 )}
               </p>

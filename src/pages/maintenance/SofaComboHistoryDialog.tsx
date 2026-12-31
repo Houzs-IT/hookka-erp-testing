@@ -36,6 +36,7 @@ export type SofaComboHistoryRule = {
   pricesByHeight: Record<string, number>;
   customerId: string | null;
   customerName: string | null;
+  fromCompany?: boolean;
   effectiveFrom: string;
   notes: string;
   createdAt: string;
@@ -198,8 +199,9 @@ export function SofaComboHistoryDialog({
       setEffectiveFrom(todayIso());
       refresh();
       // The new customer rule forms its own group in the parent list; this
-      // dialog still shows the Master group, so close it to avoid confusion.
-      if (masterFromCustomer) onClose();
+      // dialog still shows the Master group (or the price kept from it), so
+      // close it to avoid confusion.
+      if (masterFromCustomer || seedRule.fromCompany) onClose();
     } finally {
       setSaving(false);
     }

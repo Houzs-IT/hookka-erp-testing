@@ -30,14 +30,6 @@ function makeDb(rows) {
     const api = {
       bind(...a) { b = a; return api; },
       async first() {
-        if (/FROM sofa_combo_rules\s+WHERE baseModel = \?/i.test(sql)) {
-          const [bm, sizes, tier, eff, cust] = b;
-          const hit = rows.find((r) =>
-            r.baseModel === bm && r.componentSizes === sizes && r.fabricTier === tier &&
-            r.effectiveFrom === eff &&
-            (/customerId IS NULL/.test(sql) ? r.customerId === null : r.customerId === cust));
-          return hit ? { id: hit.id } : null;
-        }
         if (/FROM customers WHERE id/i.test(sql)) return { id: b[0] };
         if (/WHERE scr\.id = \?/.test(sql)) {
           return { id: b[0], baseModel: "5530", componentSizes: "[]", fabricTier: "ANY",
@@ -46,7 +38,16 @@ function makeDb(rows) {
         }
         return null;
       },
-      async all() { return { results: [] }; },
+      async all() {
+        // The duplicate check reads whole rows, to leave out a price kept from the company list.
+        if (/FROM sofa_combo_rules\s+WHERE baseModel = \?/i.test(sql)) {
+          const [bm, sizes, tier, eff, cust] = b;
+          return { results: rows.filter((r) =>
+            r.baseModel === bm && r.componentSizes === sizes && r.fabricTier === tier && r.effectiveFrom === eff &&
+            (/customerId IS NULL/.test(sql) ? r.customerId === null : r.customerId === cust)) };
+        }
+        return { results: [] };
+      },
       async run() {
         if (/INSERT INTO sofa_combo_rules/.test(sql)) inserts.push(b);
         return { success: true };

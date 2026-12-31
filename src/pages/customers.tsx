@@ -2401,6 +2401,7 @@ type CustSofaComboRule = {
   pricesByHeight: Record<string, number>;
   customerId: string | null;
   customerName: string | null;
+  fromCompany?: boolean;
   effectiveFrom: string;
   notes: string;
   createdAt: string;
@@ -2413,7 +2414,7 @@ type CustSofaComboRule = {
 // always the panel's own customerId so it's effectively constant here,
 // but we include it for symmetry with the maintenance page's logic.
 function custComboGroupKey(r: CustSofaComboRule): string {
-  return `${r.baseModel}|${JSON.stringify(r.componentSizes)}|${r.fabricTier}|${r.customerId ?? ""}`;
+  return `${r.baseModel}|${JSON.stringify(r.componentSizes)}|${r.fabricTier}|${r.customerId ?? ""}|${r.fromCompany ? 1 : 0}`;
 }
 
 function custPickRepresentative(rs: CustSofaComboRule[]): CustSofaComboRule {
@@ -2539,8 +2540,8 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
       title: "Copy Sofa Combos?",
       message:
         `Copy company-wide Sofa Combos to "${customerName}"?\n\n` +
-        `This snapshots the latest master rules into customer-specific copies. ` +
-        `Already-snapshotted rules are skipped (re-running is safe).`,
+        `Only combos this customer has no price for yet are added. ` +
+        `Prices the customer already has are not changed.`,
     }))) return;
     setCopying(true);
     setErrorMsg("");
@@ -2586,6 +2587,14 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
         x.baseModel === r.baseModel &&
         JSON.stringify(x.componentSizes) === JSON.stringify(r.componentSizes),
     );
+    const hasKept =
+      !r.fromCompany &&
+      rules.some(
+        (x) =>
+          x.fromCompany &&
+          x.baseModel === r.baseModel &&
+          JSON.stringify(x.componentSizes) === JSON.stringify(r.componentSizes),
+      );
     if (!(await confirm({
       title: "Delete customer combo?",
       message:
@@ -2594,6 +2603,8 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
         `?\n\nOnly this customer is affected. ` +
         (hasMaster
           ? `Afterwards the company-wide (Master) combo for this set applies to ${customerName} again.`
+          : hasKept
+          ? `Afterwards the price ${customerName} had before (kept from the company list) applies again.`
           : `Afterwards no combo price applies to this set for ${customerName}.`),
       danger: true,
     }))) return;
@@ -2698,7 +2709,7 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
                     // Same ranking SO pricing uses (shared helper, not a copy):
                     // a Master row this customer's own rules always outrank.
                     const overridden =
-                      isMaster && isMasterComboShadowed(r, rules, customerId);
+                      (isMaster || !!r.fromCompany) && isMasterComboShadowed(r, rules, customerId);
                     return (
                       <tr key={g.key} className="hover:bg-[#FAF9F7]">
                         <td className="px-3 py-2 font-mono text-[#1F1D1B]">{r.baseModel}</td>
@@ -2717,14 +2728,23 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
                               title={
                                 overridden
                                   ? "Company-wide rule. This customer's own combo for the same set takes priority, so it is not used for this customer."
-                                  : "Company-wide rule shared by every customer. Edit here creates a customer-specific price instead."
+                                  : "Company-wide reference price. Edit here creates a customer-specific price instead."
                               }
                             >
                               Master{overridden ? " · overridden" : ""}
                             </span>
                           ) : (
-                            <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium bg-[#EEF3E4] text-[#4F7C3A] border border-[#C6DBA8]">
-                              Customer
+                            <span
+                              className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium bg-[#EEF3E4] text-[#4F7C3A] border border-[#C6DBA8]"
+                              title={
+                                !r.fromCompany
+                                  ? undefined
+                                  : overridden
+                                    ? "Kept from the company list. This customer's newer price for the same set takes priority."
+                                    : "This customer's own price, kept from the company list. Changing the company price does not change it."
+                              }
+                            >
+                              Customer{overridden ? " · overridden" : ""}
                             </span>
                           )}
                         </td>
