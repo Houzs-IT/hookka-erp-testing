@@ -166,7 +166,7 @@ test("customers list filters by stage and scopes the KPI tiles to it", () => {
 
 test("salesperson is stored as users.id and rendered as a name", () => {
   const f = flat("src/pages/customers.tsx");
-  assert.match(f, /useCachedJson<[\s\S]*?>\("\/api\/users"\)/);
+  assert.match(f, /useUsersList<[\s\S]*?>\(\)/);
   // publicUser() exposes displayName + email — NOT name/fullName/username.
   assert.match(f, /u\.displayName \|\| ""/);
   assert.match(f, /String\(u\.email \|\| ""\)/);

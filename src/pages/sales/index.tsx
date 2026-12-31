@@ -25,6 +25,7 @@ import { Plus, ShoppingCart, Download, Filter, X, Eye, Pencil, Printer, Truck, F
 // 1MB jspdf vendor chunk only ships when the user actually prints a SO.
 import { ScanPOModal } from "@/components/scan-po-modal";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { useUsersList } from "@/lib/use-users-list";
 import {
   OUTSTANDING_STATUSES,
   PENDING_DELIVERY_STATUSES,
@@ -358,7 +359,7 @@ export default function SalesPage() {
     const t = setTimeout(() => setWantUsers(true), 1200);
     return () => clearTimeout(t);
   }, [ordersResp, wantUsers]);
-  const { data: usersResp } = useCachedJson<{ success?: boolean; data?: Array<{ id?: string; displayName?: string; email?: string }> }>(wantUsers ? "/api/users" : "");
+  const { data: usersResp } = useUsersList<{ success?: boolean; data?: Array<{ id?: string; displayName?: string; email?: string }> }>(wantUsers);
   // Multi-Company Phase 2 — company registry for the "Company" column (code →
   // name) and the company filter dropdown. Mirrors procurement/index.tsx.
   const { data: orgsResp } = useCachedJson<{ organisations?: Array<{ code?: string; name?: string; isActive?: boolean }> }>("/api/organisations");
