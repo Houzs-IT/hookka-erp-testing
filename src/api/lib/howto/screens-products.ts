@@ -240,13 +240,13 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/maintenance/sofa-combos",
     title: "Sofa Combo Pricing",
-    purpose: "Module-set combo deals for sofas (a set of compartments sold at a combo price per seat height), company-wide or per customer, with an optional same-fabric-tier discount. History is append-only: an edit adds a new row with a later effective date.",
+    purpose: "Module-set combo deals for sofas (a set of compartments sold at a combo price per seat height), company-wide or per customer, with an optional same-fabric-tier discount. A company-wide price is a reference: changing it never changes what an existing customer pays. History is append-only: an edit adds a new row with a later effective date.",
     sidebar: "PRODUCTS & BOM → Sofa Combos",
     sections: ["Sofa Combo Pricing", "Components", "Customers"],
     actions: [
-      { label: "New Combo", kind: "button", does: "Opens the combo form (base model, components, combo price by seat height, company-wide or chosen customers, effective from, notes) and saves with POST /api/sofa-combos.", permission: "sofa-combos:create", sideEffects: "Sales orders matching the combo get the combo price from the effective date." },
+      { label: "New Combo", kind: "button", does: "Opens the combo form (base model, components, combo price by seat height, company-wide or chosen customers, effective from, notes) and saves with POST /api/sofa-combos.", permission: "sofa-combos:create", sideEffects: "For chosen customers: their matching orders get the combo price from the effective date. Company-wide: existing customers keep the prices they have." },
       { label: "Edit", kind: "row-action", does: "Edits the combo in place (PUT /api/sofa-combos/:id).", permission: "sofa-combos:update" },
-      { label: "Copy to customer", kind: "button", does: "Clones every company-wide combo into a customer-scoped copy (POST /api/sofa-combos/copy-from-master); re-running skips already-copied rules.", permission: "sofa-combos:create" },
+      { label: "Copy to customer", kind: "button", does: "Copies the company-wide combos the customer has no price for yet to that customer (POST /api/sofa-combos/copy-from-master); prices the customer has are not changed.", permission: "sofa-combos:create" },
       { label: "Copy", kind: "button", does: "With combos ticked: copies them to the chosen company.", permission: "sofa-combos:create" },
       { label: "Batch Edit", kind: "button", does: "With combos ticked: adjust prices by % or set all heights to one price, saved as new rows.", permission: "sofa-combos:create" },
       { label: "Clear", kind: "button", does: "Unticks the selected combos." },

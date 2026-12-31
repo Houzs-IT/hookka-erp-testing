@@ -58,3 +58,10 @@ test("637: Export / Email quotation failures surface a toast", () => {
   assert.match(page, /toast\.error\("Failed to generate the quotation PDF\. Please try again\."\)/);
   assert.match(page, /toast\.error\("Failed to email the quotation\. Please try again\."\)/);
 });
+
+test("a price kept from the company list is the customer's: own group, shown as such, and the company card stays apart", () => {
+  assert.match(panel, /\(isMaster \|\| !!r\.fromCompany\) && isMasterComboShadowed/);
+  const maintenance = readFileSync(new URL("../src/pages/maintenance/sofa-combos.tsx", import.meta.url), "utf8");
+  // Batch Edit writes to every customer a card covers, so the company card may cover none.
+  assert.match(maintenance, /e\.active\.customerId \? "customers" : "company"/);
+});

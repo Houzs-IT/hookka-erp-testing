@@ -74,8 +74,8 @@ Owns the customer-facing order lifecycle: **Sales Orders** (SO) and their line i
 | `soStageLabel` | `src/pages/sales/index.tsx:175` | Maps SO status → display stage label |
 | `CreateSalesOrderPageWrapper` | `src/pages/sales/create.tsx:213` | Default export; providers shell |
 | `CreateSalesOrderPage` | `src/pages/sales/create.tsx:213` | Main create form (parties, items, totals) |
-| `CopyFromSourceModal` | `src/pages/sales/create.tsx:2460` | 2-step copy-draft picker |
-| `LineItemCard` | `src/pages/sales/create.tsx:3104` | Per-line item editor |
+| `CopyFromSourceModal` | `src/pages/sales/create.tsx:2447` | 2-step copy-draft picker |
+| `LineItemCard` | `src/pages/sales/create.tsx:3077` | Per-line item editor |
 | `SalesOrderDetailPage` | `src/pages/sales/detail.tsx:550` | SO detail; linked POs/JCs/DOs/invoices |
 | `app.post("/")` (create) | `src/api/routes/sales-orders.ts:1847` | SO create + combo pass + snapshot invalidation |
 | `app.put("/:id")` (edit) | `src/api/routes/sales-orders.ts:3440` | SO edit + re-run combo pass |
@@ -98,6 +98,7 @@ Owns the customer-facing order lifecycle: **Sales Orders** (SO) and their line i
 
 ## Gotchas
 - **Free-text length caps (2026-11-08).** `POST /` and `PUT /:id` run `textCapError(body, SO_HEADER_CAPS, SO_ITEM_CAPS)` (`src/api/lib/text-caps.ts`) right after parsing the body: notes / status notes / hold reason ≤ 5000, references (customer PO / SO, company SO, Hookka DO) ≤ 200, line notes / repair scope ≤ 5000, product name / line suffix ≤ 200 — a 400 names the field. `customerPOImageB64` and `customSpecials` are deliberately NOT capped. The Notes and Hold-reason textareas carry `maxLength={5000}`. Test: `tests/text-caps.test.mjs`.
+- **A company-wide combo is a reference price.** `keepCustomerComboPrices` (`src/api/lib/own-combo-prices.ts`) runs BEFORE every write to a rule without a customer: it copies the prices in force to each customer (`from_company = 1`, ranked where the company rule ranked) and sets `customers.own_combo_prices`; from then on the company's rules do not price that customer. Read rules through `comboRulesFor` / `ownComboCustomers`, never straight from the table.
 - **Combo pricing is backend-unified.** Never re-implement it in the frontend. Note the map's `applySofaCombos`-in-sales-orders wiring is now **indirect**: sales-orders imports `runSofaComboPass` (`sofa-combo-pass.ts`, moved 2026-06-11), which calls `applySofaCombos`. Piece code = productCode (stored sizeCode is the SEAT size); a null tier disqualifies the group; `discount <= 0` is an idempotent no-op. Old full-price combo SOs re-price down on next edit.
 - **Status changes are cascades, not labels.** `so_status_changes` / `co_status_changes` carry an `autoActions` JSON blob and drive fan-out to production_orders / job_cards / fg_units / DO / invoices.
 - **item-catalog-snap OCR back-door.** SO POST enriches via `_shared/item-catalog-snap` (import at `sales-orders.ts:53`); SO PUT + CO POST/PUT are historically less covered — a scan/OCR path can inject un-snapped items.
