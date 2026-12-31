@@ -677,6 +677,23 @@ const dict: Dict = {
   },
   'issue.submit': { en: 'Send' },
 
+  // ---- a newer version of the app ----
+  'update.ready': {
+    en: 'A newer version is ready. It will load by itself when you are free.',
+  },
+  'update.refresh': {
+    en: 'Refresh now',
+  },
+  'update.later': {
+    en: 'Later',
+  },
+  'update.title': {
+    en: 'Refresh now?',
+  },
+  'update.ask': {
+    en: 'Anything typed or picked here and not saved will be lost.',
+  },
+
   // ---- QC (IPQC on the phone) ----
   'qc.title': {
     en: 'Quality Check',

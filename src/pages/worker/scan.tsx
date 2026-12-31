@@ -51,6 +51,7 @@ import {
 } from "./scan-notices";
 import { LostAnswer, whyLost } from "./lost";
 import { readPhoneDay, type JobCard, type PhoneDay, type PieceInfo, type Result, type ScanHit, type WipOption } from "./scan-types";
+import { useUnsaved } from "@/lib/use-nav-guard";
 
 // What the three Complete routes answer. Unknown fields pass: only what the page
 // reads is named.
@@ -96,6 +97,8 @@ export default function WorkerScanPage() {
   const [batchTotal, setBatchTotal] = useState(0); // "2 of 5"
   const [batchIndex, setBatchIndex] = useState(0);
   const [later] = useState(createLater);
+  // A sticker that waits for the worker, or photos still to be read.
+  useUnsaved(!["idle", "notice", "success", "deptscan"].includes(result.kind) || queue.length > 0);
 
   const navigate = useNavigate();
   const { today, loadToday } = useToday();

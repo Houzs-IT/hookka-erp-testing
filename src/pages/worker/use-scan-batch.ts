@@ -11,6 +11,7 @@ import { createScanList } from "./scan-list";
 import { fill } from "@/lib/scan/rack-said";
 import { shortNotice } from "./scan-notices";
 import { wipNameFor, type Lost, type Result, type ScanHit, type T } from "./scan-types";
+import { useUnsaved } from "@/lib/use-nav-guard";
 
 // localStorage itself throws where storage is blocked, so reach it per call.
 const phoneStore = {
@@ -169,6 +170,7 @@ export function useScanBatch({ handleDecoded, t, workerId }: {
 
   const lines = list.lines();
   const waiting = list.waiting();
+  useUnsaved(lines.length + waiting.length > 0);
   const checking = waiting.filter((w) => !w.note).length;
 
   return {

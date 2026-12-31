@@ -45,6 +45,7 @@ import {
   normalizeAnnouncementCategory,
   type AnnouncementCategory,
 } from "@/lib/announcement-category";
+import { useUnsaved } from "@/lib/use-nav-guard";
 
 type LeaveRecord = {
   id: string;
@@ -327,6 +328,8 @@ export default function WorkerMePage() {
   // stays stable across re-renders; the page re-mounts when the worker reopens
   // the tab, so the window is fresh enough.
   const [nowMs] = useState(() => Date.now());
+  // A new version does not reload over a changed phone number or an open leave or hours form.
+  useUnsaved(phoneDirty || showLeaveForm || npShowForm);
 
   async function handleSubmitNonprod(e: React.FormEvent) {
     e.preventDefault();

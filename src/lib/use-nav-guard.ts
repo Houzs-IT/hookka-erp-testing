@@ -48,11 +48,24 @@ export type NavGuard = {
 // mounted together (a form hosted inside another guarded page), so every
 // guard's state lives in this registry and whichever blocker is live asks
 // about ALL of them: an older dirty form is never let go by a newer clean one.
-type GuardEntry = { dirty: boolean; message: string; bypass: boolean };
+// `quiet` = declared with useUnsaved: it holds back a reload, and never asks on a page change.
+type GuardEntry = { dirty: boolean; message: string; bypass: boolean; quiet?: boolean };
 const registry = new Map<symbol, GuardEntry>();
 
 function dirtyGuardMessage(): string | null {
-  return firstDirtyMessage(registry.values());
+  return firstDirtyMessage([...registry.values()].filter((e) => !e.quiet));
+}
+
+/** Is any form on the page declared unsaved? */
+export const hasUnsavedForm = (): boolean => [...registry.values()].some((e) => e.dirty);
+
+/** Declare unsaved work, so that a new version does not reload over it. */
+export function useUnsaved(isDirty: boolean): void {
+  const [id] = useState(() => Symbol("unsaved"));
+  useEffect(() => {
+    registry.set(id, { dirty: isDirty, message: "", bypass: false, quiet: true });
+    return () => void registry.delete(id);
+  }, [id, isDirty]);
 }
 
 function takeBypass(): boolean {

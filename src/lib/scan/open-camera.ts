@@ -10,7 +10,7 @@ export async function openCamera(): Promise<MediaStream> {
   // shows it as much as a larger picture and is read twice as often. The own
   // readers cut out what they need from the largest picture there is.
   const small = "BarcodeDetector" in window;
-  return navigator.mediaDevices.getUserMedia({
+  const stream = await navigator.mediaDevices.getUserMedia({
     video: {
       facingMode: { ideal: "environment" },
       width: { ideal: small ? 1920 : 2560 },
@@ -18,7 +18,13 @@ export async function openCamera(): Promise<MediaStream> {
     },
     audio: false,
   });
+  opened.add(stream);
+  return stream;
 }
+
+const opened = new Set<MediaStream>();
+/** A camera of this app is open. A new version does not reload over it. */
+export const cameraLive = (): boolean => [...opened].some(isLive);
 
 export const isLive = (stream: MediaStream | null): stream is MediaStream =>
   !!stream && stream.getVideoTracks().some((t) => t.readyState === "live");

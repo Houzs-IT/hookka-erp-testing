@@ -185,7 +185,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (isApiRequest(url) && err instanceof TypeError && isNoAnswer(err.message)) throw new TypeError(noAnswerWords(methodOf(input, init), false), { cause: err });
     throw err;
   } finally {
-    if (isSave) saveEnded();
+    if (isSave) saveEnded(/^\/api\/(fe-rum|presence)\b/.test(pathOf(url)));
   }
   if (timeoutId) clearTimeout(timeoutId);
   readEnded(aborted ? 0 : response.status);

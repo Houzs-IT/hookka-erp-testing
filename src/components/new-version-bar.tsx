@@ -1,0 +1,54 @@
+// The small bar that says a newer version is ready (src/lib/use-version-check.ts). It never blocks:
+// the app loads the version by itself at a quiet moment, and "Refresh now" loads it at once.
+import { useState } from "react";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { busy } from "@/lib/busy";
+import { savesInFlight } from "@/lib/saves-in-flight";
+import { useTimeout } from "@/lib/scheduler";
+
+const LATER_MS = 30 * 60_000;
+
+const ENGLISH = {
+  message: "A newer version is ready. It will load by itself when you are free.",
+  refresh: "Refresh now",
+  later: "Later",
+  title: "Refresh now?",
+  ask: "Anything typed or picked here and not saved will be lost.",
+  stay: "Stay",
+};
+
+/** A save on its way is never cut. */
+function refreshNow(): void {
+  if (savesInFlight() === 0) window.location.reload();
+  // eslint-disable-next-line no-restricted-syntax -- ends with the reload, from a tap
+  else window.setTimeout(refreshNow, 300);
+}
+
+export function NewVersionBar({ words = ENGLISH }: { words?: typeof ENGLISH }) {
+  const { confirm } = useConfirm();
+  const [hidden, setHidden] = useState(false);
+  useTimeout(() => setHidden(false), hidden ? LATER_MS : null);
+  if (hidden) return null;
+
+  const refresh = async () => {
+    if (busy() && !(await confirm({ title: words.title, message: words.ask, confirmLabel: words.refresh, cancelLabel: words.stay, danger: true }))) return;
+    refreshNow();
+  };
+
+  return (
+    <div
+      role="status"
+      className="fixed inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-md flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md border border-[#D8D2CC] bg-white px-3 py-2 text-sm text-[#1F1D1B] shadow-lg md:bottom-4 print:hidden"
+    >
+      <span className="min-w-0 flex-1 basis-48">{words.message}</span>
+      <span className="flex gap-2">
+        <button type="button" onClick={() => setHidden(true)} className="min-h-11 rounded-md px-3 text-[#5A5550] md:min-h-8">
+          {words.later}
+        </button>
+        <button type="button" onClick={() => void refresh()} className="min-h-11 rounded-md bg-[#6B5C32] px-3 font-medium text-white md:min-h-8">
+          {words.refresh}
+        </button>
+      </span>
+    </div>
+  );
+}
