@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 const src = readFileSync(new URL("../src/api/routes/department-performance.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 test("Present counts people with a clock-in in the range, in the whole-company view only", () => {
-  assert.match(src, /if \(!departmentCode && !category\) \{\n\s+try \{\n\s+const \{ getOrgId \} = await import\("\.\.\/lib\/tenant"\);/);
+  assert.match(src, /if \(!departmentCode && !category && !team\) \{\n\s+try \{\n\s+const \{ getOrgId \} = await import\("\.\.\/lib\/tenant"\);/);
   assert.match(src, /FROM attendance_records WHERE date >= \? AND date <= \? AND clockIn IS NOT NULL AND orgId = \?/);
   // the punched ids join workerIds (names + employed set), never the per-day hours
   assert.match(src, /for \(const r of att\.results \?\? \[\]\) if \(r\.employeeId\) workerIds\.add\(r\.employeeId\);/);

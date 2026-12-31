@@ -30,6 +30,7 @@ import { fileTicket, readFileTicket } from "../lib/worker-file-ticket";
 import { isShownInBrowser, servedType } from "../lib/served-file";
 import { computeMonthlyLabor, computeAttendanceDayDetail, absenceCutoffDay, effectiveSalarySenForMonth, loggedHours, otHoursOfDay, payDayType, workerPayrollDayRateSen } from "../../lib/labor-engine";
 import { creditCardToPics, jcMinutesTotal } from "../../lib/job-card-minutes";
+import { computeDepartmentPerformance } from "./department-performance";
 import { dayKey } from "../lib/workforce-perf";
 import { isBarcodeToken } from "../../lib/job-card-id";
 import { cardOfBarcode } from "../lib/card-barcodes";
@@ -3551,7 +3552,7 @@ const TEAM_PAST_MAX_AGE_MS = 30 * 60_000;
 const TEAM_MAX_STALE_MS = 60 * 60_000;
 async function storedTeamAnswer<T extends Record<string, unknown>>(
   c: Context<Env>,
-  screen: "team-stats:v2" | "department-performance:v2",
+  screen: "team-stats:v2" | "department-performance:v3",
   scope: { departments: string[]; categories: string[]; from: string; to: string; departmentCode?: string | null; category?: string | null },
   compute: (db: D1Database) => Promise<T>,
 ): Promise<Response> {
@@ -3900,27 +3901,10 @@ app.get("/team-stats", async (c) => {
 // results stay scoped to the leader's full set instead of leaking other
 // teams' data.
 //
-// Aggregator logic (JC dedup + per-worker pro-rate) mirrors
-// src/api/routes/department-performance.ts:80-452. Inlined here on purpose:
-// the admin endpoint stays untouched, and the SQL diverges (`IN (...)` for
-// the leader's multi-dept scope vs `= ?` for the admin single-filter).
+// The figures are the office's own (computeDepartmentPerformance). This route had
+// a copy of that sum: it missed the 2026-11-17 rule (outsource stays out) and left
+// out hours without a category, so 105.5% in the office read 125% on the phone.
 // ============================================================
-type DeptPerfWheRow = {
-  workerId: string;
-  date: string;
-  departmentCode: string;
-  category: string | null;
-  hours: number | string | null;
-};
-type DeptPerfPoMetaRow = {
-  id: string;
-  poNo: string | null;
-  productCode: string | null;
-  productName: string | null;
-  sizeLabel: string | null;
-  itemCategory: string | null;
-};
-
 app.get("/department-performance", async (c) => {
   const auth = await getWorker(c);
   if (!auth.ok) return auth.response;
@@ -4013,370 +3997,24 @@ app.get("/department-performance", async (c) => {
 
   return storedTeamAnswer(
     c,
-    "department-performance:v2",
+    "department-performance:v3",
     { departments: leaderDepts, categories: allowedCats, from: fromStr, to: toStr, departmentCode, category },
     async (db) => {
 
-  // ---- Per-date accumulators (same shape as the admin endpoint).
-  type WorkerJobCell = {
-    jobCardId: string;
-    productCode: string;
-    productName: string;
-    wipLabel: string | null;
-    poNo: string | null;
-    productionMinutes: number;
-  };
-  type WorkerCell = {
-    workerId: string;
-    workingMinutes: number;
-    productionMinutes: number;
-    jobs: WorkerJobCell[];
-  };
-  type JobCell = {
-    jobCardId: string;
-    poNo: string | null;
-    departmentCode: string;
-    productCode: string;
-    productName: string;
-    wipLabel: string | null;
-    sizeLabel: string | null;
-    productionMinutes: number;
-    workerIds: Set<string>;
-  };
-  type DayCell = {
-    workingMinutes: number;
-    productionMinutes: number;
-    workersByWorker: Map<string, WorkerCell>;
-    jobs: JobCell[];
-  };
-  const byDate = new Map<string, DayCell>();
-  const ensure = (d: string): DayCell => {
-    let cell = byDate.get(d);
-    if (!cell) {
-      cell = {
-        workingMinutes: 0,
-        productionMinutes: 0,
-        workersByWorker: new Map(),
-        jobs: [],
-      };
-      byDate.set(d, cell);
-    }
-    return cell;
-  };
-
-  const workerIds = new Set<string>();
-
-  // ---- Production-dept lookup: needed to split totals.workingMinutes into
-  // production vs non-production for the KPI subtitle on /worker/team. Same
-  // source-of-truth (departments.isProduction) the desktop /employees page
-  // uses — Warehousing / Repair / Maintenance / Production Shortfall fall
-  // outside the production set and so don't dilute Avg Efficiency's denom.
-  const productionDeptCodes = new Set<string>();
-  const deptPh = activeDepts.map(() => "?").join(",");
-  const catPh = activeCats.map(() => "?").join(",");
-  // None of these needs another's answer: asked together, used below one by one.
-  const helpersRead = early(helperWorkerIds(db));
-  const hoursRead = early(db.prepare(
-    `SELECT workerId, date, departmentCode, category, hours
-                   FROM working_hour_entries
-                  WHERE date >= ? AND date <= ?
-                    AND departmentCode IN (${deptPh})
-                    AND category IN (${catPh})`,
-  )
-    .bind(fromStr, toStr, ...activeDepts, ...activeCats)
-    .all<DeptPerfWheRow>());
-  const cardsRead = early(db.prepare(
-    `SELECT id, productionOrderId, departmentCode, pic1Id, pic2Id,
-                          completedDate, estMinutes, actualMinutes, wipLabel,
-                          wipQty
-                     FROM job_cards
-                    WHERE status IN ('COMPLETED','TRANSFERRED')
-                      AND completedDate >= ? AND completedDate <= ?
-                      AND departmentCode IN (${deptPh})`,
-  )
-    .bind(fromStr, toStr, ...activeDepts)
-    .all<JobCardRow>());
-  {
-    const r = await db.prepare(
-      `SELECT code, isProduction FROM departments WHERE code IN (${deptPh})`,
-    )
-      .bind(...activeDepts)
-      .all<{ code: string; isProduction: number }>();
-    for (const row of r.results ?? []) {
-      if (row.isProduction) productionDeptCodes.add(row.code);
-    }
-  }
-  let totalProductionWorkingMinutes = 0;
-  let totalNonProductionWorkingMinutes = 0;
-
-  // ---- Working minutes from working_hour_entries.
-  {
-    const wheRes = await hoursRead;
-    for (const r of wheRes.results ?? []) {
-      const mins = Math.round((Number(r.hours) || 0) * 60);
-      const day = ensure(r.date);
-      day.workingMinutes += mins;
-      if (productionDeptCodes.has(r.departmentCode)) {
-        totalProductionWorkingMinutes += mins;
-      } else {
-        totalNonProductionWorkingMinutes += mins;
-      }
-      if (r.workerId) {
-        workerIds.add(r.workerId);
-        const wc = day.workersByWorker.get(r.workerId);
-        if (wc) {
-          wc.workingMinutes += mins;
-        } else {
-          day.workersByWorker.set(r.workerId, {
-            workerId: r.workerId,
-            workingMinutes: mins,
-            productionMinutes: 0,
-            jobs: [],
-          });
-        }
-      }
-    }
-  }
-
-  // ---- Production minutes: completed/transferred JCs in [from, to], scoped
-  // to leader depts. Category filter applied post-PO-join. Dedup per JC.
-  {
-    const jcRes = await cardsRead;
-    const candidateJcs = jcRes.results ?? [];
-
-    const poIds = Array.from(
-      new Set(
-        candidateJcs
-          .map((j) => j.productionOrderId)
-          .filter((id): id is string => typeof id === "string" && id.length > 0),
-      ),
-    );
-    const poMetaById = new Map<string, DeptPerfPoMetaRow>();
-    if (poIds.length > 0) {
-      const ph = poIds.map(() => "?").join(",");
-      const r = await db.prepare(
-        `SELECT id, poNo, productCode, productName, sizeLabel, itemCategory
-           FROM production_orders WHERE id IN (${ph})`,
-      )
-        .bind(...poIds)
-        .all<DeptPerfPoMetaRow>();
-      for (const row of r.results ?? []) {
-        poMetaById.set(row.id, row);
-      }
-    }
-
-    const allowedCatSet = new Set<string>(activeCats);
-    const keptJcs = candidateJcs.filter((jc) => {
-      if (!jc.completedDate) return false;
-      const cat = poMetaById.get(jc.productionOrderId)?.itemCategory ?? null;
-      return cat !== null && allowedCatSet.has(cat);
-    });
-
-    let allPics: PiecePicRow[] = [];
-    if (keptJcs.length > 0) {
-      const ids = keptJcs.map((j) => j.id);
-      const ph = ids.map(() => "?").join(",");
-      const r = await db.prepare(
-        `SELECT jobCardId, pieceNo, pic1Id, pic2Id
-           FROM piece_pics WHERE jobCardId IN (${ph})`,
-      )
-        .bind(...ids)
-        .all<PiecePicRow>();
-      allPics = r.results ?? [];
-    }
-    const picsByJc = new Map<string, PiecePicRow[]>();
-    for (const p of allPics) {
-      const arr = picsByJc.get(p.jobCardId) ?? [];
-      arr.push(p);
-      picsByJc.set(p.jobCardId, arr);
-    }
-
-    for (const jc of keptJcs) {
-      const date = jc.completedDate as string;
-      // B3 fix: per-unit → total via × wipQty. See worker.ts:1475 comment.
-      // jcMinutesTotal applies that ×wipQty for normal depts and skips it for
-      // FAB_CUT (estMinutes/actualMinutes is already the per-SET total there).
-      const mins = jcMinutesTotal(jc.actualMinutes ?? jc.estMinutes ?? 0, jc);
-      const day = ensure(date);
-      day.productionMinutes += mins;
-
-      const jcWorkerIds = new Set<string>();
-      if (jc.pic1Id) {
-        workerIds.add(jc.pic1Id);
-        jcWorkerIds.add(jc.pic1Id);
-      }
-      if (jc.pic2Id) {
-        workerIds.add(jc.pic2Id);
-        jcWorkerIds.add(jc.pic2Id);
-      }
-      for (const p of picsByJc.get(jc.id) ?? []) {
-        if (p.pic1Id) {
-          workerIds.add(p.pic1Id);
-          jcWorkerIds.add(p.pic1Id);
-        }
-        if (p.pic2Id) {
-          workerIds.add(p.pic2Id);
-          jcWorkerIds.add(p.pic2Id);
-        }
-      }
-
-      const meta = poMetaById.get(jc.productionOrderId);
-      day.jobs.push({
-        jobCardId: jc.id,
-        poNo: meta?.poNo ?? null,
-        departmentCode: jc.departmentCode ?? "",
-        productCode: meta?.productCode ?? "",
-        productName: meta?.productName ?? "",
-        wipLabel: jc.wipLabel ?? null,
-        sizeLabel: meta?.sizeLabel ?? null,
-        productionMinutes: mins,
-        workerIds: jcWorkerIds,
-      });
-
-      // Per-worker share — the payslip rule, same as the admin endpoint.
-      const jcMins = jc.estMinutes ?? jc.actualMinutes ?? 0;
-      const perWorkerMins = creditCardToPics(jcMins, jc);
-
-      for (const [wid, myMins] of perWorkerMins) {
-        let wc = day.workersByWorker.get(wid);
-        if (!wc) {
-          wc = {
-            workerId: wid,
-            workingMinutes: 0,
-            productionMinutes: 0,
-            jobs: [],
-          };
-          day.workersByWorker.set(wid, wc);
-        }
-        wc.productionMinutes += myMins;
-        wc.jobs.push({
-          jobCardId: jc.id,
-          productCode: meta?.productCode ?? "",
-          productName: meta?.productName ?? "",
-          wipLabel: jc.wipLabel ?? null,
-          poNo: meta?.poNo ?? null,
-          productionMinutes: myMins,
-        });
-      }
-    }
-  }
-
-  // ---- Resolve worker names in one batch.
-  const workerNameById = new Map<string, string>();
-  if (workerIds.size > 0) {
-    const ids = Array.from(workerIds);
-    const ph = ids.map(() => "?").join(",");
-    const r = await db.prepare(
-      `SELECT id, name FROM workers WHERE id IN (${ph})`,
-    )
-      .bind(...ids)
-      .all<{ id: string; name: string }>();
-    for (const row of r.results ?? []) {
-      workerNameById.set(row.id, row.name);
-    }
-  }
-
-  // Helpers / 杂工 (owner 2026-11-11): kept in the hours, left out of production
-  // efficiency, no personal efficiency (0 + isHelper → the phone shows "—").
-  const leaderHelpers = await helpersRead;
-  const daily = Array.from(byDate.entries())
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([date, cell]) => {
-      const workers = Array.from(cell.workersByWorker.values())
-        .map((w) => ({
-          workerId: w.workerId,
-          workerName: workerNameById.get(w.workerId) ?? "",
-          workingMinutes: w.workingMinutes,
-          productionMinutes: w.productionMinutes,
-          // Owner 2026-12-09: helpers have their own efficiency too.
-          efficiencyPct:
-            w.workingMinutes > 0
-              ? Math.round((w.productionMinutes / w.workingMinutes) * 100)
-              : 0,
-          // A helper who scanned that day is a worker that day (owner 2026-11-18).
-          ...(leaderHelpers.has(w.workerId) && w.productionMinutes <= 0 ? { isHelper: true } : {}),
-          jobs: w.jobs
-            .slice()
-            .sort((a, b) => b.productionMinutes - a.productionMinutes),
-        }))
-        .sort((a, b) => b.workingMinutes - a.workingMinutes);
-
-      const jobs = cell.jobs
-        .map((j) => ({
-          jobCardId: j.jobCardId,
-          poNo: j.poNo,
-          departmentCode: j.departmentCode,
-          productCode: j.productCode,
-          productName: j.productName,
-          wipLabel: j.wipLabel,
-          sizeLabel: j.sizeLabel,
-          productionMinutes: j.productionMinutes,
-          workers: Array.from(j.workerIds).map((id) => ({
-            id,
-            name: workerNameById.get(id) ?? "",
-          })),
-        }))
-        .sort((a, b) => b.productionMinutes - a.productionMinutes);
-
-      let hw = 0;
-      let hp = 0;
-      for (const w of workers) if (w.isHelper) { hw += w.workingMinutes; hp += w.productionMinutes; }
-      return {
-        date,
-        workingMinutes: cell.workingMinutes,
-        productionMinutes: cell.productionMinutes,
-        // Overall (owner 2026-12-09) — helpers in.
-        efficiencyPct:
-          cell.workingMinutes > 0
-            ? Math.round((cell.productionMinutes / cell.workingMinutes) * 100)
-            : 0,
-        overallPct:
-          cell.workingMinutes > 0
-            ? Math.round((cell.productionMinutes / cell.workingMinutes) * 100)
-            : 0,
-        helperWorkingMinutes: hw,
-        helperProductionMinutes: hp,
-        workers,
-        jobs,
-      };
-    });
-
-  const totalWorking = daily.reduce((s, r) => s + r.workingMinutes, 0);
-  const totalProduction = daily.reduce((s, r) => s + r.productionMinutes, 0);
-  const totalHw = daily.reduce((s, r) => s + r.helperWorkingMinutes, 0);
-
+  // A leader of both categories sees everything, as the office does with no filter:
+  // hours without a category and accessories too.
+  const { _snap_payload: { data: office } } = await computeDepartmentPerformance(
+    c, fromStr, toStr, departmentCode, activeCats.length === 1 ? activeCats[0] : null,
+    { departments: leaderDepts, db },
+  );
   return {
+    ...office,
     isLeader: true,
-    range: { from: fromStr, to: toStr },
-    departmentCode,
     category,
     availableDepartments: leaderDepts,
     availableCategories: allowedCats,
-    totals: {
-      workingMinutes: totalWorking,
-      productionMinutes: totalProduction,
-      // Prod vs non-prod working-minute split for the /worker/team KPI
-      // subtitle. Production = WHE rows whose departmentCode has
-      // isProduction=1. Non-production = the rest (Warehousing / Repair
-      // / Maintenance / Production Shortfall). The Avg Efficiency
-      // denominator is productionWorkingMinutes; the headline Working
-      // Hrs card sums both so the operator can reconcile the two.
-      productionWorkingMinutes: totalProductionWorkingMinutes,
-      nonProductionWorkingMinutes: totalNonProductionWorkingMinutes,
-      // Production efficiency — helpers left out; Overall = everyone.
-      // Overall (owner 2026-12-09) — helpers in.
-      efficiencyPct:
-        totalWorking > 0
-          ? Math.round((totalProduction / totalWorking) * 100)
-          : 0,
-      overallPct:
-        totalWorking > 0
-          ? Math.round((totalProduction / totalWorking) * 100)
-          : 0,
-      helperWorkingMinutes: totalHw,
-      workerCount: workerIds.size,
-    },
-    daily,
+    // All hours here are the ones efficiency is divided by.
+    totals: { ...office.totals, productionWorkingMinutes: office.totals.workingMinutes, nonProductionWorkingMinutes: 0 },
   };
     },
   );

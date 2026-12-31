@@ -115,12 +115,15 @@ const reloadsFor = (what: string): string[] =>
   (sessionStorage.getItem(`hookka-reloaded-for:${what}`) ?? "").split(" ").filter(Boolean);
 /**
  * Reloads by itself in this tab. One for each file: if that did not help, a second will not.
+ * That holds for `withinMs`: a phone keeps its tab for days, and a page that failed and opened
+ * this morning may reload for itself again tonight.
+ * An iPhone names no file, so nobody can look first whether it is there: three, 20 s apart.
  * A release gets three, 20 s apart: a reload can still bring the old page, from the service
  * worker when the line drops, or from the site in the minute of a release.
  */
-function mayReloadFor(what: string, tries = 1): "now" | "later" | "no" {
+function mayReloadFor(what: string, tries = 1, withinMs = Infinity): "now" | "later" | "no" {
   try {
-    const at = reloadsFor(what);
+    const at = reloadsFor(what).filter((t) => Date.now() - Number(t) < withinMs);
     if (at.length >= tries) return "no";
     return at.length && Math.abs(Date.now() - Number(at[at.length - 1])) < 20_000 ? "later" : "now";
   } catch {
@@ -158,7 +161,10 @@ export async function lookForPage(err: unknown, showing: () => boolean): Promise
   if (release === "no" && (missing === "gone" || !file)) return "stuck";
   if (missing) return missing;
   const what = target || `${location.pathname} ${running}`; // an iPhone names no file
-  if (release !== "now" && mayReloadFor(what) !== "now") return "stuck";
+  if (release !== "now") {
+    const page = mayReloadFor(what, target ? 1 : 3, 10 * 60_000);
+    if (page !== "now") return page === "later" && !target ? "weak" : "stuck";
+  }
   await reloadWhile(showing, () => sessionStorage.setItem(`hookka-reloaded-for:${what}`, [...reloadsFor(what), Date.now()].join(" ")));
   return "reloading";
 }
