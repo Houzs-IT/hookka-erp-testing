@@ -51,6 +51,7 @@ import type { Lost } from "./scan-types";
 import { deptLabel } from "@/lib/status-labels";
 import { mytWallClock, todayYmdMY } from "@/lib/utils";
 import { clockOutIsEarly } from "@/lib/punch-early";
+import { saveEnded, saveStarted } from "@/lib/saves-in-flight";
 
 // workerFetch handles auth + 401 redirect, but we still want runtime-typed
 // JSON parsing on top — cast through a passthrough envelope schema.
@@ -250,6 +251,10 @@ async function getPunchLocation(
     );
   });
 }
+
+// The 15 s above does not run while the phone's permission question is open, so the whole wait has its own limit:
+// a punch counts as a save, and a new version waits for it.
+const LOCATION_WAIT_MS = 60_000;
 
 // ---------- announcements "seen" tracking (localStorage, v1) ----------
 // We don't keep a per-worker read table server-side; the unread dot is purely
@@ -754,6 +759,8 @@ export default function WorkerHomePage() {
   async function handleClock(action: "CLOCK_IN" | "CLOCK_OUT") {
     setClocking(true);
     setClockErr(null);
+    // Photo, location and send count as one save, so a new version waits for all of it, also from another tab.
+    saveStarted();
     try {
       // Anti-buddy-punching: a selfie is REQUIRED to punch. The camera opens
       // first; if the worker cancels it, we abort with a clear message (they
@@ -769,7 +776,11 @@ export default function WorkerHomePage() {
       // friendly early stop, not the only guard. Pass the state probed on mount
       // so a known-'denied' worker is not re-prompted.
       const locationAsked = performance.now();
-      const loc = await getPunchLocation(locState);
+      const loc = await Promise.race([
+        getPunchLocation(locState),
+        // eslint-disable-next-line no-restricted-syntax -- one bounded wait inside a tap
+        new Promise<null>((r) => setTimeout(r, LOCATION_WAIT_MS, null)),
+      ]);
       // Measured only: how long the worker waits for the phone's position.
       reportPerf(loc ? "punch_location_ms" : "punch_location_none_ms", performance.now() - locationAsked);
       if (!loc) {
@@ -822,6 +833,7 @@ export default function WorkerHomePage() {
       await refreshToday().catch(() => {});
       setClockErr(t("home.punchUnclear"));
     } finally {
+      saveEnded();
       setClocking(false);
     }
   }

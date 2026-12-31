@@ -22,13 +22,15 @@ test("the poll isn't restarted by an inline callback", () => {
 });
 
 // HK-0146 — the dashboard's "Reload for new version?" dialog popped up on
-// every deploy and blocked work. A toast is enough: the reload happens on the
-// next page change anyway.
-test("a new deploy shows a toast, not a blocking reload dialog", () => {
+// every deploy and blocked work. A small bar is enough: the reload happens by itself.
+test("a new deploy shows a small bar, not a blocking reload dialog", () => {
   const layout = readFileSync("src/layouts/DashboardLayout.tsx", "utf8");
-  assert.match(layout, /toast\.info\("A new version is available/);
+  assert.match(layout, /<NewVersionBar \/>/);
   assert.doesNotMatch(layout, /Reload for new version\?/);
   assert.doesNotMatch(layout, /useConfirm/);
+  const bar = readFileSync("src/components/new-version-bar.tsx", "utf8");
+  assert.match(bar, /role="status"/);
+  assert.doesNotMatch(bar, /aria-modal|role="dialog"/);
 });
 
 test("every app shell picks up a new deploy", () => {

@@ -37,6 +37,7 @@ import { workerFetch } from "@/layouts/WorkerLayout";
 import { WorkerNotLoaded, WorkerSlowLoad } from "@/components/worker/slow-load";
 import { LostAnswer, notSavedLine, whyLost } from "./lost";
 import type { Lost } from "./scan-types";
+import { useUnsaved } from "@/lib/use-nav-guard";
 
 type QcItem = {
   id: string;
@@ -163,6 +164,7 @@ function InspectionCard({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
+  useUnsaved(!sent && (Object.keys(answers).length > 0 || (subjects.length > 1 && !!subjectId)));
 
   const setResult = (itemId: string, result: Result) =>
     setAnswers((prev) => ({

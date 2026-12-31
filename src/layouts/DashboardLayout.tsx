@@ -12,6 +12,7 @@ import { UpdatingHint } from "@/components/layout/updating-hint";
 import { ToastProvider, useToast } from "@/components/ui/toast";
 import { fetchVariantsConfig, subscribeKvConfigSaveError, VARIANTS_CONFIG_KEY } from "@/lib/kv-config";
 import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
+import { NewVersionBar } from "@/components/new-version-bar";
 import { DASHBOARD_ROUTE_ELEMENTS } from "@/dashboard-routes";
 import { FloatingChatButton } from "@/components/assistant/FloatingChatButton";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
@@ -21,6 +22,24 @@ import { asksFullPage, FULL_PAGE_MARK } from "@/pages/m/lib/phone-screens";
 import { historyIdx, recordEntry } from "@/lib/nav-trail";
 import { HighlightFromUrl } from "@/components/HighlightFromUrl";
 
+const FULL_AT_KEY = "hookka-full-page-at";
+function keptFullAt(): string | null {
+  try {
+    const [load] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+    return load?.type === "reload" ? sessionStorage.getItem(FULL_AT_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+function keepFullAt(path: string | null): void {
+  try {
+    if (path === null) sessionStorage.removeItem(FULL_AT_KEY);
+    else sessionStorage.setItem(FULL_AT_KEY, path);
+  } catch {
+    /* storage blocked: a reload then opens the phone screen */
+  }
+}
+
 /** Shared settings are saved half a second after the change, often from a page already left: a save that failed is told here. */
 function SettingsNotSavedWatcher() {
   const { toast } = useToast();
@@ -28,17 +47,10 @@ function SettingsNotSavedWatcher() {
   return null;
 }
 
-// Lives inside ToastProvider so it can pop a toast when a new deploy lands.
-// Polls for a new bundle hash every 2 min + on focus. On change: a toast only,
-// then reloads on the next page change (never mid-form), so no tab stays on an
-// old deploy. HK-0146: no blocking "Reload?" dialog — it popped up on every
-// deploy mid-work and added nothing the next-page-change reload doesn't do.
+// Polls for a new bundle every 2 min, on focus and on each page. A newer one loads by itself when
+// that disturbs nobody, and until then a small bar says so. HK-0146: no blocking "Reload?" dialog.
 function NewVersionWatcher() {
-  const { toast } = useToast();
-  useAutoUpdateOnNavigate(() => {
-    toast.info("A new version is available — it will load on your next page change.");
-  });
-  return null;
+  return useAutoUpdateOnNavigate() ? <NewVersionBar /> : null;
 }
 
 // The phone frame is loaded only when a phone shows a full page, so it stays out of the computer's first download.
@@ -68,7 +80,13 @@ export default function DashboardLayout() {
   // A phone button may ask for the full page of an address that has its own phone screen; it stays the full page
   // while the person stays on that address (the page may rewrite its own query without the router state).
   const asked = asksFullPage(state);
-  const [fullAt, setFullAt] = useState<string | null>(null);
+  // Kept across a reload (a new version loads by itself), so that the person stays on the full page.
+  const [fullAt, setFullAt] = useState<string | null>(keptFullAt);
+  // Forgotten when the frame is left; a reload runs no cleanup, so it survives that.
+  useEffect(() => {
+    keepFullAt(fullAt);
+    return () => keepFullAt(null);
+  }, [fullAt]);
   if (asked && fullAt !== pathname) setFullAt(pathname);
   else if (!asked && fullAt !== null && fullAt !== pathname) setFullAt(null);
 

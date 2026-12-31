@@ -42,6 +42,9 @@ const container = () => ({
 // What the version before 2026-12-26 left on the phone: nobody's name on it.
 store.set("hookka.worker.todayCache", '{"worker":{"name":"Ali"}}');
 
+const session = new Map();
+globalThis.sessionStorage = { getItem: (k) => session.get(k) ?? null, setItem: (k, v) => void session.set(k, String(v)), removeItem: (k) => void session.delete(k) };
+
 const React = await import("react");
 globalThis.React = React;
 const { createRoot } = await import("react-dom/client");
@@ -257,19 +260,21 @@ test("a new morning never shows yesterday's punch, also on a phone left open ove
 });
 
 test("a new version waits: not under the worker's hands, not while a save is on its way", async (t) => {
-  t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 1_000_000_000_000 });
+  // Three hours after the page was loaded: a version does not load by itself before two.
+  t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: Math.round(performance.timeOrigin) + 3 * 3_600_000 });
   let live = "one";
   let usedAt = Date.now();
   globalThis.fetch = async () => ({ ok: true, text: async () => `<script type="module" src="/assets/index-${live}.js">` });
   let go;
   function Shell() {
     go = useNavigate();
-    useAutoUpdateOnNavigate(undefined, QUIET);
+    useAutoUpdateOnNavigate(lastUse);
     return null;
   }
-  const QUIET = { awayMs: 120_000, idleMs: 600_000, usedAt: () => usedAt };
+  const lastUse = () => usedAt;
   const start = async () => {
     reloads = 0;
+    session.clear();
     const root = createRoot(container(), { onUncaughtError: (e) => { throw e; } });
     root.render(React.createElement(MemoryRouter, { initialEntries: ["/worker/scan"] }, React.createElement(Shell)));
     await settle();

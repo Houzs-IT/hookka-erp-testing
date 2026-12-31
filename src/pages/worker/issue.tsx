@@ -16,6 +16,7 @@ import { workerFetch } from "@/layouts/WorkerLayout";
 import { compressImage } from "@/lib/image-compress";
 import { WorkerActionResultSchema } from "@/lib/schemas/worker-job";
 import { notSavedLine } from "./lost";
+import { useUnsaved } from "@/lib/use-nav-guard";
 
 const CATEGORIES: Array<{ key: string; id: string }> = [
   { key: "issue.cat.material", id: "MATERIAL" },
@@ -33,6 +34,7 @@ export default function WorkerIssuePage() {
   const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useUnsaved(!!category || !!description || !!photo);
 
   async function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];

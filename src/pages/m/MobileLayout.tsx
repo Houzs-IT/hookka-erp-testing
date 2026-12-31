@@ -60,6 +60,7 @@ import { MailCenterScreen, MailThreadScreen } from "./screens/comms/mail/MailScr
 import { MODULE_CONFIGS } from "./config/modules";
 import { preloadMobileCritical } from "./lib/preload";
 import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
+import { NewVersionBar } from "@/components/new-version-bar";
 import { bootstrapMobileTheme } from "./lib/theme-mode";
 import {
   ResponsiveLayoutProvider,
@@ -416,9 +417,8 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
     preloadMobileCritical();
   }, []);
 
-  // Phones never checked for a new deploy at all — pick it up on the next
-  // screen change (BUG-2026-09-23-184).
-  useAutoUpdateOnNavigate();
+  // Phones never checked for a new deploy at all (BUG-2026-09-23-184). Same moments as the other shells.
+  const newVersion = useAutoUpdateOnNavigate();
 
   const [railPreferences, setRailPreferences] = useState(() => ({
     "tablet-portrait": readRailExpandedPreference("tablet-portrait"),
@@ -565,6 +565,8 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
             // Sideways overflow is cut in touch-targets.css ([data-mobile-content]): a phone without "clip" needs a second rule.
           }}
         >
+          {/* In the page, not over it: document screens keep their action buttons at the bottom. */}
+          {newVersion ? <NewVersionBar inline /> : null}
           <HighlightFromUrl />
           <UpdatingHint />
           <LoadNotice />

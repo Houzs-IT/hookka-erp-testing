@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { useToast } from "@/components/ui/toast";
+import { useUnsaved } from "@/lib/use-nav-guard";
 import { Plus, X } from "lucide-react";
 import { DEFAULT_TIMES, MAX_TIMES, type Frequency } from "@/api/lib/report-settings";
 
@@ -182,6 +183,8 @@ function ReportCard({
     saved.times.join(",") !== times.join(",") ||
     saved.weekday !== weekday ||
     saved.monthDay !== monthDay;
+  // Never saved: "dirty" is true before anyone edits, so only a changed recipient list counts.
+  useUnsaved(saved ? dirty : pics.join(",") !== fallback.join(","));
 
   const nameOf = (email: string) => users.find((u) => u.email.toLowerCase() === email)?.displayName;
 

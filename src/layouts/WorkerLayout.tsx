@@ -22,6 +22,7 @@ import {
   type WorkerLang,
 } from "@/lib/worker-i18n";
 import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
+import { NewVersionBar } from "@/components/new-version-bar";
 import { useDay } from "@/pages/worker/use-day";
 import { WORKER_ME_KEY, forgetWorkerCopies } from "@/lib/worker-copies";
 import { armSound } from "@/lib/scan/feedback";
@@ -34,10 +35,9 @@ import { HighlightFromUrl } from "@/components/HighlightFromUrl";
 export const WORKER_TOKEN_KEY = "hookka.worker.token";
 export { WORKER_ME_KEY };
 
-// When a phone may load a new version by itself: it comes back after 2 minutes in a pocket, or nobody touched it
-// for 10 minutes. A phone on a stand scans for hours without a touch, so a request counts as use too.
+// A phone on a stand scans for hours without a touch, so a request counts as use for a new version too.
 let askedAt = 0;
-const WORKER_QUIET = { awayMs: 2 * 60_000, idleMs: 10 * 60_000, usedAt: () => askedAt };
+const lastAsked = () => askedAt;
 
 // The first tap anywhere in the app lets the scanner beep.
 armSound();
@@ -132,7 +132,7 @@ export default function WorkerLayout() {
   // because nothing told it to update). A new deploy is loaded with the next page,
   // or when the phone comes back from the pocket: never in the middle of a punch
   // or a scan (BUG-2026-12-26-211145).
-  useAutoUpdateOnNavigate(undefined, WORKER_QUIET);
+  const newVersion = useAutoUpdateOnNavigate(lastAsked);
   const day = useDay();
 
   // Reactive token check — redirect to login if missing.
@@ -208,6 +208,20 @@ export default function WorkerLayout() {
 
       {/* ----- Page body ----- */}
       <main data-load-frame className="flex-1 max-w-md w-full mx-auto px-4 py-4 pb-28">
+        {newVersion && (
+          <NewVersionBar
+            inline
+            underHeader
+            words={{
+              message: t("update.ready"),
+              refresh: t("update.refresh"),
+              later: t("update.later"),
+              title: t("update.title"),
+              ask: t("update.ask"),
+              stay: t("common.cancel"),
+            }}
+          />
+        )}
         {/* PWA install card — Android one-tap install / iOS Add-to-Home hint.
             Self-hides when already installed or once dismissed. Skipped on the
             login screen (nothing to anchor an install decision to yet). */}

@@ -12,6 +12,7 @@ import { LostAnswer, whyLost } from "./lost";
 import { countSaved } from "./dept-count-saves";
 import { lostNotice, refusalNotice, sheetLostNotice, shortNotice, type Refused } from "./scan-notices";
 import type { Result } from "./scan-types";
+import { useUnsaved } from "@/lib/use-nav-guard";
 
 type Line = { lineNo: number; wipCode: string; partName: string; sizeLabel: string; fabricCode: string; special?: string; qty: number; doneQty: number };
 type Order = { orderNo: string; dept: string; deptName: string; lines: Line[]; lineNo: number | null; workers?: { id: string; name: string }[] };
@@ -31,6 +32,7 @@ export function WorkOrderScan({ code, next, onClose }: { code: string; next: Act
   const ids = useRef(new Map<string, string>());
   const [pic2, setPic2] = useState("");
   const [saved, setSaved] = useState(0);
+  useUnsaved(!!order && !done);
 
   useEffect(() => {
     let live = true;

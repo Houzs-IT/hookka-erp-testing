@@ -7,6 +7,7 @@ import type { Taken } from "@/lib/scan/feedback";
 import { boxesToSend, type Box, type Post } from "@/lib/scan/rack-list";
 import { useRackList } from "@/lib/scan/use-rack-list";
 import { knownRacks, loadRacks } from "./racks";
+import { useUnsaved } from "@/lib/use-nav-guard";
 
 const nameIn = (racks: { id?: string; rack: string }[], id: string) => racks.find((r) => r.id === id)?.rack ?? "";
 
@@ -21,6 +22,7 @@ async function post(rackLocationId: string, boxes: Box[]): Promise<Post> {
 
 export function useStockIn(workerId: string) {
   const { list, state } = useRackList(`hookka.rackList.${workerId}`, post);
+  useUnsaved(state.boxes.length > 0);
 
   /** The QR of a rack was read. */
   const open = useCallback(
