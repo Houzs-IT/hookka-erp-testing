@@ -11,6 +11,8 @@
 //      • longtask  (>= 50ms blocking main thread)  → "the UI froze"
 //      • LCP       (Largest Contentful Paint)     → "page took forever to render"
 //      • FCP       (First Contentful Paint)       → "first paint was slow"
+//      • long-animation-frame, over 1 s only      → "which code froze it"
+//        (lib/freeze-cause.ts; browsers without it send nothing extra)
 //
 // Events are batched in-memory and flushed to /api/fe-rum/event every
 // FLUSH_INTERVAL_MS or on `visibilitychange` (page-hide). The worker
@@ -25,8 +27,16 @@
 // (i.e. login page). FE RUM only emits for authenticated sessions so
 // public traffic doesn't drown the signal.
 // ---------------------------------------------------------------------------
+import { freezeCause, maskPath, type FreezeCause, type LongFrame } from "./freeze-cause";
 
 type RumEvent =
+  // Why a freeze of over 1 s happened. No `who`: the code is at fault, not a person.
+  | (FreezeCause & {
+      kind: "freeze";
+      route: string; // ids masked
+      after: string; // the server answer that arrived just before, ids masked; "" when none
+      ts: number;
+    })
   | {
       kind: "error";
       route: string;
@@ -70,6 +80,10 @@ type RumEvent =
        *  the stuck row's actor column (display only, never auth). */
       who?: string;
     };
+
+// The last few server answers, so that a freeze can say which one it came after.
+const AFTER_ANSWER_MS = 2000;
+let answers: { at: number; path: string }[] = [];
 
 /** Why no answer came: the connection broke, our own time limit was reached, or the page stopped asking. */
 export type WhyNoAnswer = "broken" | "late" | "left";
@@ -169,6 +183,8 @@ export function reportApiCall(opts: {
   // health dashboard (92 hits, p95 299s) — almost entirely self-inflicted, and
   // it crowded out the real slow endpoints it exists to surface.
   if (endpoint === RUM_ENDPOINT) return;
+
+  if (status > 0) answers = [...answers, { at: performance.now(), path: maskPath(endpoint) }].slice(-10);
 
   // 2. Drop durations that span a tab suspension.
   //
@@ -570,6 +586,27 @@ export function initFeRum(): void {
     };
   });
 
+  // The same freeze as the browser's animation frame sees it, with the script that ran.
+  // Chromium only; asked first, so other browsers do nothing at all.
+  if (PerformanceObserver.supportedEntryTypes?.includes("long-animation-frame")) {
+    observeMetric("long-animation-frame", (entry) => {
+      const frame = entry as unknown as LongFrame;
+      const end = frame.startTime + frame.duration;
+      if (printFrom >= 0 && frame.startTime <= printTo && end >= printFrom) return null;
+      const cause = freezeCause(frame, window.location.origin, boxWait(frame.startTime, end));
+      if (!cause) return null;
+      let after = "";
+      for (const a of answers) if (a.at <= frame.startTime + 50 && a.at >= frame.startTime - AFTER_ANSWER_MS) after = a.path;
+      return {
+        kind: "freeze",
+        route: maskPath(routeAt(routeLog, frame.startTime) ?? currentRoute()),
+        ...cause,
+        after,
+        ts: Date.now(),
+      };
+    });
+  }
+
   // LCP — Largest Contentful Paint. The classic Core Web Vital. The
   // observer fires multiple times as larger elements paint; we report
   // EVERY observation and let the dashboard compute P95 across them.
@@ -652,5 +689,6 @@ export function _stopFeRumForTests(): void {
   inited = false;
   queue.length = 0;
   routeLog = [];
+  answers = [];
   markRouteAlive();
 }

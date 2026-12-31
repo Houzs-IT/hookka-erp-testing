@@ -1734,8 +1734,33 @@ app.get("/fe-errors", async (c) => {
 // "longtask P95 = 480ms on /production/orders" → the production page
 // freezes the UI for nearly half a second. Same workaround as backend
 // percentiles: pull raw values, compute in JS.
+// Why the page froze for over 1 s (routes/fe-rum.ts "fe_freeze"), worst first.
+async function freezeRows(accountId: string, token: string, WINDOW: string) {
+  const resp = await runAeSql(accountId, token, `
+    SELECT blob2 AS route, blob3 AS started, blob4 AS file, blob6 AS fn, blob7 AS answer, blob8 AS pos,
+           count() AS n, max(double1) AS worst, max(double2) AS script, max(double3) AS draw
+    FROM hookka_erp_metrics
+    WHERE blob1 = 'fe_freeze'
+      AND timestamp > NOW() - ${WINDOW}
+    GROUP BY route, started, file, fn, answer, pos
+    ORDER BY worst DESC
+    LIMIT 20
+  `);
+  const text = (v: unknown) => String(v ?? "");
+  const num = (v: unknown) => Math.round(Number(v) || 0);
+  return (resp.data ?? []).map((r) => {
+    const row = r as Record<string, unknown>;
+    return {
+      route: text(row.route), by: text(row.started), file: text(row.file), fn: text(row.fn), after: text(row.answer),
+      at: Number(row.pos ?? -1), hits: num(row.n), worstMs: num(row.worst), scriptMs: num(row.script), drawMs: num(row.draw),
+    };
+  });
+}
+
 app.get("/fe-perf", async (c) => {
   const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
+  // Its own read: when it fails the speed figures still show.
+  const freezes = await withAe(c, (accountId, token) => freezeRows(accountId, token, WINDOW));
   const data = await withAe(c, async (accountId, token) => {
     const sql = `
       SELECT blob2 AS route,
@@ -1788,7 +1813,7 @@ app.get("/fe-perf", async (c) => {
     });
     return out.slice(0, 30);
   });
-  return c.json({ success: true, data: data ?? [] });
+  return c.json({ success: true, data: data ?? [], freezes: freezes ?? [] });
 });
 
 // ---------------------------------------------------------------------------

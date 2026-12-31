@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { pageBanner } from "@/lib/health-status";
 import type { DayWaits } from "@/lib/slow-times";
 import { SlowTimesCard } from "./slow-times";
+import { FreezeCauses, type FreezeCauseRow } from "./freeze-causes";
 import { ScanTimesCard } from "./scan-times";
 import { keyProblems, type KeyProbeResult } from "@/lib/key-probe";
 import {
@@ -593,6 +594,7 @@ export default function AdminHealthPage() {
   const { data: fePerfResp } = useCachedJson<{
     success: boolean;
     data: FePerfRow[];
+    freezes?: FreezeCauseRow[];
   }>(`/api/admin/health/fe-perf${rangeQS}`, 60);
   const { data: feApiResp } = useCachedJson<{
     success: boolean;
@@ -1381,6 +1383,7 @@ export default function AdminHealthPage() {
                     </table>
                   </div>
                 )}
+                <FreezeCauses rows={fePerfResp?.freezes ?? []} />
               </CardContent>
             </Card>
           </div>

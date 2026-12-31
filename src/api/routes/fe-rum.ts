@@ -31,6 +31,18 @@
 //     double1 = value_ms
 //     indexes = ["fe_perf"]
 //
+//   Freeze (over 1 s, Chromium only; lib/freeze-cause.ts):
+//     blob1 = "fe_freeze"
+//     blob2 = route, ids masked
+//     blob3 = what started it (click | timer | response | ...)
+//     blob4 = our build file, "" when none of our code ran long
+//     blob5 = "" (no person, on purpose)
+//     blob6 = function name
+//     blob7 = server answer just before (/api/path, ids masked)
+//     blob8 = position in the file
+//     double1 = frozen ms, double2 = that function's ms, double3 = drawing ms
+//     indexes = ["fe_freeze"]
+//
 // We DO NOT echo the events back in the response — RUM is fire-and-
 // forget from the FE perspective. Body is `{ events: [...] }`, response
 // is `{ ok: true, n: N }`.
@@ -38,6 +50,7 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { phoneKind } from "../../lib/scan-times";
+import { FREEZE_EXPLAIN_MS, FREEZE_STARTS, FUNCTION_NAME, OUR_FILE, maskPath, type FreezeCause } from "../../lib/freeze-cause";
 
 const app = new Hono<Env>();
 
@@ -126,7 +139,8 @@ type StuckEv = {
   ts: number;
   who?: string;
 };
-type AnyEv = ErrorEv | PerfEv | ApiEv | StuckEv;
+type FreezeEv = FreezeCause & { kind: "freeze"; route: string; after: string; ts: number };
+type AnyEv = ErrorEv | PerfEv | ApiEv | StuckEv | FreezeEv;
 
 // Conservative per-request cap. Matches the FE batch size; a malicious
 // client trying to flood AE would hit this and get truncated.
@@ -196,6 +210,27 @@ app.post("/event", async (c) => {
             userId.slice(0, 64),
           ],
           doubles: [value],
+        });
+      } else if (ev.kind === "freeze") {
+        const f = ev as FreezeEv;
+        const value = Number(f.value);
+        if (!Number.isFinite(value) || value <= FREEZE_EXPLAIN_MS) continue;
+        // Open endpoint: only the shapes the browser code can produce are kept.
+        const fits = (v: unknown, shape: RegExp) => (shape.test(String(v ?? "")) ? String(v) : "");
+        const num = (v: unknown) => Number(v) || 0;
+        ae?.writeDataPoint?.({
+          indexes: ["fe_freeze"],
+          blobs: [
+            "fe_freeze",
+            maskPath(String(f.route ?? "")),
+            FREEZE_STARTS.includes(f.by) ? f.by : "unknown",
+            fits(f.file, OUR_FILE),
+            "",
+            fits(f.fn, FUNCTION_NAME),
+            f.after ? maskPath(String(f.after)) : "",
+            String(Math.round(num(f.at))),
+          ],
+          doubles: [value, num(f.script), num(f.draw)],
         });
       } else if (ev.kind === "api") {
         const a = ev as ApiEv;
