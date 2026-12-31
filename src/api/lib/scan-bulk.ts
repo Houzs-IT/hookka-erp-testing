@@ -102,7 +102,7 @@ const groupBinds = (poIds: string[]): string[] => [...poIds, ...poIds, ...poIds]
 
 /** Product → the base model its orders are cut under: the active BOM first,
  *  then the newest (withCoveringFabCut, po-current-department.ts). */
-async function loadBaseModels(db: D1Database, poIds: string[]): Promise<Map<string, string>> {
+export async function loadBaseModels(db: D1Database, poIds: string[]): Promise<Map<string, string>> {
   const res = await db
     .prepare(
       `SELECT productCode, baseModel FROM bom_templates

@@ -2,7 +2,7 @@
 // Visual + interaction source: the approved Home Operations HTML (cards AND every opened detail). Data and rules are the repo's own:
 // desktop dashboards/CostingPanel.tsx and dashboards/ProductionDailyPanels.tsx (sub="plan").
 import { useMemo, useState } from "react";
-import { CalendarDays, Calculator, Info, Target } from "lucide-react";
+import { CalendarDays, Calculator, Target } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import { dropIdleSundays } from "../../../../lib/idle-sundays";
 import { M } from "../../theme";
@@ -12,7 +12,7 @@ import { SheetFrame } from "./home-ui";
 import { TNUM } from "./home-style";
 import type { OpsData } from "./ops-data";
 import {
-  costOf, costingByDay, costingCols, materialLines, n0, pct1, pctOf, planBars, planSeries, planTotals, rollUpMonths, stageRows, weekdayDayMonth, ZERO,
+  costOf, costingByDay, costingCols, costToDate, monthSst, materialLines, n0, pct1, pctOf, planBars, planSeries, planTotals, rollUpMonths, stageRows, weekdayDayMonth, ZERO,
   type PlanMetric, type PlanRow,
 } from "./ops-lib";
 import { C, sheetCard } from "./ops-style";
@@ -33,34 +33,33 @@ export function CostingCard({ d, period, today }: { d: OpsData; period: Period; 
   const [sheet, setSheet] = useState<{ k: "month" | "mat"; ym: string; sub: string } | null>(null);
   const [allDays, setAllDays] = useState(false);
   const rev = d.revenue;
-  const matReady = d.cost.status === "ready" && d.cost.prevStatus === "ready";
+  // Materials = supplier invoices (owner 2026-12-31); the P&L is read only for the per-account breakdown.
+  const matReady = d.pis.status === "ready";
   const lab = d.labour.state;
   const withLabour = lab === "ready" || lab === "none";
-  const invOk = d.pis.status === "ready";
-  const byDay = useMemo(() => costingByDay({ revByDay: rev.byDay, pnl: d.cost.pnl, labourByDay: d.labour.byDay, directShare: d.labour.directShare, pis: invOk ? d.pis.rows : [], from: d.from, to: d.to }), [rev.byDay, d.cost.pnl, d.labour.byDay, d.labour.directShare, invOk, d.pis.rows, d.from, d.to]);
+  const byDay = useMemo(() => costingByDay({ revByDay: rev.byDay, labourByDay: d.labour.byDay, directShare: d.labour.directShare, pis: matReady ? d.pis.rows : [], from: d.from, to: d.to }), [rev.byDay, d.labour.byDay, d.labour.directShare, matReady, d.pis.rows, d.from, d.to]);
   const byMonth = useMemo(() => rollUpMonths(byDay), [byDay]);
-  const est = (ym: string) => !d.cost.pnl.has(ym);
-  const cols = useMemo(() => costingCols({ byDay, byMonth, focusMonth: d.focusMonth, day: period.day, today, estimated: est }), [byDay, byMonth, d.focusMonth, period.day, today, d.cost.pnl]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toDate = useMemo(() => costToDate(byDay, withLabour), [byDay, withLabour]);
+  const cols = useMemo(() => costingCols({ byDay, byMonth, focusMonth: d.focusMonth, day: period.day, today }), [byDay, byMonth, d.focusMonth, period.day, today]);
   const hi = period.day ? 1 : 0;
   const head = cols[hi];
   const prevB = cols[hi + 1];
-  // Cost needs materials (P&L) and, when the reader may see it, labour. A missing piece is said, never zero.
-  const waiting = rev.status === "loading" || d.cost.status === "loading" || d.cost.prevStatus === "loading" || lab === "loading";
+  // Cost needs materials (supplier invoices) and, when the reader may see it, labour. A missing piece is said, never zero.
+  const waiting = rev.status === "loading" || d.pis.status === "loading" || lab === "loading";
   const blocked = !matReady || lab === "error";
   const headPct = !blocked && !waiting ? pctOf(costOf(head.b, withLabour), head.b.revenue) : null;
   const prevPct = !blocked && !waiting ? pctOf(costOf(prevB.b, withLabour), prevB.b.revenue) : null;
   const good = headPct != null && prevPct != null && headPct <= prevPct;
 
-  const matNote = d.cost.status === "denied" ? "Materials and cost % need accounting access (the P&L)."
-    : d.cost.status === "error" || d.cost.prevStatus === "error" ? "The P&L could not be loaded, so materials and cost % are unavailable."
-      : d.cost.prevStatus === "denied" ? "The previous financial year of the P&L is not available to your role."
-        : null;
+  const matNote = d.pis.status === "denied" ? "Materials and cost % need purchase invoice access."
+    : d.pis.status === "error" ? "Purchase invoices could not be loaded, so materials and cost % are unavailable."
+      : null;
   const labNote = lab === "denied" ? (matReady ? "Labour needs payroll access, so cost here is materials only." : null)
     : lab === "error" ? "Labour could not be loaded, so cost % is unavailable."
       : lab === "none" ? "No logged working hours were found for these months, so labour is zero." : null;
 
   const title = "Costing vs production revenue";
-  const sub = "% of production revenue · materials used + labour = cost";
+  const sub = "% of production revenue · materials purchased + labour = cost";
   if (rev.status !== "ready") {
     return (
       <OGCard icon={Calculator} title={title} sub={sub} label="Costing" id="ops-costing" divider={false}>
@@ -77,13 +76,12 @@ export function CostingCard({ d, period, today }: { d: OpsData; period: Period; 
     const cost = costOf(b, withLabour);
     return [
       { k: "Production revenue", v: b.revenue > 0 ? rm(b.revenue) : "—", weight: 700, bg: PAPER_ROW },
-      { k: "Materials", v: val(b.material), p: pcs(b.material), weight: 500 },
+      { k: "Materials purchased", v: val(b.material), p: pcs(b.material), weight: 500 },
       ...(withLabour ? [
         { k: "Direct labour", v: val(b.direct), p: pcs(b.direct), weight: 500 },
         { k: "Non-production", v: val(b.nonProd), p: pcs(b.nonProd), weight: 500 },
       ] : []),
       { k: withLabour ? "Total cost" : "Cost · materials only", v: val(cost), p: pcs(cost), weight: 800, bg: CREAM, top: true },
-      ...(invOk ? [{ k: "Purchases · not in cost", v: rm(b.purchases), p: b.revenue > 0 ? pc(b.purchases) : "", weight: 500, muted: true }] : []),
     ];
   };
 
@@ -92,7 +90,10 @@ export function CostingCard({ d, period, today }: { d: OpsData; period: Period; 
   const sheetDays = sheet?.k === "month" ? dropIdleSundays([...byDay.entries()].filter(([x]) => x.startsWith(sheet.ym)).sort(([a], [b]) => b.localeCompare(a)), ([x]) => x, ([, b]) => [b.revenue, b.material, b.labour]) : [];
   const shownDays = allDays ? sheetDays : sheetDays.slice(0, 5);
   const lines = sheet?.k === "mat" ? materialLines(d.cost.sets, sheet.ym) : [];
-  const tot = (f: (r: (typeof lines)[number]) => number) => lines.reduce((a, r) => a + f(r), 0);
+  // The total is the card's own figure; what the material accounts do not hold is SST and, on one more line, the rest (other invoice lines, an invoice newer than the P&L).
+  const sst = sheet?.k === "mat" ? monthSst(d.pis.rows, sheet.ym, d.to) : 0;
+  const other = Math.round(sheetMonth.material - sst - lines.reduce((a, r) => a + r.purchase, 0));
+  const matRows = [...lines.map((r) => ({ key: r.code, name: r.name || r.code, sen: r.purchase })), ...(sst !== 0 ? [{ key: "sst", name: "SST", sen: sst }] : []), ...(other !== 0 ? [{ key: "other", name: "Other invoice lines and invoices not in the P&L yet", sen: other }] : [])];
   const closeSheet = () => { setSheet(null); setAllDays(false); };
 
   return (
@@ -144,7 +145,7 @@ export function CostingCard({ d, period, today }: { d: OpsData; period: Period; 
             );
           })}
         </div>
-        <ONote>% = share of production revenue (completed Upholstery job cards). Materials = opening stock + purchases − closing stock. Purchases are stock bought, not used, so they’re not in cost.</ONote>
+        <ONote>% = share of production revenue (completed Upholstery job cards). Materials = supplier invoices by invoice date, SST included, the same figure as Purchasing: what was bought, not what was used.</ONote>
       </OGCard>
 
       {sheet?.k === "month" ? (
@@ -155,13 +156,13 @@ export function CostingCard({ d, period, today }: { d: OpsData; period: Period; 
             </div>
             {rowsOf(sheetMonth).map((g, gi) => (
               <div key={g.k} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto auto", gap: 10, alignItems: "baseline", padding: "8px 12px", borderTop: gi ? `1px solid ${ROW_LINE}` : "none", ...TNUM }}>
-                <span style={{ minWidth: 0, fontSize: 12.5, fontWeight: g.weight === 800 ? 700 : g.weight === 500 ? 500 : g.weight, color: g.muted ? M.muted : M.raisin }}>{g.k === "Materials" ? "Materials used" : g.k}</span>
+                <span style={{ minWidth: 0, fontSize: 12.5, fontWeight: g.weight === 800 ? 700 : g.weight === 500 ? 500 : g.weight, color: g.muted ? M.muted : M.raisin }}>{g.k}</span>
                 <span style={{ fontSize: 11.5, fontWeight: 600, color: OCHRE, whiteSpace: "nowrap" }}>{g.p ?? ""}</span>
                 <span style={{ minWidth: 104, textAlign: "right", fontSize: 13, fontWeight: g.weight === 500 ? 500 : g.weight === 800 ? 700 : g.weight, color: g.muted ? M.muted : M.raisin, whiteSpace: "nowrap" }}>{g.v}</span>
               </div>
             ))}
           </TableCard>
-          {matReady ? <PillButton label="Materials used breakdown" chevron="right" onClick={() => setSheet({ k: "mat", ym: sheet.ym, sub: sheet.sub })} /> : null}
+          {matReady && d.cost.status === "ready" && d.cost.prevStatus === "ready" ? <PillButton label="Materials purchased breakdown" chevron="right" onClick={() => setSheet({ k: "mat", ym: sheet.ym, sub: sheet.sub })} /> : null}
           <SecRule label="DAY BY DAY" hint="Newest first" />
           {sheetDays.length === 0 ? <div style={{ padding: "18px 0", textAlign: "center", fontSize: 13, color: M.ink }}>Nothing recorded this month.</div> : null}
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr)", gap: 10 }}>
@@ -171,7 +172,7 @@ export function CostingCard({ d, period, today }: { d: OpsData; period: Period; 
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <CalendarDays size={14} strokeWidth={2} color="#8B7A4E" aria-hidden="true" />
                     <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, color: M.raisin, whiteSpace: "nowrap" }}>{weekdayDayMonth(day)}</span>
-                    <SoftPill>{blocked ? "—" : pct1(pctOf(costOf(b, withLabour), b.revenue))} cost</SoftPill>
+                    <SoftPill>{blocked ? "—" : pct1(toDate.get(day) ?? null)} cost to date</SoftPill>
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: `repeat(${withLabour ? 3 : 2},minmax(0,1fr))`, gap: 6, marginTop: 9 }}>
                     <ValueChip k="Revenue" v={rm(b.revenue)} bg={M.paper} />
@@ -187,31 +188,19 @@ export function CostingCard({ d, period, today }: { d: OpsData; period: Period; 
       ) : null}
 
       {sheet?.k === "mat" ? (
-        <SheetFrame open title={`Materials used · ${monthLabel(sheet.ym)}`} sub={est(sheet.ym) ? "P&L lines · estimated month" : "P&L lines · opening + purchases − closing"} onBack={() => setSheet({ k: "month", ym: sheet.ym, sub: sheet.sub })} onClose={closeSheet}>
-          {est(sheet.ym) ? (
-            <div style={{ display: "flex", gap: 8, alignItems: "flex-start", marginBottom: 10, padding: "10px 12px", borderRadius: 12, background: mixInto("#E8C766", 30), fontSize: 12, lineHeight: 1.45, color: M.raisin }}>
-              <Info size={14} strokeWidth={2} color={OCHRE} aria-hidden="true" style={{ flex: "none", marginTop: 2 }} />
-              <span>No stock take yet for this month — the dashboard estimates it; the P&amp;L lines below have no closing stock.</span>
-            </div>
-          ) : null}
+        <SheetFrame open title={`Materials purchased · ${monthLabel(sheet.ym)}`} sub="Supplier invoices, SST included, per purchase account" onBack={() => setSheet({ k: "month", ym: sheet.ym, sub: sheet.sub })} onClose={closeSheet}>
           <div style={{ ...sheetCard, padding: "0 14px" }}>
-            {lines.length === 0 ? <div style={{ padding: "18px 0", textAlign: "center", fontSize: 13, color: M.ink }}>No P&amp;L lines for this month.</div> : null}
-            {lines.map((r, i) => (
-              <div key={r.code + i} style={{ padding: "11px 0", borderTop: i ? `1px solid ${M.divider}` : "none" }}>
-                <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
-                  <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: 700, color: M.raisin }}>{r.name || r.code}</span>
-                  <span style={{ flex: "none", fontSize: 14, fontWeight: 700, color: M.raisin, ...TNUM }}>{rm(r.opening + r.purchase - r.closing)}</span>
-                </div>
-                <div style={{ fontSize: 11.5, color: M.muted, marginTop: 3, ...TNUM }}>Opening {rm(r.opening)} · + Purchases {rm(r.purchase)} · − Closing {est(sheet.ym) ? "—" : rm(r.closing)}</div>
+            {matRows.length === 0 ? <div style={{ padding: "18px 0", textAlign: "center", fontSize: 13, color: M.ink }}>No purchases this month.</div> : null}
+            {matRows.map((r, i) => (
+              <div key={r.key} style={{ display: "flex", alignItems: "baseline", gap: 10, padding: "11px 0", borderTop: i ? `1px solid ${M.divider}` : "none" }}>
+                <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: 700, color: M.raisin }}>{r.name}</span>
+                <span style={{ flex: "none", fontSize: 14, fontWeight: 700, color: M.raisin, ...TNUM }}>{rm(r.sen)}</span>
               </div>
             ))}
-            {lines.length ? (
-              <div style={{ padding: "11px 14px", borderTop: `1px solid ${M.divider}`, background: M.paper, margin: "0 -14px" }}>
-                <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
-                  <span style={{ flex: 1, fontSize: 13.5, fontWeight: 700, color: M.raisin }}>Total</span>
-                  <span style={{ fontSize: 14, fontWeight: 700, color: M.raisin, ...TNUM }}>{rm(tot((r) => r.opening + r.purchase - r.closing))}</span>
-                </div>
-                <div style={{ fontSize: 11.5, color: M.muted, marginTop: 3, ...TNUM }}>Opening {rm(tot((r) => r.opening))} · + Purchases {rm(tot((r) => r.purchase))} · − Closing {est(sheet.ym) ? "—" : rm(tot((r) => r.closing))}</div>
+            {matRows.length ? (
+              <div style={{ display: "flex", alignItems: "baseline", gap: 10, padding: "11px 14px", borderTop: `1px solid ${M.divider}`, background: M.paper, margin: "0 -14px" }}>
+                <span style={{ flex: 1, fontSize: 13.5, fontWeight: 700, color: M.raisin }}>Total</span>
+                <span style={{ fontSize: 14, fontWeight: 700, color: M.raisin, ...TNUM }}>{rm(sheetMonth.material)}</span>
               </div>
             ) : null}
           </div>

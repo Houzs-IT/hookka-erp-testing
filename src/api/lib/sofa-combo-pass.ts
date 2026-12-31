@@ -85,6 +85,8 @@ export async function runSofaComboPass(
    * price lists (BUG-2026-11-30-645). Omitted → today (legacy callers).
    */
   asOf?: string,
+  /** Throw when the rules can't be read, for a caller that must know (HK-0234). */
+  mustRead = false,
 ): Promise<void> {
   try {
     const sofa = items.filter((i) => (i.itemCategory ?? "") === "SOFA");
@@ -149,7 +151,8 @@ export async function runSofaComboPass(
           customerId: r.customerId ?? null,
           effectiveFrom: r.effectiveFrom,
         });
-      } catch {
+      } catch (e) {
+        if (mustRead) throw e;
         /* skip a malformed rule row */
       }
     }
@@ -211,6 +214,7 @@ export async function runSofaComboPass(
       );
     }
   } catch (e) {
+    if (mustRead) throw e;
     console.warn("[sofa-combo-pass] skipped:", e);
   }
 }
