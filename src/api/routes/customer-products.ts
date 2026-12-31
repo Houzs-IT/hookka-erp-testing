@@ -28,6 +28,7 @@ import { customerScopeSql, denyForeignCustomerWrite, denyForeignRecord } from ".
 import { CUSTOMER_PRODUCTS_READ } from "../lib/read-gates";
 import { getOrgId } from "../lib/tenant";
 import { resolveProductPriceAsOf } from "./products";
+import { freezeCustomerPrices } from "../lib/freeze-customer-prices";
 import { mergeSeatHeightPrices } from "../lib/seat-height-merge";
 import { todayYmdMY } from "../../lib/utils";
 import { actorName } from "../lib/actor-name";
@@ -506,6 +507,9 @@ app.post("/", async (c) => {
       )
       .run();
 
+    // The price of today becomes the customer's own (no-op if already assigned).
+    await freezeCustomerPrices(c.var.DB, [productId], [id]);
+
     // Fetch the current row (either the one we just inserted, or the pre-existing one)
     const row = await c.var.DB.prepare(
       `SELECT cp.*,
@@ -601,10 +605,10 @@ app.post("/:customerProductId/prices", async (c) => {
   if (notMine) return notMine;
   try {
     const parent = await c.var.DB.prepare(
-      "SELECT id FROM customer_products WHERE id = ?",
+      "SELECT * FROM customer_products WHERE id = ?",
     )
       .bind(cpId)
-      .first<{ id: string }>();
+      .first<CustomerProductRow>();
     if (!parent) {
       return c.json(
         { success: false, error: "customer_products row not found" },
@@ -623,6 +627,10 @@ app.post("/:customerProductId/prices", async (c) => {
         400,
       );
     }
+
+    // Whatever the customer still read from the product becomes its own first, so
+    // the row saved below never leaves a field that follows the product.
+    await freezeCustomerPrices(c.var.DB, [parent.productId], [cpId]);
 
     // Auto-baseline: when scheduling the FIRST customer_product_prices row
     // for a cp + the new effective_from is in the future, capture today's
@@ -694,17 +702,25 @@ app.post("/:customerProductId/prices", async (c) => {
     // (undefined) keeps the customer value in force on the new row's
     // effectiveFrom — Products → Customers "Change price" sends only
     // Price 2 / Price 1 and used to wipe a sofa customer's seat-height
-    // prices to NULL (= inherit master). An explicit `null` still means
-    // inherit master. `seatHeightPricesMode: "merge"` merges the sent
+    // prices to NULL (= inherit master). An explicit `null` takes the product's
+    // price of that date (today's for a later date) and keeps it: a customer
+    // price never follows the product (owner 2026-12-31). `seatHeightPricesMode: "merge"` merges the sent
     // (height, tier) entries over the value in force (or, when the customer
     // inherits, over the master list as of effectiveFrom) so editing one
     // cell never drops the others — including heights no longer listed in
     // Maintenance → Sizes.
     const carried = await activeCustomerOverrideAsOf(c.var.DB, cpId, effectiveFrom);
+    const master = await resolveProductPriceAsOf(
+      c.var.DB,
+      parent.productId,
+      effectiveFrom > today ? today : effectiveFrom,
+    );
     const basePriceSen =
-      body.basePriceSen === undefined ? carried.basePriceSen : body.basePriceSen;
+      (body.basePriceSen === undefined ? carried.basePriceSen : body.basePriceSen) ??
+      master?.basePriceSen;
     const price1Sen =
-      body.price1Sen === undefined ? carried.price1Sen : body.price1Sen;
+      (body.price1Sen === undefined ? carried.price1Sen : body.price1Sen) ??
+      master?.price1Sen;
     let seatJson: string | null;
     if (body.seatHeightPrices === undefined) {
       seatJson = carried.seatHeightPrices;
@@ -715,22 +731,15 @@ app.post("/:customerProductId/prices", async (c) => {
       Array.isArray(body.seatHeightPrices)
     ) {
       let base = parseJson<SeatHeightPrice[]>(carried.seatHeightPrices, []);
-      if (carried.seatHeightPrices === null) {
-        const pidRow = await c.var.DB.prepare(
-          "SELECT productId FROM customer_products WHERE id = ?",
-        )
-          .bind(cpId)
-          .first<{ productId: string }>();
-        const master = pidRow
-          ? await resolveProductPriceAsOf(c.var.DB, pidRow.productId, effectiveFrom)
-          : null;
-        base = master?.seatHeightPrices ?? [];
-      }
+      if (carried.seatHeightPrices === null) base = master?.seatHeightPrices ?? [];
       seatJson = JSON.stringify(
         mergeSeatHeightPrices(base, body.seatHeightPrices as SeatHeightPrice[]),
       );
     } else {
       seatJson = JSON.stringify(body.seatHeightPrices);
+    }
+    if (seatJson === null && master && master.seatHeightPrices.length > 0) {
+      seatJson = JSON.stringify(master.seatHeightPrices);
     }
 
     const id = genPriceRowId();
@@ -992,14 +1001,17 @@ app.post("/bulk-assign", async (c) => {
     const toInsert = productIds.filter((pid) => !existingSet.has(pid));
 
     if (toInsert.length > 0) {
-      const statements = toInsert.map((pid) =>
+      const newIds = toInsert.map(() => genId());
+      const statements = toInsert.map((pid, i) =>
         c.var.DB.prepare(
           `INSERT OR IGNORE INTO customer_products
              (id, customerId, productId)
            VALUES (?, ?, ?)`,
-        ).bind(genId(), customerId, pid),
+        ).bind(newIds[i], customerId, pid),
       );
       await c.var.DB.batch(statements);
+      // The price of today becomes the customer's own.
+      await freezeCustomerPrices(c.var.DB, toInsert, newIds);
     }
 
     return c.json({
@@ -1019,8 +1031,8 @@ app.post("/bulk-assign", async (c) => {
 //   body: { customerId, productIds?: string[], effectiveFrom?: string }
 //
 // Adds the master products this customer does NOT have yet, and gives each
-// newly added one the master's price history (every product_prices row,
-// mirrored into customer_product_prices with the same effectiveFrom).
+// newly added one the master's price history up to today (product_prices rows
+// copied into customer_product_prices with the same effectiveFrom).
 //
 // Products the customer ALREADY has are left completely alone — no
 // customer_product_prices row is inserted or changed for them, so a
@@ -1129,58 +1141,12 @@ app.post("/copy-from-master", async (c) => {
       if (generated.get(r.productId) === r.id) newCpByProduct.set(r.productId, r.id);
     }
 
-    // Step 2: master price history for the NEW assignments only, one bulk read.
-    let historyRowsAdded = 0;
-    const mirrorStmts: D1PreparedStatement[] = [];
-    const newPids = Array.from(newCpByProduct.keys());
-    if (newPids.length > 0) {
-      const masterRowsRes = await c.var.DB.prepare(
-        `SELECT productId, basePriceSen, price1Sen, seatHeightPrices, effectiveFrom, notes
-           FROM product_prices
-          WHERE productId IN (${newPids.map(() => "?").join(",")})`,
-      )
-        .bind(...newPids)
-        .all<{
-          productId: string;
-          basePriceSen: number | null;
-          price1Sen: number | null;
-          seatHeightPrices: string | null;
-          effectiveFrom: string;
-          notes: string | null;
-        }>();
-      const seen = new Set<string>();
-      for (const mr of masterRowsRes.results ?? []) {
-        const cpId = newCpByProduct.get(mr.productId);
-        if (!cpId) continue;
-        const key = `${cpId}|${mr.effectiveFrom}|${mr.basePriceSen ?? "null"}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        mirrorStmts.push(
-          c.var.DB.prepare(
-            `INSERT INTO customer_product_prices
-               (id, customerProductId, basePriceSen, price1Sen,
-                seatHeightPrices, effectiveFrom, notes, createdBy)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).bind(
-            genPriceRowId(),
-            cpId,
-            mr.basePriceSen,
-            mr.price1Sen,
-            mr.seatHeightPrices,
-            mr.effectiveFrom,
-            mr.notes
-              ? `Mirrored from Master: ${mr.notes}`
-              : `Mirrored from Master ${mr.effectiveFrom}`,
-            null,
-          ),
-        );
-        historyRowsAdded += 1;
-      }
-    }
-    // Batch in chunks of 50 to stay under the D1 statement-per-batch cap.
-    for (let i = 0; i < mirrorStmts.length; i += 50) {
-      await c.var.DB.batch(mirrorStmts.slice(i, i + 50));
-    }
+    // Step 2: the product's prices up to today, for the NEW assignments only.
+    const historyRowsAdded = await freezeCustomerPrices(
+      c.var.DB,
+      [...newCpByProduct.keys()],
+      [...newCpByProduct.values()],
+    );
 
     return c.json({
       success: true,
