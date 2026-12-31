@@ -106,7 +106,8 @@ test("an invoice number taken during the scan: the order gets the next one, once
   a.hooks.beforeBatch = async (texts) => {
     if (!isInvoice(texts)) return;
     a.hooks.beforeBatch = null;
-    const now = new Date().toISOString();
+    // Invoice numbers go by the month in Malaysia.
+    const now = new Date(Date.now() + 8 * 3600000).toISOString();
     taken = `INV-${now.slice(2, 4)}${now.slice(5, 7)}-001`;
     a.exec(`INSERT INTO invoices (id, invoice_no, customer_id, customer_name, status) VALUES ('other', '${taken}', 'c1', 'C', 'SENT')`);
   };
