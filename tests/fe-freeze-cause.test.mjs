@@ -54,7 +54,7 @@ function browser(t, supported) {
   const put = (k, v) => { keep[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); };
   put("window", { location: { pathname: "/production/PO-12", origin: ORIGIN }, addEventListener: () => {} });
   put("history", { pushState: () => {}, replaceState: () => {} });
-  put("PerformanceObserver", class { static supportedEntryTypes = supported; constructor(cb) { this.cb = cb; } observe({ type }) { observers[type] = (entries) => this.cb({ getEntries: () => entries }); } });
+  put("PerformanceObserver", supported && class { static supportedEntryTypes = supported; constructor(cb) { this.cb = cb; } observe({ type }) { observers[type] = (entries) => this.cb({ getEntries: () => entries }); } });
   put("fetch", async (_u, init) => { sent.push(...JSON.parse(init.body).events); return new Response("{}"); });
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   t.after(() => {
@@ -83,6 +83,10 @@ test("a browser without long-animation-frame stays as it was", (t) => {
   const b = browser(t, ["longtask"]);
   assert.equal(b.observers["long-animation-frame"], undefined);
   assert.ok(b.observers.longtask);
+});
+
+test("a browser without PerformanceObserver still opens the app", (t) => {
+  assert.doesNotThrow(() => browser(t, undefined));
 });
 
 test("the open endpoint keeps only the known shapes, and no user", async () => {

@@ -588,7 +588,7 @@ export function initFeRum(): void {
 
   // The same freeze as the browser's animation frame sees it, with the script that ran.
   // Chromium only; asked first, so other browsers do nothing at all.
-  if (PerformanceObserver.supportedEntryTypes?.includes("long-animation-frame")) {
+  if (typeof PerformanceObserver !== "undefined" && PerformanceObserver.supportedEntryTypes?.includes("long-animation-frame")) {
     observeMetric("long-animation-frame", (entry) => {
       const frame = entry as unknown as LongFrame;
       const end = frame.startTime + frame.duration;
