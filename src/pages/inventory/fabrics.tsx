@@ -7,6 +7,7 @@ import type { FabricTracking } from "@/types";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { DataGrid, type Column } from "@/components/ui/data-grid";
 import { useToast } from "@/components/ui/toast";
+import { useUnsaved } from "@/lib/use-nav-guard";
 import {
   Search,
   Package,
@@ -258,6 +259,7 @@ function InventoryTab({
     drafts[draftKey(id, field)] ?? saved;
 
   const dirtyCount = Object.keys(drafts).length;
+  useUnsaved(dirtyCount > 0);
 
   const enterEdit = () => {
     setDrafts({});

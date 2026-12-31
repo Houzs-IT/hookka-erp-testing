@@ -51,6 +51,7 @@ import type { Lost } from "./scan-types";
 import { deptLabel } from "@/lib/status-labels";
 import { mytWallClock, todayYmdMY } from "@/lib/utils";
 import { clockOutIsEarly } from "@/lib/punch-early";
+import { saveEnded, saveStarted } from "@/lib/saves-in-flight";
 
 // workerFetch handles auth + 401 redirect, but we still want runtime-typed
 // JSON parsing on top — cast through a passthrough envelope schema.
@@ -754,6 +755,8 @@ export default function WorkerHomePage() {
   async function handleClock(action: "CLOCK_IN" | "CLOCK_OUT") {
     setClocking(true);
     setClockErr(null);
+    // Photo, location and send count as one save, so a new version waits for all of it, also from another tab.
+    saveStarted();
     try {
       // Anti-buddy-punching: a selfie is REQUIRED to punch. The camera opens
       // first; if the worker cancels it, we abort with a clear message (they
@@ -822,6 +825,7 @@ export default function WorkerHomePage() {
       await refreshToday().catch(() => {});
       setClockErr(t("home.punchUnclear"));
     } finally {
+      saveEnded();
       setClocking(false);
     }
   }

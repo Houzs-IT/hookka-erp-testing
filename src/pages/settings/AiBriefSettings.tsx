@@ -7,6 +7,7 @@
 import { humanizeError } from "@/lib/humanize-error";
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
+import { useUnsaved } from "@/lib/use-nav-guard";
 import { useAiBriefSettings, type BriefSubscription } from "./useAiBriefSettings";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
@@ -48,12 +49,13 @@ export function AiBriefSettings() {
   const [draft, setDraft] = useState<BriefSubscription | null>(null);
   const [busy, setBusy] = useState(false);
   const [previewText, setPreviewText] = useState<string | null>(null);
+  const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(data?.subscription);
+  useUnsaved(dirty);
 
   if (error) return <section className="rounded-xl border border-[#E6E1D6] bg-white p-5 text-sm text-[#B42318]">Could not load the morning brief settings: {error}</section>;
   if (!data || !data.allowed) return null;
 
   const sub = draft ?? data.subscription;
-  const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(data.subscription);
   const set = (patch: Partial<BriefSubscription>) => setDraft({ ...sub, ...patch });
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setBusy(true);

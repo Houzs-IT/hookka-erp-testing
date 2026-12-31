@@ -565,6 +565,8 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
             // Sideways overflow is cut in touch-targets.css ([data-mobile-content]): a phone without "clip" needs a second rule.
           }}
         >
+          {/* In the page, not over it: document screens keep their action buttons at the bottom. */}
+          {newVersion ? <NewVersionBar inline /> : null}
           <HighlightFromUrl />
           <UpdatingHint />
           <LoadNotice />
@@ -663,7 +665,6 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
         </div>
         {layout.hasBottomNavigation ? <BottomTabBar /> : null}
         {phone ? <NavDrawer open={drawerOpen} onClose={closeDrawer} /> : null}
-        {newVersion ? <NewVersionBar /> : null}
       </div>
       </div>
       </NavDrawerProvider>

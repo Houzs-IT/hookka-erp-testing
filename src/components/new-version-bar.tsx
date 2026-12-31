@@ -2,7 +2,7 @@
 // the app loads the version by itself at a quiet moment, and "Refresh now" loads it at once.
 import { useState } from "react";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { busy } from "@/lib/busy";
+import { couldLose } from "@/lib/busy";
 import { savesInFlight } from "@/lib/saves-in-flight";
 import { useTimeout } from "@/lib/scheduler";
 
@@ -24,21 +24,23 @@ function refreshNow(): void {
   else window.setTimeout(refreshNow, 300);
 }
 
-export function NewVersionBar({ words = ENGLISH }: { words?: typeof ENGLISH }) {
+/** `inline` = the bar takes its own room in the page: the phone app, whose action buttons float above the tabs. */
+export function NewVersionBar({ words = ENGLISH, inline = false }: { words?: typeof ENGLISH; inline?: boolean }) {
   const { confirm } = useConfirm();
   const [hidden, setHidden] = useState(false);
   useTimeout(() => setHidden(false), hidden ? LATER_MS : null);
   if (hidden) return null;
 
   const refresh = async () => {
-    if (busy() && !(await confirm({ title: words.title, message: words.ask, confirmLabel: words.refresh, cancelLabel: words.stay, danger: true }))) return;
+    if (couldLose() && !(await confirm({ title: words.title, message: words.ask, confirmLabel: words.refresh, cancelLabel: words.stay, danger: true }))) return;
     refreshNow();
   };
 
   return (
     <div
       role="status"
-      className="fixed inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-md flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md border border-[#D8D2CC] bg-white px-3 py-2 text-sm text-[#1F1D1B] shadow-lg md:bottom-4 print:hidden"
+      className={`${inline ? "mx-3 mb-2 mt-[calc(0.5rem+env(safe-area-inset-top))]" : "fixed inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-md shadow-lg md:bottom-4"} flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md border border-[#D8D2CC] bg-white px-3 py-2 text-sm text-[#1F1D1B] print:hidden`}
+      data-new-version-bar
     >
       <span className="min-w-0 flex-1 basis-48">{words.message}</span>
       <span className="flex gap-2">

@@ -82,7 +82,11 @@ export default function DashboardLayout() {
   const asked = asksFullPage(state);
   // Kept across a reload (a new version loads by itself), so that the person stays on the full page.
   const [fullAt, setFullAt] = useState<string | null>(keptFullAt);
-  useEffect(() => keepFullAt(fullAt), [fullAt]);
+  // Forgotten when the frame is left; a reload runs no cleanup, so it survives that.
+  useEffect(() => {
+    keepFullAt(fullAt);
+    return () => keepFullAt(null);
+  }, [fullAt]);
   if (asked && fullAt !== pathname) setFullAt(pathname);
   else if (!asked && fullAt !== null && fullAt !== pathname) setFullAt(null);
 

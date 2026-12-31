@@ -31,6 +31,7 @@ import { ReportContent } from "@/components/report-content";
 import { REPORT_WORDS } from "@/lib/content-report";
 import { humanizeError } from "@/lib/humanize-error";
 import { responseErrorMessage } from "@/lib/response-error";
+import { useUnsaved } from "@/lib/use-nav-guard";
 
 // File upload limits — these match the server-side guard in
 // src/api/lib/attachment-parser.ts. Defined locally so the UI can refuse
@@ -478,6 +479,8 @@ export function AssistantSlideOver({ open, onClose }: AssistantSlideOverProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  // The panel stays in the frame on every page, so what waits in it is declared.
+  useUnsaved(draft !== "" || attachments.length > 0 || busy);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);

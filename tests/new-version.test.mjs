@@ -5,13 +5,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
 
 register("./tests/_alias-loader.mjs", pathToFileURL("./"));
 
 const heard = new Map();
 const listen = (name, fn) => void heard.set(name, [...(heard.get(name) ?? []), fn]);
 const unlisten = (name, fn) => void heard.set(name, (heard.get(name) ?? []).filter((f) => f !== fn));
-const tell = (name, event = {}) => (heard.get(name) ?? []).forEach((fn) => fn(event));
+const tell = (name, event = {}) => {
+  event.type ??= name;
+  (heard.get(name) ?? []).forEach((fn) => fn(event));
+};
 const session = new Map();
 let refused = false;
 const refuse = () => { if (refused) throw new Error("refused"); };
@@ -47,6 +52,9 @@ const { useAutoUpdateOnNavigate } = await import("../src/lib/use-version-check.t
 const { useUnsaved } = await import("../src/lib/use-nav-guard.ts");
 const { saveEnded, saveStarted } = await import("../src/lib/saves-in-flight.ts");
 const { closeCamera, openCamera } = await import("../src/lib/scan/open-camera.ts");
+const busyRule = await import("../src/lib/busy.ts");
+const saves = await import("../src/lib/saves-in-flight.ts");
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
 const LOADED = Math.round(performance.timeOrigin);
@@ -62,6 +70,7 @@ async function shell(t, { age = 3 * HOUR, unsaved = false, keep = false, live } 
   refused = false;
   doc.hidden = false;
   doc.activeElement = null;
+  busyRule.screenIs?.(""); // a new load starts untouched
   const version = live ?? `r${++release}`;
   globalThis.fetch = async () => ({ ok: true, text: async () => `<script type="module" src="/assets/index-${version}.js">` });
   const page = { version };
@@ -137,7 +146,13 @@ test("typed text survives", async (t) => {
 
 test("a picked file survives, also while the camera app is in front", async (t) => {
   const page = await shell(t);
-  tell("click", { target: field(t, "file", "") });
+  const input = field(t, "file", "");
+  tell("click", { target: input }); // the camera app comes to the front, so the page is hidden
+  await page.away(130_000);
+  await page.pass(11 * 60_000);
+  assert.equal(reloads, 0, "before the picture arrives");
+  input.value = "C:\\fakepath\\a.jpg";
+  tell("change", { target: input });
   await everyMoment(page);
   assert.equal(reloads, 0);
 });
@@ -231,4 +246,129 @@ test("where the tab cannot remember, it never reloads by itself", async (t) => {
   refused = true;
   await everyMoment(page);
   assert.equal(reloads, 0);
+});
+
+/** A button or a link on the page. */
+const tapOn = (tagName, inside = "") => ({ tagName, closest: (q) => (inside && q.includes(inside) ? {} : null) });
+
+/** The worker page's own clock-in, run with a camera that answers at once and a phone that is slow to say where it is. */
+function clockIn(sent) {
+  const page = read("src/pages/worker/index.tsx");
+  const from = page.indexOf("async function handleClock(");
+  const source = page.slice(from, page.indexOf("\n  }\n", from) + 4);
+  let located;
+  const deps = {
+    ...saves,
+    setClocking() {}, setClockErr() {}, setLocState() {}, setLocPopup() {}, reportPerf() {},
+    t: (k) => k, workerError: (_t, e) => e, locState: "granted", from: "", to: "",
+    capturePunchPhoto: async () => "data:image/jpeg;base64,x",
+    getPunchLocation: () => new Promise((r) => { located = r; }),
+    workerFetch: async (url) => { sent.push(url); return { ok: true, json: async () => ({ success: true }) }; },
+    refreshToday: async () => {}, refreshHistory: async () => {},
+  };
+  const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const run = new Function(...Object.keys(deps), `${js}; return handleClock;`)(...Object.values(deps));
+  return { run, locate: () => located({ lat: 1, lng: 2 }) };
+}
+
+test("a clock-in waiting for the phone's location is not cut by a page change", async (t) => {
+  const page = await shell(t);
+  const sent = [];
+  const punch = clockIn(sent);
+  const done = punch.run("CLOCK_IN");
+  await settle();
+  await page.move("/m/more");
+  await page.pass(8_000);
+  assert.equal(reloads, 0, "the punch has not been sent yet");
+  punch.locate();
+  await done;
+  assert.deepEqual(sent, ["/api/worker/clock"]);
+  await page.pass(1_000);
+  assert.equal(reloads, 1, "sent: now the new version may load");
+});
+
+test("a file field that stays in the frame does not hold the tab for ever", async (t) => {
+  const page = await shell(t);
+  const input = field(t, "file", "");
+  tell("click", { target: input }); // the attach button; the picker is cancelled
+  await page.move("/m/more");
+  assert.equal(reloads, 1);
+});
+
+test("a file field emptied after the pick holds nothing by itself", async (t) => {
+  const page = await shell(t);
+  const input = field(t, "file", "C:\\fakepath\\a.jpg");
+  tell("change", { target: input });
+  input.value = ""; // moved into the panel's own list, which declares itself
+  await page.move("/m/more");
+  assert.equal(reloads, 1);
+});
+
+test("once anything was done on a screen, it is not reloaded where it stands", async (t) => {
+  for (const [name, event] of [
+    ["click", { target: tapOn("BUTTON") }],
+    ["paste", { target: tapOn("DIV") }],
+    ["drop", { target: tapOn("DIV") }],
+    ["keydown", { target: tapOn("INPUT") }],
+  ]) {
+    await t.test(name, async (t) => {
+      const page = await shell(t);
+      tell(name, event);
+      await page.away(120_000);
+      await page.pass(11 * 60_000);
+      assert.equal(reloads, 0);
+      await page.move("/m/more"); // another screen: nothing was done on it
+      assert.equal(reloads, 1);
+    });
+  }
+});
+
+test("a recipient added to a list by button survives time away", async (t) => {
+  const page = await shell(t);
+  const box = field(t, "text", "a@b.c");
+  tell("input", { target: box });
+  box.value = "";
+  tell("click", { target: tapOn("BUTTON") });
+  await page.away(121_000);
+  assert.equal(reloads, 0);
+});
+
+test("following a link, a key outside a field, and the bar's own buttons are not work", async (t) => {
+  const page = await shell(t);
+  tell("click", { target: tapOn("SPAN", "a[href]") });
+  tell("click", { target: tapOn("BUTTON", "data-new-version-bar") });
+  tell("keydown", { target: tapOn("BODY") });
+  await page.away(120_000);
+  assert.equal(reloads, 1);
+});
+
+test("Refresh now asks only when something could be lost", async (t) => {
+  const page = await shell(t);
+  tell("click", { target: tapOn("BUTTON") });
+  doc.activeElement = { tagName: "INPUT" };
+  assert.equal(busyRule.couldLose(), false);
+  tell("input", { target: field(t, "text", "half") });
+  assert.equal(busyRule.couldLose(), true);
+  assert.ok(page);
+});
+
+test("on the phone app the bar takes its own room, so it covers no button", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { NewVersionBar } = await import("../src/components/new-version-bar.tsx");
+  const { ConfirmProvider } = await import("../src/components/ui/confirm-dialog.tsx");
+  const draw = (props) =>
+    renderToStaticMarkup(React.createElement(ConfirmProvider, null, React.createElement(NewVersionBar, props)));
+  assert.doesNotMatch(draw({ inline: true }), /class="[^"]*(fixed|absolute|sticky)[^"]*"[^>]*data-new-version-bar/);
+  assert.match(draw({}), /class="[^"]*fixed[^"]*"/);
+  assert.match(read("src/pages/m/MobileLayout.tsx"), /data-mobile-content[\s\S]{0,900}<NewVersionBar inline \/>/);
+});
+
+test("the pages that keep a draft only in memory declare it", () => {
+  for (const file of [
+    "src/components/assistant/AssistantSlideOver.tsx",
+    "src/pages/settings/EmailReports.tsx",
+    "src/pages/settings/AiBriefSettings.tsx",
+    "src/pages/inventory/fabrics.tsx",
+    "src/components/user-permissions-panel.tsx",
+  ]) assert.match(read(file), /useUnsaved\(/, file);
 });

@@ -18,7 +18,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { busy, busyAfterMove, lastUsedAt, touchCount, watchPerson } from "./busy";
+import { busy, busyAfterMove, lastUsedAt, screenIs, touchCount, watchPerson } from "./busy";
 import { savesInFlight } from "./saves-in-flight";
 
 const CHECK_EVERY_MS = 2 * 60_000;
@@ -161,6 +161,7 @@ export function useAutoUpdateOnNavigate(usedAt?: () => number): boolean {
       if (Date.now() - backAtRef.current < 10_000) reload("quiet");
     },
   });
+  useEffect(() => screenIs(pathname), [pathname]);
   useEffect(() => {
     if (staleRef.current) reload();
   }, [pathname]);

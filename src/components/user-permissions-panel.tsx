@@ -17,6 +17,7 @@ import { Search, Save, RotateCcw, Lock, Loader2 } from "lucide-react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { roleLabel } from "@/lib/role-labels";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { useUnsaved } from "@/lib/use-nav-guard";
 
 type PanelUser = { id: string; email: string; displayName: string; role: string; isActive: boolean };
 type CatalogEntry = { resource: string; actions: string[] };
@@ -89,6 +90,7 @@ export function UserPermissionsPanel({
     () => draft.size !== original.size || [...draft].some((p) => !original.has(p)),
     [draft, original],
   );
+  useUnsaved(dirty);
   useEffect(() => {
     onDirty?.(dirty);
   }, [dirty, onDirty]);
