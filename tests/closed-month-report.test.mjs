@@ -147,3 +147,61 @@ test("department revenue of a closed month is not recomputed once the short cach
   await warmRevenueSplit(c, "org1", "2020-03");
   assert.ok(db.deptQueries > built, "a backdated write rebuilds it");
 });
+
+// The revenue cards: a closed period is answered with the kept copy and checked behind it.
+function withKv(db) {
+  const store = new Map();
+  const pending = [];
+  const c = {
+    var: { DB: db },
+    env: { SESSION_CACHE: { get: async (k) => (store.has(k) ? JSON.parse(store.get(k)) : null), put: async (k, v) => void store.set(k, v), delete: async () => {} } },
+    executionCtx: { waitUntil: (p) => void pending.push(p) },
+  };
+  const settle = async () => { while (pending.length) await Promise.all(pending.splice(0)); };
+  // Past its soft expiry, as a minute later.
+  const expire = () => { for (const [k, raw] of store) store.set(k, JSON.stringify({ ...JSON.parse(raw), soft: 0 })); };
+  return { c, settle, expire };
+}
+
+test("a closed period past its short expiry answers without waiting, and the next opening has a correction", async () => {
+  const { warmRevenueSplit } = await import("../src/api/routes/dashboard-overview.ts");
+  const db = makeDb();
+  let held = null;
+  const prepare = db.prepare;
+  db.prepare = (sql) => {
+    const stmt = prepare(sql);
+    if (!/per_po_dept/.test(sql)) return stmt;
+    const all = stmt.all;
+    stmt.all = async function () { if (held) await held; return all.call(this); };
+    return stmt;
+  };
+  const { c, settle, expire } = withKv(db);
+  const first = await warmRevenueSplit(c, "org1", "2020-04");
+  await settle();
+  const built = db.deptQueries;
+
+  db.max = new Date(Date.now() + 60_000).toISOString(); // a backdated correction
+  expire();
+  let let_go;
+  held = new Promise((r) => { let_go = r; });
+  // The rebuild cannot finish, so an answer here did not wait for it.
+  assert.deepEqual(await warmRevenueSplit(c, "org1", "2020-04"), first);
+  let_go();
+  await settle();
+  assert.ok(db.deptQueries > built, "rebuilt behind the answer");
+  const rebuilt = db.deptQueries;
+  await warmRevenueSplit(c, "org1", "2020-04");
+  assert.equal(db.deptQueries, rebuilt, "the next opening reads the renewed copy");
+});
+
+test("a reader who knows of a save still waits for the check", async () => {
+  const { warmRevenueSplit } = await import("../src/api/routes/dashboard-overview.ts");
+  const db = makeDb();
+  const { c, settle } = withKv(db);
+  await warmRevenueSplit(c, "org1", "2020-05");
+  await settle();
+  const built = db.deptQueries;
+  db.max = new Date(Date.now() + 60_000).toISOString();
+  await warmRevenueSplit(c, "org1", "2020-05", { notBefore: Date.now() + 1 });
+  assert.ok(db.deptQueries > built);
+});

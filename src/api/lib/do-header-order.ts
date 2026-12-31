@@ -39,6 +39,21 @@ export const HEADER_ORDER_STANDS_SQL = `(
   )
 )`;
 
+/**
+ * True for an invoice `i` whose own order number still means something: the same rule, on the
+ * goods of the delivery order it was raised from.
+ */
+export const INVOICE_ORDER_STANDS_SQL = `(
+  NOT EXISTS (SELECT 1 FROM delivery_order_items hi WHERE hi.deliveryOrderId = i.deliveryOrderId)
+  OR EXISTS (
+    SELECT 1 FROM delivery_order_items hi
+      LEFT JOIN production_orders hp ON hp.id = hi.productionOrderId
+     WHERE hi.deliveryOrderId = i.deliveryOrderId
+       AND (hp.salesOrderId IS NULL OR hp.salesOrderId = '' OR hp.salesOrderId = i.salesOrderId
+            OR hp.companySOId = i.companySOId)
+  )
+)`;
+
 /** Which of these DOs still have a line that may be of the order on their header. */
 export async function headerOrderStands(db: D1Database, doIds: string[]): Promise<Set<string>> {
   const rows = await db

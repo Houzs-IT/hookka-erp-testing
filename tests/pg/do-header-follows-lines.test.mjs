@@ -73,4 +73,13 @@ test("a DO that already carries the wrong order on top: hub free, invoice right"
   assert.deepEqual([status(a).s, status(b).s], ["READY_TO_SHIP", "INVOICED"]);
   assert.deepEqual({ ...one("SELECT sales_order_id AS so, customer_po_id AS po FROM invoices WHERE delivery_order_id = ?", d) }, { so: b.so, po: "PO-D" });
   ok(await toHub(a, "h2"));
+
+  // An invoice raised before the repair has the first order's number on it, too.
+  run("UPDATE invoices SET sales_order_id = ?, company_so_id = ?, status = 'SENT' WHERE delivery_order_id = ?", a.so, a.no, d);
+  const invoicesOf = async (o) => {
+    const r = await call("GET", `/api/sales-orders/${o.so}`);
+    ok(r);
+    return r.body.linkedInvoices.length;
+  };
+  assert.deepEqual([await invoicesOf(a), await invoicesOf(b)], [0, 1]);
 });

@@ -15,7 +15,7 @@ import { parseRepairScope } from "../../lib/repair-scope";
 import {
   DEAD_STOCK_RACE_ERROR, ensureDeadStockTable, isDeadStockRace, loadDeadStockDays, loadDeadStockOrderIds, NOT_DEAD_STOCK_SQL,
 } from "../lib/dead-stock-marks";
-import { HEADER_ORDER_STANDS_SQL } from "../lib/do-header-order";
+import { HEADER_ORDER_STANDS_SQL, INVOICE_ORDER_STANDS_SQL } from "../lib/do-header-order";
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
@@ -30,6 +30,7 @@ import { soListFilter, soListOrder } from "../lib/so-list-filters";
 import { deliveredQtyBySo, loadSoProgress } from "../lib/so-list-progress";
 import { assertCustomerBillable } from "../lib/customer-stage";
 import { emitAudit, buildAuditStatement } from "../lib/audit";
+import { editSides } from "../lib/audit-lines";
 import { actorName } from "../lib/actor-name";
 import { calculateUnitPrice, calculateLineTotal } from "../../lib/pricing";
 import {
@@ -288,6 +289,16 @@ app.get("/", async (c) => {
     extraWhere,
   );
 
+  // Named columns leave the scanned PO picture in the database. Some of them
+  // are added at run time, so a database still missing one reads them all.
+  const withoutPicture = (read: (columns: string) => Promise<D1Result<SalesOrderRow>>) =>
+    includeArchive
+      ? read("*")
+      : read(SO_LIST_COLUMNS).catch((err: unknown) => {
+          if (!/column .*does not exist/i.test(String(err))) throw err;
+          return read("*");
+        });
+
   if (!paginate) {
     // 2026-05-23 perf fix: FK-scope the items fetch and drop the 5,000-row
     // cap. The previous unfiltered `SELECT * FROM sales_order_items
@@ -306,12 +317,12 @@ app.get("/", async (c) => {
 
     const computeFullList = async () => {
       const [sos, items] = await Promise.all([
-        db
+        withoutPicture((columns) => db
           .prepare(
-            `SELECT * FROM ${soSourceSql} ${orgWhere}${fullClause} ORDER BY created_at DESC, id DESC`,
+            `SELECT ${columns} FROM ${soSourceSql} ${orgWhere}${fullClause} ORDER BY created_at DESC, id DESC`,
           )
           .bind(...orgParams, ...fullScope.binds)
-          .all<SalesOrderRow>(),
+          .all<SalesOrderRow>()),
         db
           .prepare(
             `SELECT * FROM ${itemsSourceSql}
@@ -660,6 +671,7 @@ app.get("/", async (c) => {
       computeFullList,
       "",
       c, // emit cache.hit / cache.miss counters → real cacheHitRatio
+      { storeBehind: true },
     );
     // The dashboard's Pending-Delivery tile only needs a per-SO
     // {productCode → unitPriceSen} price map — not the full list (720 SOs ×
@@ -727,14 +739,7 @@ app.get("/", async (c) => {
       .prepare(`SELECT COUNT(*) AS n FROM ${soSourceSql} ${orgWhere}${filter.clause}${scopeClause}`)
       .bind(...orgParams, ...filter.binds, ...listScope.binds)
       .first<{ n: number }>(),
-    // Named columns leave the scanned PO picture in the database. Some of them
-    // are added at run time, so a database still missing one reads them all.
-    includeArchive
-      ? readPage("*")
-      : readPage(SO_LIST_COLUMNS).catch((err: unknown) => {
-          if (!/column .*does not exist/i.test(String(err))) throw err;
-          return readPage("*");
-        }),
+    withoutPicture(readPage),
   ]);
   const total = countRes?.n ?? 0;
   const soRows = pageRes.results ?? [];
@@ -2966,8 +2971,7 @@ app.post("/:id/confirm", async (c) => {
     resource: "sales-orders",
     resourceId: id,
     action: "confirm",
-    before: existing,
-    after: order,
+    ...editSides(rowToSO(existing), order, false, () => "", []),
   });
 
   // Google Sheets sync — fire-and-forget. Push every freshly-created JC to
@@ -3260,7 +3264,7 @@ app.get("/:id", async (c) => {
   // Invoices: by SO link OR by any of this SO's DOs. A consolidated invoice
   // anchors its salesOrderId/companySOId to the FIRST SO in the DO, so a
   // non-anchor SO is only reachable via deliveryOrderId.
-  const invWhere = ["i.salesOrderId = ?", "i.companySOId = ?"];
+  const invWhere = [`((i.salesOrderId = ? OR i.companySOId = ?) AND ${INVOICE_ORDER_STANDS_SQL})`];
   const invParams: unknown[] = [id, companySOId];
   if (doIds.length > 0) {
     invWhere.push(`i.deliveryOrderId IN (${doIds.map(() => "?").join(",")})`);
@@ -3423,6 +3427,12 @@ app.get("/:id", async (c) => {
     linkedPayments,
   });
 });
+
+/** What the history keeps of each edited line. */
+const SO_LINE_HISTORY = [
+  "fabricCode", "sizeLabel", "quantity", "gapInches", "divanHeightInches", "legHeightInches",
+  "unitPriceSen", "discountSen", "lineTotalSen", "specialOrder", "repairScope", "notes",
+];
 
 // ---------------------------------------------------------------------------
 // PUT /api/sales-orders/:id — update SO, status transitions, replace items
@@ -3869,6 +3879,8 @@ app.put("/:id", async (c) => {
     let subtotalSen = existing.subtotalSen;
     let totalSen = existing.totalSen;
     let productionLinesChanged = false;
+    /** The lines before this save; null when the lines were not edited. */
+    let linesBefore: SalesOrderItemRow[] | null = null;
 
     if (body.items) {
       const rawItems: Array<Record<string, unknown>> = body.items;
@@ -3968,6 +3980,7 @@ app.put("/:id", async (c) => {
         .bind(id)
         .all<SalesOrderItemRow>();
       const oldItems = oldItemsRes.results ?? [];
+      linesBefore = oldItems;
       const priceAsOf =
         typeof merged.companySODate === "string" && merged.companySODate
           ? merged.companySODate.slice(0, 10)
@@ -4842,8 +4855,7 @@ app.put("/:id", async (c) => {
       resource: "sales-orders",
       resourceId: id,
       action: "update",
-      before: existing,
-      after: updated,
+      ...editSides(rowToSO(existing, linesBefore ?? []), updated, !!linesBefore, (l) => `Line ${l.lineNo} ${l.productCode}`, SO_LINE_HISTORY),
     });
     return c.json({
       success: true,
@@ -5752,7 +5764,7 @@ app.patch("/:id/customer", async (c) => {
       }
     }
 
-    const invWhere = ["i.salesOrderId = ?", "i.companySOId = ?"];
+    const invWhere = [`((i.salesOrderId = ? OR i.companySOId = ?) AND ${INVOICE_ORDER_STANDS_SQL})`];
     const invParams: unknown[] = [so.id, companySOId];
     if (draftDos.length > 0) {
       invWhere.push(

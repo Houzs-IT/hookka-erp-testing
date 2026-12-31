@@ -91,9 +91,9 @@ export const SCREENS: ScreenEntry[] = [
     path: "/sales/:id",
     title: "Sales Order detail",
     purpose:
-      "One sales order: header buttons (preview / PDF / clone / edit / delete), an Actions bar for status changes (confirm, hold, resume, cancel, undo cancel, open a service case), Order Information with editable customer / hub / dates, Summary, Stock Allocation, Order Progress, Linked Production Orders, Items, Price Override History and the Status Timeline.",
+      "One sales order: header buttons (preview / PDF / clone / edit / delete), an Actions bar for status changes (confirm, hold, resume, cancel, undo cancel, open a service case), the order journey bar, the Relationship map (documents and where each piece is), Stock Allocation, Order Information with editable customer / hub / dates, Summary, Linked Production Orders, Items, Price Override History and the Status Timeline.",
     sidebar: "Open a row on SALES & CUSTOMERS → Sales Orders",
-    sections: ["Order Information", "Summary", "Stock Allocation", "Order Progress", "Linked Production Orders", "Price Override History", "Status Timeline", "Actions:"],
+    sections: ["Order journey", "Relationship map", "Stock Allocation", "Order Information", "Summary", "Linked Production Orders", "Price Override History", "Status Timeline", "Actions:"],
     detail: "full",
     keywords: [
       "sales order detail", "SO detail", "open SO", "confirm order", "hold order", "cancel order",

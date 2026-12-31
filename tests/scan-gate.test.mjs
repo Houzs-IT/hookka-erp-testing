@@ -159,11 +159,11 @@ test("the second person of a phone report: who worked there today, also after pu
 
 test("all three phone scan-complete endpoints apply the gate, only to worker callers", () => {
   const src = readFileSync("src/api/routes/production-orders.ts", "utf8");
-  assert.match(src, /checkWorkerScanGate\(db, workerId, scannedJc\.departmentCode \?\? ""\)/);
-  assert.match(src, /checkWorkerScanGate\(db, workerId, deptCode\)/);
+  assert.match(src, /checkWorkerScanGate\(read, workerId, scannedJc\.departmentCode \?\? ""\)/);
+  assert.match(src, /checkWorkerScanGate\(read, workerId, deptCode\)/);
   assert.equal((src.match(/if \(!ctxUserId\) \{\n\s+const gateFail = await checkWorkerScanGate/g) ?? []).length, 2);
   // The shared Sew / Upholstery sticker has no "any department will do" any more.
-  assert.match(src, /if \(!ctxUserId\) \{\n\s+const now = await sharedScanGate\(db, workerId, targetDept\);\n\s+if \(now\.refused\) return/);
+  assert.match(src, /if \(!ctxUserId\) \{\n\s+const now = await sharedScanGate\(read, workerId, targetDept\);\n\s+if \(now\.refused\) return/);
   // The phone turns the answer into a card of its own (tests/scan-notices.test.mjs).
   const phone = readFileSync("src/pages/worker/scan.tsx", "utf8");
   assert.match(phone, /say\(refusalNotice\(t, j, hit\.jobCard\.departmentCode\), done\)/);

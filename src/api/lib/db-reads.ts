@@ -266,6 +266,18 @@ export function fewTrips<T extends object>(db: T): T {
 const joinsWrites = new WeakSet<object>();
 
 /**
+ * `fewTrips`, with the questions its user is sure to ask put to the database together.
+ * The code that needs an answer still asks for it in its own place and finds it there;
+ * a refused one is simply asked again. For a stretch that only reads: after a write
+ * through another handle, go on with that one.
+ */
+export async function askedAhead<T extends object>(db: T, questions: (read: T) => Promise<unknown>[]): Promise<T> {
+  const read = fewTrips(db);
+  if (read !== db) await Promise.allSettled(questions(read));
+  return read;
+}
+
+/**
  * The same all-or-nothing save as `db.batch`, with neighbouring writes sent as one
  * statement: every statement of a batch costs two round trips. Two writes travel
  * together only when the later one does not name a table the earlier one changes,

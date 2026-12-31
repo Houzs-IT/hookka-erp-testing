@@ -161,7 +161,7 @@ test("Order progress: lifecycle stepper (position from soStage), production tile
   assert.equal(count(html, 'aria-label="Sales order lifecycle"'), 1);
   assert.equal(count(html, "— done") + count(html, "— current stage") + count(html, "— upcoming"), 7);
   // BUG-2026-12-01-657 (SO polish 4): the fixture's history never shows DRAFT, so stage 1 reads "Order created".
-  assert.ok(t.includes("Done: Order created") && t.includes("Next: Ready to Ship"));
+  assert.ok(t.includes("Done: Order created") && t.includes("Next: Pending Delivery"));
   assert.ok(!t.includes("Done: Draft"));
   assert.ok(t.includes("View all 7 stages"));
   assert.ok(t.includes("PRODUCTION") && t.includes("DELIVERY"));

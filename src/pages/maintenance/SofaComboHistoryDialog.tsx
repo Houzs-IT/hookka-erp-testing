@@ -15,7 +15,8 @@
 // re-derives Active/Pending/Past locally and calls `refresh` after a save
 // or delete so the list re-renders from the server.
 // ---------------------------------------------------------------------------
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
@@ -126,14 +127,9 @@ export function SofaComboHistoryDialog({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
 
-  // ESC closes the dialog so it never traps the user.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  // Esc or a click beside the dialog asks before typed prices are dropped;
+  // the X and Close buttons close at once.
+  const guard = useFormDiscardGuard({ effectiveFrom, notes, pricesRm }, { onClose, busy: saving });
 
   const activeRowId = useMemo(() => findActiveRowId(rules), [rules]);
 
@@ -196,6 +192,7 @@ export function SofaComboHistoryDialog({
       // the next render once `refresh` repopulates the parent's state.
       setNotes("");
       setEffectiveFrom(todayIso());
+      guard.markClean();
       refresh();
       // The new customer rule forms its own group in the parent list; this
       // dialog still shows the Master group, so close it to avoid confusion.
@@ -234,7 +231,7 @@ export function SofaComboHistoryDialog({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-      onClick={onClose}
+      onMouseDown={guard.onBackdrop}
     >
       <div
         className="bg-white rounded-lg shadow-xl flex flex-col w-[80vw] h-[85vh] max-w-4xl mx-4"

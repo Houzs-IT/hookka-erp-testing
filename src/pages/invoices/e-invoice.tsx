@@ -34,6 +34,8 @@ import {
   type EInvoiceStatus,
 } from "@/lib/e-invoice";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { LoadFailed } from "@/components/load-failed";
+import { humanizeError } from "@/lib/humanize-error";
 
 // An issued sales invoice with no e-Invoice yet (GET /api/e-invoices/candidates).
 type Candidate = {
@@ -54,8 +56,8 @@ type Dialog = { kind: "mark" | "record" | "cancel"; einv: EInvoice };
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
 export default function EInvoicePage() {
-  const { data: eResp, loading: eLoading, refresh: refreshEInvoices } = useCachedJson<{ success?: boolean; data?: EInvoice[] }>("/api/e-invoices");
-  const { data: cResp, loading: cLoading, refresh: refreshCandidates } = useCachedJson<{ success?: boolean; data?: Candidate[] }>("/api/e-invoices/candidates");
+  const { data: eResp, loading: eLoading, failure: eFailure, refresh: refreshEInvoices } = useCachedJson<{ success?: boolean; data?: EInvoice[] }>("/api/e-invoices");
+  const { data: cResp, loading: cLoading, failure: cFailure, refresh: refreshCandidates } = useCachedJson<{ success?: boolean; data?: Candidate[] }>("/api/e-invoices/candidates");
   const eInvoices: EInvoice[] = useMemo(
     () => (eResp?.success ? eResp.data ?? [] : Array.isArray(eResp) ? eResp : []),
     [eResp]
@@ -129,8 +131,9 @@ export default function EInvoicePage() {
         setNotice({ tone: "err", text: serverWords(json?.error, res.status, "Not saved") });
         setDialog(null);
       }
-    } catch {
-      setDialogError("Not saved: the request could not be sent.");
+    } catch (e) {
+      // No answer is not "not saved": the step may already be recorded.
+      setDialogError(humanizeError(e));
     }
     await fetchData();
     setBusy(false);
@@ -151,8 +154,8 @@ export default function EInvoicePage() {
         });
         const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
         if (!res.ok || !json?.success) failed.push(serverWords(json?.error, res.status));
-      } catch {
-        failed.push("the request could not be sent");
+      } catch (e) {
+        failed.push(humanizeError(e));
       }
       setGenerating({ done: i + 1, total: ids.length });
     }
@@ -329,6 +332,10 @@ export default function EInvoicePage() {
     );
   }
 
+  // Without the lists the cards would count 0 and every invoice would look done.
+  if ((eFailure && !eResp) || (cFailure && !cResp)) {
+    return <LoadFailed what="The e-Invoices" onRetry={() => void fetchData()} />;
+  }
 
   return (
     <div ref={tablesRef} data-fin-tables className="space-y-6 max-md:space-y-4" data-fin-ui>

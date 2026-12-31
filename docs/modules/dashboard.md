@@ -57,10 +57,10 @@ The homepage **Command Center** at `/dashboard`: a KPI rail (Sales Â· Invoices Â
 | Top sellers / Fabric usage / Backlog+Purchasing JSX | `src/pages/dashboard-b/index.tsx:2062 / 2059 / 2427` | |
 | Department Revenue JSX | `src/pages/dashboard-b/index.tsx:1688` | `DeptRevenueCard` (`DeptRevenueCard.tsx`): per-department revenue table (Today / Avg / day / Total / Sets) + line chart, All/Bedframe/Sofa; with `embed.day` the table shows that day (`dayBucketIndex`) and a chart click calls `onPickDay` |
 | `DeptRevenueChart` | `src/pages/dashboard-b/charts.tsx:258` | One line per production department; `markDay` draws the picked day, `onPickDay` makes points clickable |
-| `app.get("/revenue-split")` | `src/api/routes/dashboard-overview.ts:2228` | Department revenue + Revenue chart Bedframe/Sofa split, computed fresh for the running period, a closed one stored by `src/api/lib/closed-month.ts`; rules in `src/api/lib/dept-revenue.ts` |
+| `app.get("/revenue-split")` | `src/api/routes/dashboard-overview.ts:2240` | Department revenue + Revenue chart Bedframe/Sofa split, computed fresh for the running period, a closed one stored by `src/api/lib/closed-month.ts`, and its kept copy (up to a day old) is answered first and checked behind the answer; the Board Report waits for that check; rules in `src/api/lib/dept-revenue.ts` |
 | `RevenueChart` / `CustomerPieChart` | `src/pages/dashboard-b/charts.tsx:68 / 149` | Lazy recharts wrappers (~357 KB chunk) |
-| `app.get("/")` (overview) | `src/api/routes/dashboard-overview.ts:104` | Single ~2000-line aggregate handler; gated on `dashboard:read` or a dashboard tab (HK-0132) |
-| `captureTodayState` | `src/api/routes/dashboard-overview.ts:140` | Extract + upsert today's state snapshot |
+| `app.get("/")` (overview) | `src/api/routes/dashboard-overview.ts:113` | Single ~2000-line aggregate handler; gated on `dashboard:read` or a dashboard tab (HK-0132) |
+| `captureTodayState` | `src/api/routes/dashboard-overview.ts:149` | Extract + upsert today's state snapshot |
 | `readSnapshot` / `writeSnapshot` / `isSnapshotFresh` | `src/api/lib/dashboard-snapshot.ts:100 / 211 / 187` | Read-through snapshot (Layer 1) |
 | `getMaxSourceUpdatedAt` | `src/api/lib/dashboard-snapshot.ts:155` | Data-change probe for freshness |
 | `writeStateSnapshot` / `readStateSnapshotForMonth` | `src/api/lib/dashboard-state-snapshot.ts:63 / 108` | Daily state UPSERT + past-month read |

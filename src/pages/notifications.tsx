@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useMemo } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { LoadFailed } from "@/components/load-failed";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   markAllNotificationsRead,
@@ -137,7 +138,7 @@ export default function NotificationsPage() {
     filter === "ALL"
       ? notificationsUrl(limit)
       : notificationsUrl("all", filter === "UNREAD" ? undefined : filter);
-  const { data: fetched, loading, refresh } = useCachedJson<unknown>(url);
+  const { data: fetched, loading, failure, refresh } = useCachedJson<unknown>(url);
   // Keep the rows on screen while a longer or different list is on its way.
   const [notifResp, setNotifResp] = useState<unknown>(fetched);
   if (fetched != null && fetched !== notifResp) setNotifResp(fetched);
@@ -227,7 +228,7 @@ export default function NotificationsPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between max-sm:flex-wrap max-sm:gap-3">
         <div>
           <h1 className="text-xl font-bold text-[#1F1D1B]">Notifications</h1>
           <p className="text-xs text-[#6B7280]">
@@ -302,6 +303,8 @@ export default function NotificationsPage() {
       {/* Notification List - Grouped by Date */}
       {groups.length === 0 && loading ? (
         <Loader2 className="mx-auto h-8 w-8 animate-spin text-[#6B5C32]" />
+      ) : groups.length === 0 && failure ? (
+        <LoadFailed what="The notifications" onRetry={refresh} />
       ) : groups.length === 0 ? (
         <Card>
           <CardContent className="p-12 text-center">

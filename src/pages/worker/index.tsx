@@ -46,6 +46,7 @@ import { fmtHours } from "./hours-model";
 import { ask, isLastAsked, replyOrder, takeUnlessOlder } from "./reply-order";
 import { whyLost } from "./lost";
 import { TRY_AGAIN_MS, isRenewing } from "./use-worker-answer";
+import { reportPerf } from "@/lib/fe-rum";
 import type { Lost } from "./scan-types";
 import { deptLabel } from "@/lib/status-labels";
 import { mytWallClock, todayYmdMY } from "@/lib/utils";
@@ -550,7 +551,8 @@ export default function WorkerHomePage() {
   // ---- fetches ----
   const todayOrder = useRef(replyOrder());
   const historyOrder = useRef(replyOrder());
-  const refreshToday = useCallback(async () => {
+  /** One asking. Gives why it got no answer, or null. */
+  const refreshToday = useCallback(async (): Promise<Lost | null> => {
     const n = ask(todayOrder.current);
     const worker = signedInWorker();
     try {
@@ -561,12 +563,36 @@ export default function WorkerHomePage() {
         setData(j.data as TodayData);
         saveWorkerCopy(worker, TODAY_COPY, j.data);
       }
+      return null;
     } catch (e) {
       // What is there stays; the frame says it could not be loaded.
-      setLost(whyLost(e));
-    } finally {
-      setLoading(false);
+      return whyLost(e);
     }
+  }, []);
+
+  // Opening the page, coming back to it and Retry. A dropped line is asked once
+  // more by itself. A punch does not come through here: it must not wait.
+  const waitingToAsk = useRef(false);
+  const left = useRef(false);
+  const openToday = useCallback(async () => {
+    let why = await refreshToday();
+    if (why === "line" || why === "slow") {
+      if (waitingToAsk.current) return; // the one already waiting settles it
+      waitingToAsk.current = true;
+      // eslint-disable-next-line no-restricted-syntax -- one wait inside an async read; a page that was left stops after it
+      await new Promise((r) => setTimeout(r, TRY_AGAIN_MS));
+      waitingToAsk.current = false;
+      if (left.current) return;
+      why = await refreshToday();
+    }
+    setLost(why ?? undefined);
+    setLoading(false);
+  }, [refreshToday]);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
   }, []);
 
   // Swallow errors — a failing /history must NOT strand us on the
@@ -682,16 +708,16 @@ export default function WorkerHomePage() {
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot mount data load
-    refreshToday();
+    openToday();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot mount data load; refresh* are stable useCallbacks
     refreshAnnouncements();
     void refreshQcDue();
-  }, [refreshToday, refreshAnnouncements, refreshQcDue]);
+  }, [openToday, refreshAnnouncements, refreshQcDue]);
 
   // Back in the wifi, or the phone is opened again: today's punch and pieces come by themselves.
   useEffect(() => {
     const back = () => {
-      if (!document.hidden) void refreshToday();
+      if (!document.hidden) void openToday();
     };
     window.addEventListener("online", back);
     document.addEventListener("visibilitychange", back);
@@ -699,7 +725,7 @@ export default function WorkerHomePage() {
       window.removeEventListener("online", back);
       document.removeEventListener("visibilitychange", back);
     };
-  }, [refreshToday]);
+  }, [openToday]);
 
   // Feature B — proactively request location ONCE on app open. This prompts a
   // worker who hasn't decided yet (so their punch stamps "At factory"); a
@@ -742,7 +768,10 @@ export default function WorkerHomePage() {
       // refuses a coordinate-less punch too (LOCATION_REQUIRED), so this is the
       // friendly early stop, not the only guard. Pass the state probed on mount
       // so a known-'denied' worker is not re-prompted.
+      const locationAsked = performance.now();
       const loc = await getPunchLocation(locState);
+      // Measured only: how long the worker waits for the phone's position.
+      reportPerf(loc ? "punch_location_ms" : "punch_location_none_ms", performance.now() - locationAsked);
       if (!loc) {
         setLocState((s) => (s === "granted" ? "unavailable" : s === "unknown" ? "denied" : s));
         setLocPopup(true);
@@ -784,8 +813,10 @@ export default function WorkerHomePage() {
         setClockErr(j ? workerError(t, j.error, t("home.punchFailed")) : t("home.punchUnclear"));
         return;
       }
-      // Re-fetch both — a fresh clock event shifts daily/attendance too
-      await Promise.all([refreshToday(), refreshHistory(from, to)]);
+      // Re-fetch both — a fresh clock event shifts daily/attendance too. The
+      // button is free once today's card is back; the month follows by itself.
+      void refreshHistory(from, to);
+      await refreshToday();
     } catch {
       // Dropped or timed out: the punch may be saved. Read the server first, then say so.
       await refreshToday().catch(() => {});
@@ -892,10 +923,10 @@ export default function WorkerHomePage() {
   }, []);
 
   if (loading) {
-    return <WorkerSlowLoad loading onRetry={() => { void refreshToday(); }} t={t} />;
+    return <WorkerSlowLoad loading onRetry={() => { void openToday(); }} t={t} />;
   }
   if (!data) {
-    return <WorkerNotLoaded lost={lost} onRetry={() => { setLoading(true); void refreshToday(); }} t={t} />;
+    return <WorkerNotLoaded lost={lost} onRetry={() => { setLoading(true); void openToday(); }} t={t} />;
   }
 
   const displayName = cachedName || data.worker.name;

@@ -235,3 +235,10 @@ test("a GRN return is capped at the unbilled part (accepted - invoiced), countin
   assert.match(f, /COALESCE\(purchase_invoice_id, ''\) = ''\)/);
   assert.match(f, /return billed goods from the invoice/);
 });
+
+test("the invoice is searched by either number or the supplier (HK-0233)", () => {
+  const src = readFileSync(PAGE, "utf8").replace(/\r\n/g, "\n");
+  assert.match(src, /<SearchableSelect value=\{piId\} onChange=\{\(id\) => void loadLines\(id\)\} options=\{piOptions\}/);
+  assert.match(src, /label: \[p\.piNo, p\.supplierInvoiceNo && `Supplier inv\. \$\{p\.supplierInvoiceNo\}`, p\.supplierName,/);
+  assert.match(src, /const piOptions = useMemo\(/, "a new list on every render would empty the search box");
+});

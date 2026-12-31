@@ -10,6 +10,7 @@ export const PARTS = [
   ["a schedule barcode", "Foam Bonding, with its cutting", "the sticker of a whole department"],
   ["the sewing sticker", "the sewing sticker, its material in two batches", "the upholstery sticker of the last part"],
   ["the carton of pillows", "one date typed in the office", "the clean-up of a half scanned card"],
+  ["a schedule barcode, on their phone", "the sticker of a whole department, on their phone", "the sewing sticker, on their phone", "the sewing sticker, its material in two batches, on their phone", "the upholstery sticker of the last part, on their phone"],
 ];
 
 export function testPart(n) {

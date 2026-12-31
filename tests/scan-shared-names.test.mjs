@@ -14,7 +14,6 @@ const SITI = { id: "w2", h: T2 };
 /** A divan of two pieces, everything before `dept` done, both workers there today. */
 async function divan(db, dept, home = dept) {
   const [po] = await order(db, "o1", "2027-01-01", [BED]);
-  db.raw.exec("ALTER TABLE workers ADD COLUMN department_codes TEXT"); // live has it
   db.raw.prepare("UPDATE workers SET department_code = ?").run(home);
   const before = dept === "UPHOLSTERY" ? "('UPHOLSTERY', 'PACKING')" : "('FAB_SEW', 'UPHOLSTERY', 'PACKING')";
   db.raw.exec(`UPDATE job_cards SET status = 'COMPLETED' WHERE department_code NOT IN ${before}`);

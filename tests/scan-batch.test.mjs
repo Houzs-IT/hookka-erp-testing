@@ -14,7 +14,6 @@ async function three(db, call) {
   const doc = await make(call, "WEBBING", 3);
   await frames(call, db, doc);
   punchIn(db, "w1", "WEBBING");
-  db.raw.exec("ALTER TABLE workers ADD COLUMN department_codes TEXT"); // live has it
   return pos.map((poId, i) => ({ key: `k${i}`, poId, route: "scan-complete", body: { jobCardId: arms(db, poId, "WEBBING").id } }));
 }
 const send = (call, stickers) => call("POST", URL_LIVE, { stickers }, T1);

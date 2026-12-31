@@ -83,7 +83,7 @@ export async function doneBut(db, id, items, open) {
   }
   return pos;
 }
-const phone = (db, po, route, body) => packApp(db)("POST", `/api/production-orders/${po}/${route}`, { workerId: "w1", ...body }, T1);
+const phone = (db, po, route, body, how) => packApp(db, how)("POST", `/api/production-orders/${po}/${route}`, { workerId: "w1", ...body }, T1);
 
 /** Several cards on one sticker are read in no fixed order, and the first takes what is
  *  left of the oldest batch: the totals are the same, the rows are not. */
@@ -162,6 +162,22 @@ export const WAYS = {
   },
 };
 
+/** The same once more, now scanned on the worker's own phone: those cards are saved in
+ *  one go (lib/scan-together.ts), the office's one by one. */
+for (const [way, route, body] of [
+  ["a schedule barcode", "scan-complete", (card) => ({ jobCardId: card.id, completeWholeCard: true })],
+  ["the sticker of a whole department", "scan-complete-dept", { deptCode: "FAB_CUT" }],
+  ["the sewing sticker", "scan-complete-shared", {}],
+  ["the sewing sticker, its material in two batches", "scan-complete-shared", {}],
+  ["the upholstery sticker of the last part", "scan-complete-shared", (card) => ({ wipKey: card.wip_key, pieceNo: 1 })],
+]) {
+  WAYS[`${way}, on their phone`] = async (db) => {
+    const made = await WAYS[way](db);
+    const card = one(db, "SELECT * FROM job_cards WHERE id = ?", made.cards[0]);
+    return { ...made, go: () => phone(db, card.production_order_id, route, typeof body === "function" ? body(card) : body, { workerOnly: true }) };
+  };
+}
+
 // --- what the tables hold --------------------------------------------------------
 /** Not part of the work: the change log of requests, and versions that only have to go up. */
 const ASIDE = /^(audit_events|audit_dlq|worker_pack_version|worker_tokens|\w*snapshot\w*|worker_pack)$/;
@@ -171,6 +187,9 @@ const boxless = (table, rows) => (table === "rack_items" ? rows.map((r) => ({ ..
 const rowsOf = (db, tables) =>
   runSync(db.database, tables.map((t) => `SELECT '${t}' AS name, json_agg(x)::text AS rows FROM ${t} x`).join(" UNION ALL "))
     .results.filter((r) => r.rows).map((r) => [r.name, boxless(r.name, JSON.parse(r.rows))]);
+
+/** What these tables hold now, without what is not part of the work. */
+export const tablesNow = (db, tables) => Object.fromEntries(rowsOf(db, tables.filter((t) => !ASIDE.test(t))));
 
 /** The material taken, per batch: the same whichever card came first, as the single rows are not. */
 const perBatch = (tables) => {

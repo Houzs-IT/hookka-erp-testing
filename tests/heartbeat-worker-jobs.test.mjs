@@ -76,6 +76,18 @@ test("the 30-minute cron does not run the table", async (t) => {
   assert.equal(calls.filter((c) => c.url.startsWith("https://test.example")).length, 0);
 });
 
+test("the list warm starts once on the half hour: from the 5-minute cron only", async (t) => {
+  // No WARM_LISTS_URL in ENV, so the call goes to the default address.
+  const warm = (calls) => calls.filter((c) => c.url.endsWith("/api/internal/warm-lists")).length;
+  const half = await tick(t, "*/30 * * * *", DAY);
+  assert.equal(warm(half.calls), 0);
+  assert.equal(half.calls.filter((c) => c.url.endsWith("/api/internal/agents/heartbeat")).length, 1);
+  t.mock.restoreAll();
+  const five = await tick(t, "*/5 * * * *", DAY);
+  assert.equal(warm(five.calls), 1);
+  assert.equal(five.calls.filter((c) => c.url.endsWith("/api/internal/agents/heartbeat")).length, 0);
+});
+
 test("one failing job does not stop the others, and the tick fails with its name", async (t) => {
   const { calls, failed, logs } = await tick(t, "*/5 * * * *", DAY, ENV, (url) =>
     url.endsWith("process-email-outbox") ? 500 : url.endsWith("scan-queue-sweep") ? 0 : 200,
