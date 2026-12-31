@@ -22,6 +22,7 @@ import { invalidateOrderCascadeSnapshots } from "../lib/snapshot";
 import { SPARE_DEPT_NAMES, spareDeptName } from "../lib/spare-wip";
 import { offerStockToOrders, spareActor } from "../lib/spare-wip-hooks";
 import { DEFAULT_ORG_ID, getOrgId } from "../lib/tenant";
+import { cancelExtraPieces } from "../lib/work-order-cancel";
 import { loadNeed } from "../lib/work-order-need";
 import { planReduce, removeCards } from "../lib/work-order-reduce";
 import { completeCounts, readCounts } from "../lib/work-order-scan";
@@ -32,7 +33,7 @@ import {
   loadWorkOrderNumbers, loadWorkOrders, openCustomerOrders, openStockOrders, previewMaterials,
   sendWorkOrders, setDueDate, type OrderRow,
 } from "../lib/work-orders";
-import { applyPoStatusChange, ensurePendingMigrations } from "./production-orders/_helpers";
+import { ensurePendingMigrations } from "./production-orders/_helpers";
 import { resolveWorkerToken } from "./worker-auth";
 
 const MAX_BULK = 100;
@@ -187,19 +188,13 @@ async function send(c: Context<Env>, order: OrderRow): Promise<Step> {
   return { ok: true };
 }
 
-/** The unfinished extra pieces, through the normal cancel. "" when they are all
- *  gone; if one is refused the rest stays, and trying again carries on there. */
+/** Cancel the unfinished extra pieces. "" when they are all gone. */
 async function cancelExtras(c: Context<Env>, order: OrderRow, poIds: string[]): Promise<string> {
-  for (const poId of poIds) {
-    const res = await applyPoStatusChange(c, poId, "CANCELLED");
-    if (res.ok) continue;
-    // Finished or cancelled by somebody else in the meantime is fine.
-    if ((await openStockOrders(c.var.DB, order.id)).includes(poId)) {
-      const why = (await res.json().catch(() => null)) as { error?: string } | null;
-      return why?.error || "an extra piece could not be cancelled.";
-    }
-  }
-  return "";
+  const out = await cancelExtraPieces(c, poIds, str((await readBody(c)).reason).trim().slice(0, 500));
+  if (out.ok) return "";
+  // Finished or cancelled by somebody else in the meantime is fine.
+  const open = await openStockOrders(c.var.DB, order.id);
+  return poIds.some((id) => open.includes(id)) ? out.error : "";
 }
 
 /** `free` collects the customers' orders that can take stock again; without it

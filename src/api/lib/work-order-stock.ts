@@ -27,7 +27,7 @@ import {
 } from "./spare-wip";
 import {
   allocateSpareToOrder, applySpareAdjustments, ensureSpareWipTables, loadSpareCatalog, loadSpareRows,
-  loadSpareVariantConfig, modelOptions, wipDelta,
+  loadSpareVariantConfig, modelOptions, wipDeltas,
   type SpareActor, type SpareAllocation, type SpareCatalog, type SpareUse, type SpareVariantConfig,
 } from "./spare-wip-store";
 import { isWipDone, poWipStanding, wipCardQty } from "./wip-expected";
@@ -307,37 +307,44 @@ export async function offerStock(
 // ---------------------------------------------------------------------------
 // Cancelling an extra piece that is part way
 // ---------------------------------------------------------------------------
-export type FinishedStep = { cardId: string; label: string; wipType: string; dept: string; product: string; qty: number; standing: boolean; spec: SpareSpec };
+export type FinishedStep = { poId: string; cardId: string; label: string; wipType: string; dept: string; product: string; qty: number; standing: boolean; spec: SpareSpec };
 
-/** The furthest finished step on each branch of an extra piece's production
- *  order. `reopened`: cards whose own spare piece is being returned already. */
+/** The furthest finished step on each branch of these extra pieces' production
+ *  orders. `reopened`: cards whose own spare piece is being returned already. */
 export async function finishedSteps(
-  rawDb: D1Database, orgId: string, poId: string, reopened: string[],
+  rawDb: D1Database, orgId: string, poIds: string[], reopened: string[],
 ): Promise<FinishedStep[]> {
   const db = freshReads(rawDb);
-  const [po, cardRes] = await Promise.all([
-    db.prepare("SELECT * FROM production_orders WHERE id = ?").bind(poId).first<Row>(),
-    db.prepare("SELECT * FROM job_cards WHERE production_order_id = ? ORDER BY sequence").bind(poId).all<Row>(),
+  const [poRes, cardRes] = await Promise.all([
+    db.prepare(`SELECT * FROM production_orders WHERE id IN (${marks(poIds)})`).bind(...poIds).all<Row>(),
+    db.prepare(`SELECT * FROM job_cards WHERE production_order_id IN (${marks(poIds)}) ORDER BY sequence`).bind(...poIds).all<Row>(),
   ]);
-  if (!po) return [];
-  const cards = (cardRes.results ?? []).map((r) => ({
-    id: str(r.id), productionOrderId: poId, departmentCode: str(col(r, "department_code")).toUpperCase(),
-    sequence: num(r.sequence), status: reopened.includes(str(r.id)) ? "WAITING" : str(r.status),
-    wipKey: str(col(r, "wip_key")), wipLabel: str(col(r, "wip_label")).trim(), wipType: str(col(r, "wip_type")),
-    wipQty: num(col(r, "wip_qty")), branchKey: str(col(r, "branch_key")),
-  }));
+  const allCards = (cardRes.results ?? []).map((r) => toStepCard(r, reopened));
+  if (!allCards.some((x) => isWipDone(x.status))) return [];
+  const [catalog, config] = await Promise.all([loadSpareCatalog(db, orgId), loadSpareVariantConfig(db)]);
+  return (poRes.results ?? []).flatMap((po) => stepsOfPiece(po, allCards.filter((x) => x.productionOrderId === str(po.id)), catalog, config));
+}
+
+const toStepCard = (r: Row, reopened: string[]) => ({
+  id: str(r.id), productionOrderId: str(col(r, "production_order_id")), departmentCode: str(col(r, "department_code")).toUpperCase(),
+  sequence: num(r.sequence), status: reopened.includes(str(r.id)) ? "WAITING" : str(r.status),
+  wipKey: str(col(r, "wip_key")), wipLabel: str(col(r, "wip_label")).trim(), wipType: str(col(r, "wip_type")),
+  wipQty: num(col(r, "wip_qty")), branchKey: str(col(r, "branch_key")),
+});
+type StepCard = ReturnType<typeof toStepCard>;
+
+function stepsOfPiece(po: Row, cards: StepCard[], catalog: SpareCatalog, config: SpareVariantConfig): FinishedStep[] {
+  const poId = str(po.id);
   const done = cards.filter((x) => isWipDone(x.status));
-  if (done.length === 0) return [];
   const passed = new Set(done.flatMap((x) =>
     cardsCoveredBy(x, cards.filter((o) => o.wipKey === x.wipKey)).filter((o) => o.id !== x.id).map((o) => o.id)));
   const order = {
     id: poId, quantity: num(po.quantity), itemCategory: str(col(po, "item_category")), specialOrder: str(col(po, "special_order")),
   };
   const standing = new Set(poWipStanding(order, cards).map((s) => s.card.id));
-  const [catalog, config] = await Promise.all([loadSpareCatalog(db, orgId), loadSpareVariantConfig(db)]);
   const product = str(col(po, "product_code"));
   return done.filter((x) => !passed.has(x.id)).map((x) => ({
-    cardId: x.id, label: x.wipLabel, wipType: x.wipType, dept: x.departmentCode, product,
+    poId, cardId: x.id, label: x.wipLabel, wipType: x.wipType, dept: x.departmentCode, product,
     qty: wipCardQty(x, order), standing: standing.has(x.id),
     // A step the BOM no longer has is kept as stock under its own code.
     spec: specOfCard(catalog, config, po, x) ?? {
@@ -377,19 +384,19 @@ export function specOfCard(
  *  piece already stands in wip_items for the order being cancelled, so there it
  *  only changes hands: off the order, onto the spare record. */
 export async function cancelIntoSpare(
-  rawDb: D1Database, orgId: string, poId: string, steps: FinishedStep[], actor: SpareActor, cancel: D1PreparedStatement[],
+  rawDb: D1Database, orgId: string, steps: FinishedStep[], actor: SpareActor, cancel: D1PreparedStatement[],
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const db = freshReads(rawDb);
+  const standing = steps.filter((s) => s.standing).map((s) => ({ code: s.label, type: s.wipType, dept: s.dept, product: s.product, delta: -s.qty }));
   const out = await applySpareAdjustments(db, {
-    orgId, actor, requestId: `wo-cancel:${poId}`,
-    source: { type: "PRODUCTION_ORDER", ref: poId },
+    orgId, actor, requestId: `wo-cancel:${crypto.randomUUID()}`,
+    source: { type: "PRODUCTION_ORDER", ref: steps[0].poId },
     specs: steps.map((s) => s.spec),
     lines: steps.map((s) => ({
-      direction: "IN", qty: s.qty, reason: "OTHER", notes: `Finished before the extra piece was cancelled (${spareDeptName(s.dept)})`,
+      ref: s.poId, direction: "IN", qty: s.qty, reason: "OTHER", notes: `Finished before the extra piece was cancelled (${spareDeptName(s.dept)})`,
     })),
     also: () => [
-      ...steps.filter((s) => s.standing).map((s) =>
-        wipDelta(db, orgId, { code: s.label, type: s.wipType, dept: s.dept, product: s.product }, -s.qty)),
+      ...(standing.length > 0 ? [wipDeltas(db, orgId, standing)] : []),
       abortIf(
         db,
         `EXISTS (SELECT 1 FROM job_cards WHERE id IN (${marks(steps)}) AND status NOT IN ('COMPLETED', 'TRANSFERRED'))`,

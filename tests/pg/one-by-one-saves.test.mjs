@@ -145,6 +145,20 @@ async function filledFromSpares(lines) {
   return id;
 }
 
+/** A foam work order of `lines` extra pieces, no customer behind them. With `framed`, the step before foam is done on each. */
+async function extraPieces(lines, framed) {
+  const so = await confirmed("sales-orders", lines);
+  const foam = all("SELECT j.id FROM job_cards j JOIN production_orders p ON p.id = j.production_order_id WHERE p.sales_order_id = ? AND j.department_code = 'FOAM' ORDER BY p.line_no", so);
+  const { id } = ok(await call("POST", "/api/work-orders", { requestId: `r-${so}`, dept: "FOAM", source: "MANUAL", lines: foam.map((j) => ({ jobCardIds: [j.id] })) }));
+  db.raw.exec(`
+    UPDATE work_order_cards SET is_stock = '1' WHERE work_order_id = '${id}';
+    UPDATE production_orders SET is_stock = '1' WHERE sales_order_id = '${so}';
+    DELETE FROM job_cards j USING production_orders p WHERE p.id = j.production_order_id AND p.sales_order_id = '${so}' AND j.department_code = 'PACKING'`);
+  if (framed) db.raw.exec(`INSERT INTO job_cards SELECT (jsonb_populate_record(j, jsonb_build_object('id', 'web-' || j.id, 'department_code', 'WEBBING', 'sequence', 0, 'status', 'COMPLETED', 'completed_date', '2026-12-05',
+      'wip_label', 'Webbed ' || p.product_code))).* FROM job_cards j JOIN production_orders p ON p.id = j.production_order_id WHERE p.sales_order_id = '${so}' AND j.department_code = 'FOAM'`);
+  return { so, cancel: ["POST", `/api/work-orders/${id}/cancel`, {}] };
+}
+
 /** `count` finished production orders in stock, copied from one real one. */
 let template;
 async function finished(count) {
@@ -210,6 +224,8 @@ for (const [what, prepare] of [
   }],
   ["cancelling a sales order that holds finished stock", async (lines) => status("sales-orders", await holdingStock(lines), "CANCELLED")],
   ["cancelling a sales order filled from spare pieces", async (lines) => status("sales-orders", await filledFromSpares(lines), "CANCELLED")],
+  ["cancelling a work order of extra pieces", async (lines) => (await extraPieces(lines, false)).cancel],
+  ["cancelling a work order of extra pieces with a finished step", async (lines) => (await extraPieces(lines, true)).cancel],
   ["changing a sales order's dates", async (lines) => ["PATCH", `/api/sales-orders/${await confirmed("sales-orders", lines)}/dates`, { customerDeliveryDate: "2030-03-01", hookkaExpectedDD: "2030-02-20" }]],
   ["changing a sales order's fabric", async (lines) => ["PATCH", `/api/sales-orders/${await dressed(lines)}/fabric`, { fromFabricCode: "FAB-A", toFabricCode: "FAB-B" }]],
   ["creating a purchase order", async (lines) => ["POST", "/api/purchase-orders", purchase(Array(lines).fill("WEB"))]],
@@ -474,3 +490,57 @@ for (const [kind, column] of [["sales-orders", "sales_order_id"], ["consignment-
     assert.deepEqual(made().map((p) => p.status), ["PENDING", "PENDING", "COMPLETED"]);
   });
 }
+
+/** What a cancelled work order of extra pieces leaves behind. */
+const leftOf = (so) => ({
+  pieces: all("SELECT id, status, pre_cancel_status FROM production_orders WHERE sales_order_id = ? ORDER BY line_no", so).map((p) => [p.status, p.pre_cancel_status]),
+  cards: all("SELECT j.department_code AS d, j.status AS s, COUNT(*) AS n FROM job_cards j JOIN production_orders p ON p.id = j.production_order_id WHERE p.sales_order_id = ? GROUP BY 1, 2 ORDER BY 1, 2", so).map((j) => `${j.d} ${j.s} ${j.n}`),
+  spares: all("SELECT m.kind, m.qty, w.wip_code FROM spare_wip_moves m JOIN spare_wip w ON w.id = m.spare_id JOIN production_orders p ON p.sales_order_id = ? WHERE w.wip_code = 'Webbed ' || p.product_code AND m.created_at >= ? ORDER BY p.line_no", so, started).map((m) => `${m.kind} ${m.qty} ${m.wip_code}`),
+  history: all("SELECT after_json FROM audit_events WHERE action = 'cancel' AND resource_id IN (SELECT id FROM production_orders WHERE sales_order_id = ?) ORDER BY (SELECT line_no FROM production_orders WHERE id = resource_id)", so).map((e) => (typeof e.after_json === "string" ? JSON.parse(e.after_json) : e.after_json).spareNotes ?? []),
+});
+let started = "";
+
+test("cancelled extra pieces put each finished step into spare once, each under its own product", async () => {
+  const { so, cancel } = await extraPieces(3, true);
+  started = new Date().toISOString();
+  ok(await save(...cancel));
+  assert.deepEqual(leftOf(so), {
+    pieces: Array(3).fill(["CANCELLED", "PENDING"]),
+    cards: ["FOAM CANCELLED 3", "WEBBING COMPLETED 3"],
+    spares: [101, 102, 103].map((i) => `IN 1 Webbed PILLOW-${i}`),
+    history: [101, 102, 103].map((i) => [`Put into spare: Webbed PILLOW-${i} x1.`]),
+  });
+  ok(await save(...cancel));
+  assert.equal(leftOf(so).spares.length, 3, "cancelling again adds nothing");
+});
+
+test("two cancels at the same moment put each finished step into spare once", async () => {
+  const { so, cancel } = await extraPieces(3, true);
+  started = new Date().toISOString();
+  await Promise.all([call(...cancel), call(...cancel), call(...cancel)]);
+  const left = leftOf(so);
+  assert.deepEqual([left.pieces.map((p) => p[0]), left.spares], [Array(3).fill("CANCELLED"), [101, 102, 103].map((i) => `IN 1 Webbed PILLOW-${i}`)]);
+});
+
+test("cancelling one extra piece that was finished a moment earlier is refused", async () => {
+  const { so } = await extraPieces(1, false);
+  const { id } = one("SELECT id FROM production_orders WHERE sales_order_id = ?", so);
+  beforeStatement = { text: "AND status NOT IN ('COMPLETED', 'CANCELLED')", sql: `UPDATE production_orders SET status = 'COMPLETED' WHERE id = '${id}'` };
+  const r = await save("POST", `/api/production-orders/${id}/cancel`, {});
+  assert.equal(beforeStatement, null, "the piece must have been finished in between");
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(one("SELECT status FROM production_orders WHERE id = ?", id).status, "COMPLETED");
+});
+
+test("extra pieces are kept whole when somebody else cancels one a moment earlier", async () => {
+  const { so, cancel } = await extraPieces(3, true);
+  started = new Date().toISOString();
+  beforeStatement = { text: "SELECT 'guard'", sql: `UPDATE production_orders SET status = 'CANCELLED' WHERE sales_order_id = '${so}' AND line_no = 2` };
+  const r = await save(...cancel);
+  assert.equal(beforeStatement, null, "the other save must have landed in between");
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  const left = leftOf(so);
+  assert.deepEqual([left.pieces.map((p) => p[0]), left.spares], [["PENDING", "CANCELLED", "PENDING"], []]);
+  ok(await save(...cancel));
+  assert.deepEqual(leftOf(so).spares, ["IN 1 Webbed PILLOW-101", "IN 1 Webbed PILLOW-103"], "trying again cancels the other two");
+});
