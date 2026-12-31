@@ -154,13 +154,14 @@ test("email escapes the detail and links the page", () => {
 });
 
 test("the page banner and the email read the same verdict", () => {
-  const base = { p50: 100, p95: 300, longTaskCount: 10, cacheHitRatio: 0.5, fiveXX: 0, feErrCount: 0 };
+  const base = { p50: 100, p95: 300, waits: { day: "2026-12-30", waits: 0, opens: 400 }, cacheHitRatio: 0.5, fiveXX: 0, feErrCount: 0 };
   assert.equal(computeHealthStatus(base).tone, "green");
   assert.equal(computeHealthStatus({ ...base, fiveXX: 3 }).tone, "amber");
   assert.equal(computeHealthStatus({ ...base, fiveXX: 11 }).tone, "red");
   assert.equal(computeHealthStatus({ ...base, p95: 2000 }).tone, "red");
   const page = readFileSync("src/pages/admin/health.tsx", "utf8");
-  assert.match(page, /return computeHealthStatus\(\{/);
+  assert.match(page, /pageBanner\(/);
+  assert.match(readFileSync("src/lib/health-status.ts", "utf8"), /const verdict = computeHealthStatus\(\{/);
   assert.doesNotMatch(page, /const critical =/);
 });
 
@@ -170,7 +171,7 @@ test("wiring: rides the outbox drain before the drain runs, via enqueueEmail", (
   const check = handler.indexOf("runHealthAlertCheck({");
   const drain = handler.indexOf("await processOutbox(");
   assert.ok(check > 0 && drain > check);
-  assert.match(handler.slice(check, drain), /measure: \(\) => measureHealthBanner\(c\.env\)/);
+  assert.match(handler.slice(check, drain), /measure: \(\) => measureHealthBanner\(c\.env, c\.var\.DB\)/);
   assert.match(handler.slice(check, drain), /enqueueEmail\(c, \{ to, subject: mail\.subject/);
   const ah = readFileSync("src/api/routes/admin-health.ts", "utf8");
   assert.match(ah, /export async function measureHealthBanner/);

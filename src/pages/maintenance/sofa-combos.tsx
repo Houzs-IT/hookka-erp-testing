@@ -35,6 +35,7 @@ import {
 import { OLD_SO_SAFE_BANNER } from "../products/MaintenanceConfigHistoryDialog";
 import { useSofaSeatHeights } from "@/lib/use-sofa-seat-heights";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { LoadFailed } from "@/components/load-failed";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -376,6 +377,7 @@ export default function SofaCombosPage() {
   const {
     data: rulesResp,
     loading: rulesLoading,
+    failure: rulesFailure,
     refresh: refreshRules,
   } = useCachedJson<unknown>("/api/sofa-combos");
   const { data: productsResp } = useCachedJson<unknown>("/api/products?view=list");
@@ -711,6 +713,10 @@ export default function SofaCombosPage() {
         </span>
       </div>
     );
+  }
+
+  if (rulesFailure && !rulesResp) {
+    return <LoadFailed what="The sofa combo rules" onRetry={refreshRules} />;
   }
 
   return (

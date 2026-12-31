@@ -160,8 +160,8 @@ test("New SV service order opens the mobile SV form and never navigates to the d
   assert.match(src, /New SV service order/, "the action stays visible");
   assert.doesNotMatch(src, /isn’t available on phone or tablet yet/, "the stale unavailable sheet is gone");
   assert.match(src, /SV_NEW_PATH\}\?fromCase=/, "hands the case off to the mobile SV form");
-  assert.match(src, /perms\.createSalesOrder/, "the sales-orders:create gate is kept");
+  assert.match(src, /perms\.createSalesOrder/, "the create gate is kept");
   const hooks = readFileSync(resolve(process.cwd(), "src/pages/m/screens/cases/case-hooks.tsx"), "utf8");
-  assert.match(hooks, /createSalesOrder: hasPermission\("sales-orders", "create"\)/);
+  assert.match(hooks, /createSalesOrder: canUseServiceOrders\(hasPermission, "create"\)/);
   assert.doesNotMatch(src, /setPreferDesktop/, "desktop mode is never forced");
 });

@@ -12,7 +12,7 @@ import { ymd, type Period } from "../../../dashboards/dashboard-shared-lib";
 import type { RevenueSplitResp } from "../../../dashboard-b/revenue-split";
 import { monthsOf, productionRevenueOf, revenueSplitUrl } from "../../../dashboards/use-production-revenue";
 import {
-  costingMonths, labourPerDay, pnlMaterials, purchasingMonths, sectionStatus, slotStatus,
+  costingMonths, labourPerDay, purchasingMonths, sectionStatus, slotStatus,
   type ComplianceData, type CostStructure, type OpsFeed, type OpsOverview, type Pi, type SplitResp, type Status,
 } from "./ops-lib";
 import { costingFocusMonth } from "./home-lib";
@@ -89,7 +89,6 @@ export function useOpsData(a: { periodKey: string; period: Period; sub: "overvie
   const costS = slotStatus(csNow as Slot<CostStructure>, access.accounting);
   // The previous financial year only matters when it is needed; its failure is a gap in the 3-month window.
   const prevS: Status = !needPrevFy ? "ready" : slotStatus(csPrev as Slot<CostStructure>, access.accounting);
-  const pnl = useMemo(() => pnlMaterials([csPrev.data, csNow.data], today), [csPrev.data, csNow.data, today]);
 
   // Labour: the desktop gate is payroll:read, but its inputs are gated by workers:read and payslips:read on the
   // server. Without all three the labour is DENIED (cost is materials only, stated), never quietly zero.
@@ -130,7 +129,7 @@ export function useOpsData(a: { periodKey: string; period: Period; sub: "overvie
     dailyRev: { status: dailyRev.status, data: dailyRev.data, retry: dailyRev.refresh },
     compliance: { status: complianceS, data: compliance.data?.data ?? null, retry: compliance.refresh },
     revenue,
-    cost: { status: costS, prevStatus: prevS, pnl, sets: [csPrev.data, csNow.data] as (CostStructure | null)[] },
+    cost: { status: costS, prevStatus: prevS, sets: [csPrev.data, csNow.data] as (CostStructure | null)[] },
     labour: { state: labourState, byDay: labourByDay, directShare },
     pis: { status: pisS, rows: pis.data?.data ?? [] },
     focusMonth, costMonths, pm, from, to,

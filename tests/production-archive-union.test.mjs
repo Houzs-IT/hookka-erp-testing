@@ -30,7 +30,7 @@ test("helper introspects, self-heals the archive, and is memoized", () => {
   );
   assert.match(
     helper,
-    /ALTER TABLE \$\{archive\} ADD COLUMN IF NOT EXISTS/,
+    /ALTER TABLE \$\{archive\} ` \+\s+missing\.map\(\(c\) => `ADD COLUMN IF NOT EXISTS/,
     "must self-heal: ADD COLUMN IF NOT EXISTS on the archive for missing hot columns",
   );
   assert.match(helper, /specCache/, "must memoize per (hot|archive) pair");

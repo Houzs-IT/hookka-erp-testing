@@ -82,7 +82,7 @@ test("who may unlock is decided in ONE place on the server, not three hardcoded 
 test("the shop-floor unlock names the worker, never 'unknown'", () => {
   const po = readFileSync("src/api/routes/production-orders.ts", "utf8");
   // Every scan path hands the resolved worker to the actor resolver.
-  assert.equal((po.match(/resolveSequenceActor\(db, c, worker\)/g) ?? []).length, 2);
+  assert.equal((po.match(/resolveSequenceActor\((?:db|read), c, worker\)/g) ?? []).length, 2);
   const helpers = readFileSync("src/api/routes/production-orders/_helpers.ts", "utf8");
   const resolver = helpers.slice(
     helpers.indexOf("export async function resolveSequenceActor("),

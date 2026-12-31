@@ -82,3 +82,12 @@ test("main typechecks everything; only a pull request starts from a saved state"
   assert.doesNotMatch(file, /node_modules/, "worktrees can share node_modules, not each other's state");
   for (const s of [...restore, ...save]) assert.ok(s.includes(`path: ${file}\n`), "the file the compiler writes");
 });
+
+// Every release renames files that open tabs still ask for. With a cap of 4000 they
+// were kept about 14 hours (BUG: deploy logs of 29-30 Dec 2026).
+test("old page files are carried for days, under the Pages limit", () => {
+  const BUILD_FILES = 600; // one build: 566 on 30 Dec 2026
+  const cap = Number(/^ +MAX_CARRIED=(\d+)$/m.exec(wf)[1]);
+  assert.ok(cap >= 10 * BUILD_FILES, `cap ${cap}`);
+  assert.ok(cap + BUILD_FILES < 15000, `cap ${cap} is at the warning`);
+});

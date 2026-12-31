@@ -70,8 +70,9 @@ import { cancelExtraPieces } from "../../lib/work-order-cancel";
 import { PIECE_MOVED } from "../../lib/order-pieces";
 import { syncStockPiece, syncStockPieces, takeStockPieceBack } from "../../lib/work-order-stock";
 import { isPartStockOrder } from "../../lib/work-order-tables";
-import { holdUntilSaved, throwIfCanTryAgain, whenSaved } from "../../lib/saved-whole";
+import { holdUntilSaved, throwIfCanTryAgain, whenSaved, isOpenTransaction } from "../../lib/saved-whole";
 import { DEAD_STOCK_LOCKED, deadStockOrdersAmong, isDeadStockOrder } from "../../lib/dead-stock-marks";
+import { askedAhead, joinedReads } from "../../lib/db-reads";
 import {
   invalidateProductionListCaches,
 } from "../../lib/po-list-cache";
@@ -2475,9 +2476,16 @@ export async function fetchPaginatedPOs(
 }
 
 export async function fetchPO(
-  db: D1Database,
+  asked: D1Database,
   id: string,
 ): Promise<ProductionOrderOut | null> {
+  const db = isOpenTransaction(asked)
+    ? asked
+    : await askedAhead(asked, (read) => [
+        read.prepare("SELECT * FROM production_orders WHERE id = ?").bind(id).first(),
+        read.prepare("SELECT * FROM job_cards WHERE productionOrderId = ?").bind(id).all(),
+        loadLeadTimes(read),
+      ]);
   const po = await db
     .prepare("SELECT * FROM production_orders WHERE id = ?")
     .bind(id)
@@ -3939,6 +3947,17 @@ export async function cascadeUpholsteryToSO(db: D1Database, poId: string): Promi
   if (po) await applyReadiness(db, "salesOrderId", [po]);
 }
 
+/** Both: an order belongs to a sales order or to a consignment order. */
+export async function cascadeUpholstery(db: D1Database, poId: string): Promise<void> {
+  const po = await db
+    .prepare("SELECT * FROM production_orders WHERE id = ?")
+    .bind(poId)
+    .first<ProductionOrderRow>();
+  if (!po) return;
+  await applyReadiness(db, "salesOrderId", [po]);
+  await applyReadiness(db, "consignmentOrderId", [po]);
+}
+
 export async function cascadeUpholsteryToCO(db: D1Database, poId: string): Promise<void> {
   const po = await db
     .prepare("SELECT * FROM production_orders WHERE id = ?")
@@ -3968,15 +3987,16 @@ async function applyReadiness(
   if (isConsignment) await ensureCoStatusChangesTable(db);
 
   const parentIds = [...poIdOf.keys()];
-  const [parentRes, orderRes, cardRes] = await db.batch<unknown>([
-    db.prepare(`SELECT id, status FROM ${table} WHERE id IN (${marks(parentIds)})`).bind(...parentIds),
-    db
+  const read = joinedReads(db);
+  const [parentRes, orderRes, cardRes] = await read.batch<unknown>([
+    read.prepare(`SELECT id, status FROM ${table} WHERE id IN (${marks(parentIds)})`).bind(...parentIds),
+    read
       .prepare(
         `SELECT id, status, itemCategory, specialOrder, productCode, productName, stockedIn, salesOrderId, consignmentOrderId
            FROM production_orders WHERE ${parentKey} IN (${marks(parentIds)})`,
       )
       .bind(...parentIds),
-    db
+    read
       .prepare(
         `SELECT jc.productionOrderId, jc.status, jc.departmentCode, jc.wipType
            FROM job_cards jc JOIN production_orders po ON po.id = jc.productionOrderId
@@ -4503,8 +4523,9 @@ type RollUpCard = {
 };
 type RollUpReads = { orders: RollUpOrder[]; cards: RollUpCard[] };
 
-/** In a transaction: Hyperdrive may answer a plain SELECT from its cache. */
-async function loadRollUpReads(db: D1Database, poIds: string[]): Promise<RollUpReads> {
+/** Joined: one trip, and never from Hyperdrive's cache. */
+async function loadRollUpReads(raw: D1Database, poIds: string[]): Promise<RollUpReads> {
+  const db = joinedReads(raw);
   const [orders, cards] = await db.batch<unknown>([
     db
       .prepare(
@@ -5156,11 +5177,12 @@ type GroupReads = {
 
 async function loadGroup(db: D1Database, rows: { id: string; body: PoUpdateBody }[]): Promise<GroupReads> {
   const ids = [...new Set(rows.map((r) => r.id))];
-  // In a transaction: an earlier group of this request may have just written
-  // these rows, and Hyperdrive can answer a plain repeated SELECT from its cache.
-  const [orderRes, cardRes] = await db.batch<unknown>([
-    db.prepare(`SELECT * FROM production_orders WHERE id IN (${marks(ids)})`).bind(...ids),
-    db.prepare(`SELECT * FROM job_cards WHERE productionOrderId IN (${marks(ids)})`).bind(...ids),
+  // Joined, so never from Hyperdrive's cache: an earlier group of this request may
+  // have just written these rows.
+  const read = joinedReads(db);
+  const [orderRes, cardRes] = await read.batch<unknown>([
+    read.prepare(`SELECT * FROM production_orders WHERE id IN (${marks(ids)})`).bind(...ids),
+    read.prepare(`SELECT * FROM job_cards WHERE productionOrderId IN (${marks(ids)})`).bind(...ids),
   ]);
   const cards = new Map<string, JobCardRow[]>(ids.map((id) => [id, []]));
   for (const card of cardRes.results as JobCardRow[]) cards.get(card.productionOrderId)?.push(card);
@@ -7126,6 +7148,14 @@ export type SequenceGateResult = {
   guardIds: string[];
 };
 
+export const askSequenceCards = (db: D1Database, productionOrderId: string) =>
+  db
+    .prepare(
+      "SELECT id, departmentCode, status, sequence, wipKey, branchKey, wipType FROM job_cards WHERE productionOrderId = ?",
+    )
+    .bind(productionOrderId)
+    .all<SequenceCard>();
+
 export async function gateJobCardSequence(
   db: D1Database,
   c: Context<Env>,
@@ -7139,13 +7169,7 @@ export async function gateJobCardSequence(
 
   let all = input.siblings;
   if (!all) {
-    const res = await db
-      .prepare(
-        "SELECT id, departmentCode, status, sequence, wipKey, branchKey, wipType FROM job_cards WHERE productionOrderId = ?",
-      )
-      .bind(productionOrderId)
-      .all<SequenceCard>();
-    all = res.results ?? [];
+    all = (await askSequenceCards(db, productionOrderId)).results ?? [];
   }
   if (!input.siblingsHaveFabCut) {
     all = await withCoveringFabCut(db, productionOrderId, all);

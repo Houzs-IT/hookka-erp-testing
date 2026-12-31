@@ -1,5 +1,5 @@
-import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../lib/dead-stock-marks";
-import { freshReads } from "../lib/db-reads";
+import { ensureDeadStockTable, DEAD_STOCK_LOCKED, isDeadStockOrder } from "../lib/dead-stock-marks";
+import { askedAhead, fewTrips, freshReads } from "../lib/db-reads";
 import { loadOrderProgress, PROGRESS_KINDS, type ProgressKind } from "../lib/order-list-progress";
 import { finishedWithPacking, finishFibreWithPacking } from "../lib/fibre-with-packing";
 import { STEP_FROM_STOCK, stockFilledAmong } from "../lib/spare-wip-store";
@@ -41,6 +41,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { postProductionOrderCompletion } from "../lib/fg-completion";
+import { finishTogether } from "../lib/scan-together";
 import { answerTryAgain, finishedLately, finishScannedCard, lockCardsOf, materialOf, postFinishedCard, readyToFinishCards } from "../lib/finish-scanned-card";
 import { savedWhole, throwIfCanTryAgain, whenSaved } from "../lib/saved-whole";
 import { settleOrder } from "../lib/complete-partial-scans";
@@ -97,8 +98,8 @@ import {
   buildPoListCacheKey,
   cascadePoCompletionToCO,
   cascadePoCompletionToSO,
-  cascadeUpholsteryToCO,
-  cascadeUpholsteryToSO,
+  askSequenceCards,
+  cascadeUpholstery,
   ensurePendingMigrations,
   ensurePiecePicsForJc,
   fetchFilteredPOs,
@@ -132,7 +133,7 @@ import type {
   ProductionOrderRow,
 } from "./production-orders/_helpers";
 import { todayYmdMY, mytWallClock } from "../../lib/utils";
-import { checkWorkerScanGate, loadWorkersAtDept, PIC2_NOT_READY, sharedScanGate } from "../lib/scan-gate";
+import { checkWorkerScanGate, loadScanDay, loadWorkersAtDept, PIC2_NOT_READY, sharedScanGate } from "../lib/scan-gate";
 import { resolveSewingScope, sharedScanDept } from "../lib/sewing-scope";
 import {
   checkIssueHandover,
@@ -1795,6 +1796,7 @@ async function completeCartonPillows(
       )
       .bind(orderId, po.id)
       .all<ProductionOrderRow>();
+    const lookups = fewTrips(db);
     for (const sib of (sibs.results ?? []).filter((s) => isPillow(s))) {
       const cards = await db
         .prepare(
@@ -1830,7 +1832,7 @@ async function completeCartonPillows(
           pic1Name: jc.pic1Id ? jc.pic1Name : worker.name,
         };
         const people = [worker.id, jc.pic1Id, jc.pic2Id, ...slots.flatMap((s) => [s.pic1Id, s.pic2Id])];
-        const material = await materialOf(db, sib.id);
+        const material = await materialOf(db, sib.id, lookups);
         const won = await savedWhole(db, async (tx) => {
           const siblings = await lockCardsOf(tx, sib, jc);
           for (const s of slots) {
@@ -1871,8 +1873,7 @@ async function completeCartonPillows(
         await cascadePoCompletionToCO(db, [sib.consignmentOrderId]);
       }
     }
-    await cascadeUpholsteryToSO(db, po.id);
-    await cascadeUpholsteryToCO(db, po.id);
+    await cascadeUpholstery(db, po.id);
   } catch (err) {
     throwIfCanTryAgain(err);
     console.error("[completeCartonPillows] fan-out failed", {
@@ -1883,6 +1884,27 @@ async function completeCartonPillows(
 }
 
 for (const route of ["scan-complete", "scan-complete-dept", "scan-complete-shared"]) app.use(`/:id/${route}`, answerTryAgain);
+
+const askOrder = (db: D1Database, id: string) =>
+  db.prepare("SELECT * FROM production_orders WHERE id = ?").bind(id).first<ProductionOrderRow>();
+const askCard = (db: D1Database, id: string, poId: string) =>
+  db.prepare("SELECT * FROM job_cards WHERE id = ? AND productionOrderId = ?").bind(id, poId).first<JobCardRow>();
+const askWorker = (db: D1Database, id: string) =>
+  db
+    .prepare("SELECT id, name, isOutsource, departmentCode, departmentCodes FROM workers WHERE id = ?")
+    .bind(id)
+    .first<{ id: string; name: string; isOutsource: unknown; departmentCode: string | null; departmentCodes: string | null }>();
+
+/** What every scan asks before it saves anything, whatever is on the sticker. */
+const askForScan = (c: Context<Env>, read: D1Database, poId: string, workerId: unknown, office: boolean): Promise<unknown>[] => [
+  askOrder(read, poId),
+  isDeadStockOrder(read, poId),
+  askSequenceCards(read, poId),
+  ...(typeof workerId === "string" ? [askWorker(read, workerId)] : []),
+  ...(office
+    ? [resolveSequenceActor(read, c)]
+    : [resolveWorkerToken(read, c.req.header("x-worker-token")), ...(typeof workerId === "string" ? [loadScanDay(read, workerId)] : [])]),
+];
 
 app.post("/:id/scan-complete", async (c) => {
   // Two auth paths (mirrors scan-complete-dept): a dashboard user goes through
@@ -1901,11 +1923,14 @@ app.post("/:id/scan-complete", async (c) => {
   // prod only through this awaited self-apply, before the first write below
   // that mentions the column.
   await ensureJobCardCompletedAt(db);
+  await ensureDeadStockTable(db);
   const scannedId = c.req.param("id");
-  const scannedPo = await db
-    .prepare("SELECT * FROM production_orders WHERE id = ?")
-    .bind(scannedId)
-    .first<ProductionOrderRow>();
+  const sent = (await c.req.json().catch(() => null)) as { jobCardId?: unknown; workerId?: unknown } | null;
+  const read = await askedAhead(db, (ahead) => [
+    ...askForScan(c, ahead, scannedId, sent?.workerId, !!ctxUserId),
+    ...(typeof sent?.jobCardId === "string" ? [askCard(ahead, sent.jobCardId, scannedId)] : []),
+  ]);
+  const scannedPo = await askOrder(read, scannedId);
   if (!scannedPo) {
     return c.json({ success: false, code: "ORDER_GONE", error: "Production order not found" }, 404);
   }
@@ -1970,7 +1995,7 @@ app.post("/:id/scan-complete", async (c) => {
   if (!ctxUserId) {
     // No dashboard auth → must be a worker call; verify the token binds to
     // the claimed workerId.
-    const resolvedWorkerId = await resolveWorkerToken(db, workerToken);
+    const resolvedWorkerId = await resolveWorkerToken(read, workerToken);
     if (!resolvedWorkerId || resolvedWorkerId !== workerId) {
       return c.json(
         {
@@ -1984,10 +2009,7 @@ app.post("/:id/scan-complete", async (c) => {
     }
   }
 
-  const scannedJc = await db
-    .prepare("SELECT * FROM job_cards WHERE id = ? AND productionOrderId = ?")
-    .bind(jobCardId, scannedId)
-    .first<JobCardRow>();
+  const scannedJc = await askCard(read, jobCardId, scannedId);
   if (!scannedJc) {
     return c.json({ success: false, code: "CARD_GONE", error: "Job card not found" }, 404);
   }
@@ -1996,7 +2018,7 @@ app.post("/:id/scan-complete", async (c) => {
   // department they scanned last; off shift any card goes (owner 2026-12-27).
   // src/api/lib/scan-gate.ts. The office scanner is not gated.
   if (!ctxUserId) {
-    const gateFail = await checkWorkerScanGate(db, workerId, scannedJc.departmentCode ?? "");
+    const gateFail = await checkWorkerScanGate(read, workerId, scannedJc.departmentCode ?? "");
     if (gateFail) return c.json({ success: false, ...gateFail }, 409);
   }
   // Worker-token scan-complete is open to ALL departments (Wei Siang
@@ -2006,10 +2028,7 @@ app.post("/:id/scan-complete", async (c) => {
   // (the worker token was bound to workerId above); PO ON_HOLD/CANCELLED and
   // the JC BLOCKED/CANCELLED gates still apply. The per-piece QR flow for
   // Fab Cut/Sew/Uph keeps routing to scan-complete-dept / -shared.
-  const worker = await db
-    .prepare("SELECT id, name, isOutsource FROM workers WHERE id = ?")
-    .bind(workerId)
-    .first<{ id: string; name: string; isOutsource: unknown }>();
+  const worker = await askWorker(read, workerId);
   if (!worker) {
     return c.json({ success: false, code: "WORKER_GONE", error: "Worker not found" }, 400);
   }
@@ -2037,7 +2056,7 @@ app.post("/:id/scan-complete", async (c) => {
   // upstream depts. Workers may now complete any department directly, no check.
 
   // Finished dead stock: nobody worked on it, a scan must not credit anyone.
-  if (await isDeadStockOrder(db, scannedPo.id)) return c.json(DEAD_STOCK_LOCKED, 409);
+  if (await isDeadStockOrder(read, scannedPo.id)) return c.json(DEAD_STOCK_LOCKED, 409);
   // Same for a step filled from stock: refuse before any PIC or piece row.
   if ((await stockFilledAmong(db, [scannedJc])).size > 0) return c.json(STEP_FROM_STOCK, 409);
   // ---- WYSIWYG target (Wei Siang 2026-06-08) --------------------------------
@@ -2068,6 +2087,7 @@ app.post("/:id/scan-complete", async (c) => {
   // unfinished Foam Cutting card — same worker, same instant, through the same
   // completion machinery — so the sequence gate below sees it done. Any other
   // unfinished upstream step still refuses exactly as before.
+  let cutHere = false;
   if ((scannedJc.departmentCode || "") === "FOAM") {
     const rules = await readScanRules(db);
     const pairSibs = rules.foamPairAutoComplete && rules.foamPairWipTypes.includes(scannedJc.wipType || "")
@@ -2078,6 +2098,7 @@ app.post("/:id/scan-complete", async (c) => {
     for (const cut of foamPairCardsToComplete(scannedJc, pairSibs, rules)) {
       const cutJc = pairSibs.find((j) => j.id === cut.id);
       if (!cutJc) continue;
+      cutHere = true;
       await ensurePiecePicsForJc(db, cutJc);
       const cutRoll = await finishScannedCard(db, {
         po: scannedPo,
@@ -2110,16 +2131,69 @@ app.post("/:id/scan-complete", async (c) => {
   // recorded against the WORKER whose token signed the scan — not "unknown"
   // (PRD T-013 R10). One shared gate for every path (R5).
   {
-    const gate = await gateJobCardSequence(db, c, {
+    // The cutting card this scan finished a moment ago is not in what was read before.
+    const gate = await gateJobCardSequence(cutHere ? db : read, c, {
       productionOrderId: scannedId,
       cards: [scannedJc],
       body,
-      actor: await resolveSequenceActor(db, c, worker),
+      actor: await resolveSequenceActor(read, c, worker),
     });
     if (gate.response) return gate.response;
   }
 
   const stickerKey = `${scannedPo.id}::${scannedJc.id}::${pieceNo}`;
+  // completeWholeCard (Code 128 schedule scan): finish the ENTIRE WIP in one
+  // scan — PIC1 of every still-open piece becomes the scanning worker — instead
+  // of one piece per scan. The 2-PIC co-sign / debounce / PIC_FULL guards are
+  // per-piece QR-sticker concepts and are skipped for the whole-card path. The
+  // rollup + cascades below are shared by both paths.
+  const wholeCard = body?.completeWholeCard === true;
+  const answer = async (did: {
+    assignedSlot: 1 | 2; pieceNo: number; completedAt: string | null; justCompleted: boolean;
+    /** Whole card: found done, and by whom. */
+    already: boolean; by: string[];
+  }) => {
+    const freshPo = await fetchPO(db, scannedPo.id);
+    return c.json({
+      success: true,
+      data: {
+        jobCard: freshPo?.jobCards.find((j) => j.id === scannedJc.id),
+        assignedSlot: did.assignedSlot,
+        workerName: worker.name,
+        pieceNo: did.pieceNo,
+        pieceCompletedAt: did.completedAt,
+        jcJustCompleted: did.justCompleted,
+        fifoRedirected: false,
+        scannedPoId: scannedPo.id,
+        scannedPoNo: scannedPo.poNo,
+        assignedPoId: scannedPo.id,
+        assignedPoNo: scannedPo.poNo,
+        specKey: `${scannedJc.departmentCode}::${scannedJc.wipLabel || scannedPo.productCode}`,
+        fifoDueDate: scannedJc.dueDate || scannedPo.targetEndDate || "",
+        stickerKey,
+        // Barcode whole-card feedback parity with QR: surface WHO completed the
+        // row + whether this scan found it already done (re-scan / 2nd worker).
+        ...(wholeCard ? { alreadyComplete: did.already, completedBy: did.by } : {}),
+      },
+    });
+  };
+
+  // A card nobody has touched, finished by one person on their own phone: in one go.
+  // Everything else goes on below.
+  if (!ctxUserId && !second && !cutHere) {
+    const savedAt = new Date().toISOString();
+    const together = await finishTogether(c, {
+      orgId: scanOrgId(c), workerId: worker.id, dept: (scannedJc.departmentCode || "").toUpperCase(),
+      po: scannedPo, cards: [scannedJc], pieceNo: wholeCard ? undefined : pieceNo,
+    });
+    if (together.done.has(scannedJc.id)) {
+      if (!together.settled) {
+        await settleOrder(db, scannedPo.id);
+        await invalidateProductionCachesAfterScan(c);
+      }
+      return answer({ assignedSlot: 1, pieceNo, completedAt: savedAt, justCompleted: true, already: false, by: [worker.name] });
+    }
+  }
   const slots = await ensurePiecePicsForJc(db, scannedJc);
   // Mirror a legacy JC-level PIC onto slot[0] so the same-worker / share / full
   // guards below see it (seed + A-flow JCs carry the PIC on the JC, not slots).
@@ -2200,12 +2274,6 @@ app.post("/:id/scan-complete", async (c) => {
   const target: { po: ProductionOrderRow; jc: JobCardRow; slot: PiecePicRow } =
     { po: scannedPo, jc: scannedJc, slot: targetSlot };
 
-  // completeWholeCard (Code 128 schedule scan): finish the ENTIRE WIP in one
-  // scan — PIC1 of every still-open piece becomes the scanning worker — instead
-  // of one piece per scan. The 2-PIC co-sign / debounce / PIC_FULL guards are
-  // per-piece QR-sticker concepts and are skipped for the whole-card path. The
-  // rollup + cascades below are shared by both paths.
-  const wholeCard = body?.completeWholeCard === true;
   const nowIso = new Date().toISOString();
   const today = todayYmdMY();
 
@@ -2424,8 +2492,7 @@ app.post("/:id/scan-complete", async (c) => {
     // set, salesOrderId NULL). The SO call above no-ops in that case.
     await cascadePoCompletionToCO(db, [target.po.consignmentOrderId]);
   }
-  await cascadeUpholsteryToSO(db, target.po.id);
-  await cascadeUpholsteryToCO(db, target.po.id);
+  await cascadeUpholstery(db, target.po.id);
 
   // Pillow carton (owner 2026-11-20): every pillow of an order is packed in
   // ONE box with ONE sticker, so packing that sticker's pillow packs the
@@ -2448,37 +2515,9 @@ app.post("/:id/scan-complete", async (c) => {
     workerId: worker.id,
   });
 
-  const freshPo = await fetchPO(db, target.po.id);
-  const jcOut = freshPo?.jobCards.find((j) => j.id === target.jc.id);
-  const redirected =
-    target.po.id !== scannedPo.id || target.jc.id !== scannedJc.id;
-
-  return c.json({
-    success: true,
-    data: {
-      jobCard: jcOut,
-      assignedSlot,
-      workerName: worker.name,
-      pieceNo: target.slot.pieceNo,
-      pieceCompletedAt: newCompletedAt,
-      jcJustCompleted,
-      fifoRedirected: redirected,
-      scannedPoId: scannedPo.id,
-      scannedPoNo: scannedPo.poNo,
-      assignedPoId: target.po.id,
-      assignedPoNo: target.po.poNo,
-      specKey: `${scannedJc.departmentCode}::${scannedJc.wipLabel || scannedPo.productCode}`,
-      fifoDueDate: target.jc.dueDate || target.po.targetEndDate || "",
-      stickerKey,
-      // Barcode whole-card feedback parity with QR: surface WHO completed the
-      // row + whether this scan found it already done (re-scan / 2nd worker).
-      ...(wholeCard
-        ? {
-            alreadyComplete: wholeCardAlreadyComplete,
-            completedBy: wholeCardCompletedBy,
-          }
-        : {}),
-    },
+  return answer({
+    assignedSlot, pieceNo: target.slot.pieceNo, completedAt: newCompletedAt, justCompleted: jcJustCompleted,
+    already: wholeCardAlreadyComplete, by: wholeCardCompletedBy,
   });
 });
 
@@ -2557,11 +2596,11 @@ app.post("/:id/scan-complete-dept", async (c) => {
   const db = c.var.DB;
   // See /scan-complete — completed_at reaches prod only via this self-apply.
   await ensureJobCardCompletedAt(db);
+  await ensureDeadStockTable(db);
   const poId = c.req.param("id");
-  const po = await db
-    .prepare("SELECT * FROM production_orders WHERE id = ?")
-    .bind(poId)
-    .first<ProductionOrderRow>();
+  const body = await c.req.json().catch(() => ({}));
+  const read = await askedAhead(db, (ahead) => askForScan(c, ahead, poId, body?.workerId, !!ctxUserId));
+  const po = await askOrder(read, poId);
   if (!po) {
     return c.json({ success: false, code: "ORDER_GONE", error: "Production order not found" }, 404);
   }
@@ -2586,12 +2625,11 @@ app.post("/:id/scan-complete-dept", async (c) => {
     );
   }
 
-  const body = await c.req.json().catch(() => ({}));
   const { deptCode, workerId } = (body || {}) as {
     deptCode?: string;
     workerId?: string;
   };
-  if (await isDeadStockOrder(db, poId)) return c.json(DEAD_STOCK_LOCKED, 409);
+  if (await isDeadStockOrder(read, poId)) return c.json(DEAD_STOCK_LOCKED, 409);
   // (force flag removed 2026-06-08 — prerequisite warning gone, no force path)
   if (!deptCode || !workerId) {
     return c.json(
@@ -2617,7 +2655,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
   // resolved at the top of the handler (to gate the RBAC check); reuse it.
   const workerToken = c.req.header("x-worker-token");
   if (!ctxUserId) {
-    const resolvedWorkerId = await resolveWorkerToken(db, workerToken);
+    const resolvedWorkerId = await resolveWorkerToken(read, workerToken);
     if (!resolvedWorkerId || resolvedWorkerId !== workerId) {
       return c.json(
         {
@@ -2630,10 +2668,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
       );
     }
   }
-  const worker = await db
-    .prepare("SELECT id, name, isOutsource FROM workers WHERE id = ?")
-    .bind(workerId)
-    .first<{ id: string; name: string; isOutsource: unknown }>();
+  const worker = await askWorker(read, workerId);
   if (!worker) {
     return c.json({ success: false, code: "WORKER_GONE", error: "Worker not found" }, 400);
   }
@@ -2642,7 +2677,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
   // department they scanned last; off shift any card goes (owner 2026-12-27).
   // src/api/lib/scan-gate.ts. The office scanner is not gated.
   if (!ctxUserId) {
-    const gateFail = await checkWorkerScanGate(db, workerId, deptCode);
+    const gateFail = await checkWorkerScanGate(read, workerId, deptCode);
     if (gateFail) return c.json({ success: false, ...gateFail }, 409);
   }
 
@@ -2673,7 +2708,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
   // is the permission this change withdraws, and leaving the sentence would
   // have left the file arguing with itself.
   {
-    const gate = await gateFanOutSequence(db, c, poId, cards, body, worker);
+    const gate = await gateFanOutSequence(read, c, poId, cards, body, worker);
     if (gate) return gate;
   }
 
@@ -2701,8 +2736,12 @@ app.post("/:id/scan-complete-dept", async (c) => {
   const nowIso = new Date().toISOString();
   const today = todayYmdMY();
   const completedJcIds: string[] = [];
+  const lookups = fewTrips(db);
+  const together = ctxUserId ? null : await finishTogether(c, { orgId: scanOrgId(c), workerId: worker.id, dept: deptCode, po, cards, wholeStep: true });
+  const left = cards.filter((x) => !together?.done.has(x.id));
+  completedJcIds.push(...cards.filter((x) => !left.includes(x)).map((x) => x.id));
 
-  for (const jc of cards) {
+  for (const jc of left) {
     await ensurePiecePicsForJc(db, jc);
     // Two-person fill, mirroring scan-complete-shared (owner 2026-06-26 — no
     // more single-PIC on any dept): for each piece slot, fill PIC1 if open; else
@@ -2716,6 +2755,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
       today,
       orgId: scanOrgId(c),
       by: { workerName: worker.name, sessionUserId: ctxUserId },
+      lookups,
       fill: async (tx) => {
         const slotsRes = await tx
           .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
@@ -2733,18 +2773,20 @@ app.post("/:id/scan-complete-dept", async (c) => {
   }
 
   // ---- PO rollup + SO/CO cascade — run ONCE (mirror /scan-complete) ---------
-  await refreshCurrentDepartment(db, poId, nowIso);
+  // Saved in one go, the order is worked out already.
+  if (left.length > 0 || !together?.settled) {
+    await refreshCurrentDepartment(db, poId, nowIso);
 
-  const recomputed = await rollUpScanned(db, poId);
-  if (recomputed?.after?.status === "COMPLETED") {
-    await postScannedOrder(db, poId);
-    await cascadePoCompletionToSO(db, [po.salesOrderId]);
-    await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
+    const recomputed = await rollUpScanned(db, poId);
+    if (recomputed?.after?.status === "COMPLETED") {
+      await postScannedOrder(db, poId);
+      await cascadePoCompletionToSO(db, [po.salesOrderId]);
+      await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
+    }
+    await cascadeUpholstery(db, poId);
+
+    await invalidateProductionCachesAfterScan(c);
   }
-  await cascadeUpholsteryToSO(db, poId);
-  await cascadeUpholsteryToCO(db, poId);
-
-  await invalidateProductionCachesAfterScan(c);
 
   await finishIssueHandover(db, issueHandover, {
     orgId: scanOrgId(c),
@@ -2798,6 +2840,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
   const db = c.var.DB;
   // See /scan-complete — completed_at reaches prod only via this self-apply.
   await ensureJobCardCompletedAt(db);
+  await ensureDeadStockTable(db);
   const poId = c.req.param("id");
   const body = await c.req.json().catch(() => ({}));
   const { workerId } = (body || {}) as { workerId?: string };
@@ -2832,6 +2875,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
   const ctxUserId = (c as unknown as { get: (k: string) => unknown }).get(
     "userId",
   );
+  const read = await askedAhead(db, (ahead) => askForScan(c, ahead, poId, workerId, !!ctxUserId));
   if (ctxUserId) {
     // Dashboard caller — gate on RBAC (mirrors scan-complete-dept).
     const denied = await requirePermission(c, "production-orders", "create");
@@ -2839,7 +2883,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
   } else {
     // Shop-floor worker — bind body.workerId to the x-worker-token.
     const workerToken = c.req.header("x-worker-token");
-    const resolvedWorkerId = await resolveWorkerToken(db, workerToken);
+    const resolvedWorkerId = await resolveWorkerToken(read, workerToken);
     if (!resolvedWorkerId || resolvedWorkerId !== workerId) {
       return c.json(
         {
@@ -2853,18 +2897,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
     }
   }
 
-  const worker = await db
-    .prepare(
-      "SELECT id, name, isOutsource, departmentCode, departmentCodes FROM workers WHERE id = ?",
-    )
-    .bind(workerId)
-    .first<{
-      id: string;
-      name: string;
-      isOutsource: unknown;
-      departmentCode: string | null;
-      departmentCodes: string | null;
-    }>();
+  const worker = await askWorker(read, workerId);
   if (!worker) {
     return c.json({ success: false, code: "WORKER_GONE", error: "Worker not found" }, 400);
   }
@@ -2876,12 +2909,12 @@ app.post("/:id/scan-complete-shared", async (c) => {
   // (owner 2026-12-27). src/api/lib/scan-gate.ts. The office scanner is not gated.
   let targetDept = sharedScanDept(worker);
   if (!ctxUserId) {
-    const now = await sharedScanGate(db, workerId, targetDept);
+    const now = await sharedScanGate(read, workerId, targetDept);
     if (now.refused) return c.json({ success: false, ...now.refused }, 409);
     targetDept = now.dept;
   }
 
-  if (await isDeadStockOrder(db, poId)) return c.json(DEAD_STOCK_LOCKED, 409);
+  if (await isDeadStockOrder(read, poId)) return c.json(DEAD_STOCK_LOCKED, 409);
 
   const sewingScope = await resolveSewingScope(db, {
     productionOrderId: poId,
@@ -2909,10 +2942,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
   const targetDeptLabel =
     targetDept === "FAB_SEW" ? "Fabric Sewing" : "Upholstery";
 
-  const po = await db
-    .prepare("SELECT * FROM production_orders WHERE id = ?")
-    .bind(poId)
-    .first<ProductionOrderRow>();
+  const po = await askOrder(read, poId);
   if (!po) {
     return c.json({ success: false, code: "ORDER_GONE", error: "Production order not found" }, 404);
   }
@@ -2970,7 +3000,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
   // below would have been wrong: an already-finished compartment must still
   // report "already done", not "blocked" — the work is not being repeated.
   if (!signOnly) {
-    const gate = await gateFanOutSequence(db, c, poId, cards, body, worker);
+    const gate = await gateFanOutSequence(read, c, poId, cards, body, worker);
     if (gate) return gate;
   }
   if (cards.length === 0) {
@@ -3099,12 +3129,20 @@ app.post("/:id/scan-complete-shared", async (c) => {
   // Distinct people who have scanned these cards — for the "completed by …"
   // message (Wei Siang 2026-06-15: completion must say BY WHOM).
   const completedBy = new Map<string, string>();
+  const lookups = fewTrips(db);
 
   // One scan fans out across EVERY compartment card of this dept on the PO.
   // Both Fabric Sewing and Upholstery are 2-person: the 1st scan fills pic1,
   // a 2nd different worker joins as pic2 (minutes split 50/50 at read time);
   // a 3rd different worker is rejected with PIC_FULL.
-  for (const card of cards) {
+  const together = ctxUserId || signOnly ? null : await finishTogether(c, { orgId: scanOrgId(c), workerId: worker.id, dept: targetDept, po, cards, pieceNo, wholeStep: true });
+  const left = cards.filter((x) => !together?.done.has(x.id));
+  if (left.length < cards.length) {
+    anyFilled = true;
+    completedBy.set(worker.id, worker.name);
+    completedJcIds.push(...cards.filter((x) => !left.includes(x)).map((x) => x.id));
+  }
+  for (const card of left) {
     await ensurePiecePicsForJc(db, card);
     const done = await finishScannedCard(db, {
       po,
@@ -3113,6 +3151,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
       today,
       orgId: scanOrgId(c),
       by: { workerName: worker.name, sessionUserId: ctxUserId },
+      lookups,
       fill: async (tx) => {
         const slotsRes = await tx
           .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
@@ -3205,8 +3244,10 @@ app.post("/:id/scan-complete-shared", async (c) => {
   }
 
   // --- PO rollup + SO/CO cascade (mirror scan-complete-dept tail) ---
-  // A name added to a finished card moves nothing on the order.
-  if (!signOnly) {
+  // A name added to a finished card moves nothing on the order; saved in one go, the
+  // order is worked out already.
+  const worked = left.length === 0 && !!together?.settled;
+  if (!signOnly && !worked) {
     await refreshCurrentDepartment(db, poId, nowIso);
 
     const recomputed = await rollUpScanned(db, poId);
@@ -3215,11 +3256,10 @@ app.post("/:id/scan-complete-shared", async (c) => {
       await cascadePoCompletionToSO(db, [po.salesOrderId]);
       await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
     }
-    await cascadeUpholsteryToSO(db, poId);
-    await cascadeUpholsteryToCO(db, poId);
+    await cascadeUpholstery(db, poId);
   }
 
-  await invalidateProductionCachesAfterScan(c);
+  if (!worked) await invalidateProductionCachesAfterScan(c);
 
   await finishIssueHandover(db, issueHandover, {
     orgId: scanOrgId(c),

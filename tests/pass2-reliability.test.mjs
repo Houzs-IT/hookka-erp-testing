@@ -207,7 +207,7 @@ test("C2-11: probe answers map to ok / refused / no-answer", () => {
   assert.equal(classifyKeyProbe({ error: true }).verdict, "no-answer");
 });
 
-const calm = { p50: 100, p95: 300, longTaskCount: 0, cacheHitRatio: 0.9, fiveXX: 0, feErrCount: 0 };
+const calm = { p50: 100, p95: 300, waits: { day: "2026-12-30", waits: 0, opens: 400 }, cacheHitRatio: 0.9, fiveXX: 0, feErrCount: 0 };
 test("C2-11: a refused key turns the banner red; no answer only amber; none changes nothing", () => {
   assert.equal(computeHealthStatus(calm).tone, "green");
   assert.equal(computeHealthStatus({ ...calm, keysRefused: [], keysNoAnswer: [] }).tone, "green");

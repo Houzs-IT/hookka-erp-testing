@@ -91,9 +91,9 @@ export const SCREENS: ScreenEntry[] = [
     path: "/sales/:id",
     title: "Sales Order detail",
     purpose:
-      "One sales order: header buttons (preview / PDF / clone / edit / delete), an Actions bar for status changes (confirm, hold, resume, cancel, undo cancel, open a service case), Order Information with editable customer / hub / dates, Summary, Stock Allocation, Order Progress, Linked Production Orders, Items, Price Override History and the Status Timeline.",
+      "One sales order: header buttons (preview / PDF / clone / edit / delete), an Actions bar for status changes (confirm, hold, resume, cancel, undo cancel, open a service case), the order journey bar, the Relationship map (documents and where each piece is), Stock Allocation, Order Information with editable customer / hub / dates, Summary, Linked Production Orders, Items, Price Override History and the Status Timeline.",
     sidebar: "Open a row on SALES & CUSTOMERS → Sales Orders",
-    sections: ["Order Information", "Summary", "Stock Allocation", "Order Progress", "Linked Production Orders", "Price Override History", "Status Timeline", "Actions:"],
+    sections: ["Order journey", "Relationship map", "Stock Allocation", "Order Information", "Summary", "Linked Production Orders", "Price Override History", "Status Timeline", "Actions:"],
     detail: "full",
     keywords: [
       "sales order detail", "SO detail", "open SO", "confirm order", "hold order", "cancel order",
@@ -107,6 +107,7 @@ export const SCREENS: ScreenEntry[] = [
       { label: "Edit", kind: "button", does: "Opens the edit page. Shown only while the order can still be edited.", permission: "sales-orders:update" },
       { label: "Edit (locked)", kind: "button", does: "Disabled button shown when production has started or the first job card is within the 2-day cutoff; the tooltip says why editing is locked." },
       { label: "Edit Prices", kind: "button", does: "Shown when the order is locked for editing but prices may still change: opens a dialog to change line prices only (PATCH /api/sales-orders/:id/prices).", permission: "sales-orders:update", sideEffects: "Each price change is recorded in Price Override History." },
+      { label: "Change Special Order", kind: "button", does: "Confirmed or in-production orders: opens a dialog to change the special order options of one line, with its price (PATCH /api/sales-orders/:id/specials). Refused once anyone has started on that line; the other lines may be in production.", permission: "sales-orders:update", sideEffects: "The line's production order follows. A price change is recorded in Price Override History." },
       { label: "Override Lock", kind: "button", does: "ADMIN / SUPER_ADMIN only, when the order is in the production window: asks for a reason (at least 5 characters) and \"Override and Edit\" opens the edit page anyway (POST /api/sales-orders/:id/override-edit-lock).", sideEffects: "The override and its reason are recorded in the status timeline." },
       { label: "Delete", kind: "button", does: "Draft orders only: deletes the order after confirmation (DELETE /api/sales-orders/:id).", permission: "sales-orders:delete", sideEffects: "Cannot be undone." },
       { label: "Confirm Order", kind: "button", does: "Draft only: confirms the order (POST /api/sales-orders/:id/confirm) after the \"Confirm & Create POs\" prompt. Shows \"Cannot Confirm — BOM Incomplete\" if a product has no WIP components. If free stock matches a line exactly, the \"Existing stock matches this order\" dialog opens first: the pieces ticked as usable are allocated to the order.", permission: "sales-orders:confirm", sideEffects: "Allocates the ticked stock, creates production orders for the rest, and sets the order to IN_PRODUCTION." },
@@ -152,6 +153,7 @@ export const SCREENS: ScreenEntry[] = [
   {
     // src/pages/service-order/index.tsx → src/pages/sales/index.tsx in service-order mode
     path: "/service-order",
+    showsPrices: true,
     title: "Service Orders",
     purpose:
       "Aftersales orders cloned from a Sales / Consignment Order (warranty repairs, replacements). Same list as Sales Orders but filtered to service orders; prices default to 0 and the cards count orders instead of money.",
@@ -169,6 +171,7 @@ export const SCREENS: ScreenEntry[] = [
   },
   {
     path: "/service-order/create",
+    showsPrices: true,
     title: "New Service Order",
     purpose:
       "The sales order form in service-order mode: copy lines from an existing Sales / Consignment Order with \"Copy from SO/CO\", then edit each line's price (defaults to 0). The order may reuse the original customer PO number.",
@@ -177,13 +180,14 @@ export const SCREENS: ScreenEntry[] = [
     detail: "basic",
     keywords: ["new service order", "create service order", "开售后单", "新建维修单", "buat pesanan servis"],
     actions: [
-      { label: "Copy from SO/CO", kind: "button", does: "Opens \"Copy from Sales / Consignment Order\": type the source order number, click \"Next\", tick the lines and \"Copy Selected\" to fill this form (POST /api/sales-orders/copy-for-service-order).", permission: "sales-orders:create" },
-      { label: "Save as Draft", kind: "button", does: "Saves the service order as DRAFT.", permission: "sales-orders:create" },
-      { label: "Create Order", kind: "button", does: "Saves and confirms the service order.", permission: "sales-orders:confirm", sideEffects: "Creates production orders." },
+      { label: "Copy from SO/CO", kind: "button", does: "Opens \"Copy from Sales / Consignment Order\": type the source order number, click \"Next\", tick the lines and \"Copy Selected\" to fill this form (POST /api/sales-orders/copy-for-service-order). The \"Sales Order\" choice shows only with Sales Orders access; without it, start from the service case.", permission: "service-orders:create" },
+      { label: "Save as Draft", kind: "button", does: "Saves the service order as DRAFT.", permission: "service-orders:create" },
+      { label: "Create Order", kind: "button", does: "Saves and confirms the service order.", permission: "service-orders:confirm", sideEffects: "Creates production orders." },
     ],
   },
   {
     path: "/service-order/:id",
+    showsPrices: true,
     title: "Service Order detail",
     purpose: "One service order — the same page and buttons as a sales order's detail page (confirm, hold, cancel, production orders, timeline), labelled as a Service Order.",
     sidebar: "Open a row on QUALITY → Service Order",
@@ -191,13 +195,14 @@ export const SCREENS: ScreenEntry[] = [
     detail: "basic",
     keywords: ["service order detail", "售后单详情", "butiran pesanan servis"],
     actions: [
-      { label: "Confirm Order", kind: "button", does: "Confirms the draft service order and creates its production orders.", permission: "sales-orders:confirm" },
-      { label: "Edit", kind: "button", does: "Opens the edit page.", permission: "sales-orders:update" },
-      { label: "Cancel Order", kind: "button", does: "Cancels the service order.", permission: "sales-orders:update" },
+      { label: "Confirm Order", kind: "button", does: "Confirms the draft service order and creates its production orders.", permission: "service-orders:confirm" },
+      { label: "Edit", kind: "button", does: "Opens the edit page.", permission: "service-orders:update" },
+      { label: "Cancel Order", kind: "button", does: "Cancels the service order.", permission: "service-orders:update" },
     ],
   },
   {
     path: "/service-order/:id/edit",
+    showsPrices: true,
     title: "Edit Service Order",
     purpose: "Edit a service order's details and lines; the service-order flag is kept.",
     sidebar: "Open a service order (QUALITY → Service Order) and click \"Edit\"",
@@ -205,7 +210,7 @@ export const SCREENS: ScreenEntry[] = [
     detail: "basic",
     keywords: ["edit service order", "修改售后单", "ubah pesanan servis"],
     actions: [
-      { label: "Save Changes", kind: "button", does: "Saves the changes (PUT /api/sales-orders/:id).", permission: "sales-orders:update" },
+      { label: "Save Changes", kind: "button", does: "Saves the changes (PUT /api/sales-orders/:id).", permission: "service-orders:update" },
       { label: "Cancel", kind: "button", does: "Goes back without saving." },
     ],
   },

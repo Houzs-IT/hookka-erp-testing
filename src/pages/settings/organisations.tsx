@@ -16,6 +16,8 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { responseErrorMessage } from "@/lib/response-error";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { LoadFailed } from "@/components/load-failed";
+import { humanizeError } from "@/lib/humanize-error";
 
 // Letterhead override registry. The Inter-Company Configuration card below
 // is HOOKKA-OHANA-specific (transfer pricing %), but the top grid of cards
@@ -88,7 +90,7 @@ export default function OrganisationsPage() {
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const { data: orgResp, refresh: refreshOrgHook } = useCachedJson<{
+  const { data: orgResp, failure: orgFailure, refresh: refreshOrgHook } = useCachedJson<{
     organisations: Organisation[];
     activeOrgId: string;
     interCompanyConfig: InterCompanyConfig;
@@ -262,8 +264,9 @@ export default function OrganisationsPage() {
       }
       await fetchData();
       flash("Inter-company settings saved");
-    } catch {
-      toast.error("Network error — the inter-company settings were not saved");
+    } catch (e) {
+      // No answer is not "not saved".
+      toast.error(humanizeError(e));
     } finally {
       setSaving(false);
     }
@@ -274,6 +277,16 @@ export default function OrganisationsPage() {
   const ohanaGP = exampleOhanaPrice - hookkaShare;
 
   const visibleOrgs = orgs.filter((o) => o.isActive);
+
+  // Until the server has answered, the switches below hold made-up starting
+  // values, and Save would write them over the real ones.
+  if (!orgResp) {
+    return orgFailure ? (
+      <LoadFailed what="The organisations" onRetry={fetchData} />
+    ) : (
+      <p className="p-6 text-sm text-gray-500">Loading…</p>
+    );
+  }
 
   return (
     <div className="space-y-6">

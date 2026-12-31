@@ -534,12 +534,13 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/planning",
     title: "Production Planning",
-    purpose: "Capacity management and scheduling: how much work is queued per department against its capacity, efficiency, the lead times used to auto-schedule job cards, the Master Tracker of every order's department dates, and Schedule Proposals (the planning engine's suggested due dates to approve).",
+    purpose: "Ship by date (every open order against its delivery date, behind ones first), capacity management and scheduling: how much work is queued per department against its capacity, efficiency, the lead times used to auto-schedule job cards, the Master Tracker of every order's department dates, and Schedule Proposals (the planning engine's suggested due dates to approve).",
     sidebar: "PRODUCTION → Planning",
-    sections: ["Production Planning", "Capacity Overview", "Capacity Loading", "Lead Times", "Master Tracker", "Schedule Proposals", "All Departments Efficiency Overview", "Production Lead Times"],
+    sections: ["Production Planning", "Ship by date", "Capacity Overview", "Capacity Loading", "Lead Times", "Master Tracker", "Schedule Proposals", "All Departments Efficiency Overview", "Production Lead Times"],
     actions: [
       { label: "Today's Schedule", kind: "button", does: "Opens today's A4 printable production schedule (/api/reports/schedule) in a new tab." },
       { label: "Overdue Report", kind: "button", does: "Opens the A4 printable overdue report (/api/reports/overdue) in a new tab." },
+      { label: "Ship by date", kind: "tab", does: "Opens first: open orders grouped by delivery date, each marked behind, tight or on pace by the Lead Times table, with where the pieces are now." },
       { label: "Capacity Overview", kind: "tab", does: "Queued work vs rolling daily capacity per department, with Daily / Weekly / Monthly scope and the efficiency table." },
       { label: "Capacity Loading", kind: "tab", does: "Per-department loading chart (past average vs plan average), filterable All / Bedframe / Sofa." },
       { label: "Lead Times", kind: "tab", does: "Edit the days-before-delivery offsets per department used to auto-schedule job cards on SO confirm." },

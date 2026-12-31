@@ -37,13 +37,47 @@ const MANY = 386;
 // = 1,764 in a row on the one connection. Half of that leaves room for slow queries.
 const MAX_TRIPS = 882;
 
+// Running every migration takes about a second and the cases need some fifty databases:
+// it is done once, and each case gets the finished tables and their starting rows.
+let made = null;
 function schemaDb() {
-  const sqlite = new DatabaseSync(":memory:");
+  made ??= finished(migratedDb());
+  const sqlite = withFunctions(new DatabaseSync(":memory:"));
+  sqlite.exec("PRAGMA foreign_keys = OFF; BEGIN");
+  for (const sql of made.tables) sqlite.exec(sql);
+  for (const { sql, rows } of made.rows) {
+    const st = sqlite.prepare(sql);
+    for (const r of rows) st.run(...r);
+  }
+  for (const sql of made.rest) sqlite.exec(sql);
+  sqlite.exec("COMMIT");
+  return sqlite;
+}
+
+function finished(db) {
+  const parts = db.prepare("SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'").all();
+  const tables = parts.filter((x) => x.type === "table");
+  const rows = tables.flatMap(({ name }) => {
+    const found = db.prepare(`SELECT * FROM "${name}"`).all();
+    if (found.length === 0) return [];
+    const cols = Object.keys(found[0]);
+    return [{ sql: `INSERT INTO "${name}" (${cols.map((c) => `"${c}"`)}) VALUES (${cols.map(() => "?")})`, rows: found.map((r) => cols.map((c) => r[c])) }];
+  });
+  db.close();
+  return { tables: tables.map((x) => x.sql), rows, rest: parts.filter((x) => x.type !== "table").map((x) => x.sql) };
+}
+
+function withFunctions(sqlite) {
   // As on Postgres: NOW() is when the transaction began, clock_timestamp() is now.
   sqlite.function("NOW", () => sqlite.txBegan ?? new Date().toISOString());
   sqlite.function("clock_timestamp", () => new Date().toISOString());
   sqlite.function("GREATEST", (a, b) => Math.max(a, b));
   sqlite.function("to_timestamp", (seconds) => (seconds === null ? null : new Date(seconds * 1000).toISOString()));
+  return sqlite;
+}
+
+function migratedDb() {
+  const sqlite = withFunctions(new DatabaseSync(":memory:"));
   for (const f of readdirSync("migrations").filter((f) => f.endsWith(".sql")).sort()) {
     try {
       sqlite.exec(readFileSync(`migrations/${f}`, "utf8"));
@@ -1673,17 +1707,21 @@ test("a change that lands between the read and the write is kept, one card or ma
   }
 });
 
-test("a failed second look costs only the card it was for", async () => {
+// A read refused once is asked again by itself (db-reads.ts askBatch).
+for (const [title, refused, errors, statuses] of [
+  ["a failed second look costs only the card it was for", [2, 3], ["read refused", null, null], ["WAITING", "COMPLETED", "COMPLETED"]],
+  ["a second look refused once costs nothing", [2], [null, null, null], ["COMPLETED", "COMPLETED", "COMPLETED"]],
+]) test(title, async () => {
   const w = manyOrders(3);
   w.db.allOrNothing = undefined; // the step-by-step way: in one transaction the group is simply written again
   let reads = 0;
   w.db.before = (sql) => {
     if (/^\s*UPDATE job_cards/.test(sql)) w.sqlite.exec("UPDATE job_cards SET dueDate = '2027-05-05' WHERE id = 'jc0'");
-    if (/^\s*SELECT \* FROM job_cards WHERE productionOrderId/.test(sql) && ++reads === 2) throw new Error("read refused");
+    if (/^\s*SELECT \* FROM job_cards WHERE productionOrderId/.test(sql) && refused.includes(++reads)) throw new Error("read refused");
   };
   const { body } = await w.save(patchAll(3, DONE));
-  assert.deepEqual(body.results.map((r) => r.error ?? null), ["read refused", null, null]);
-  assert.deepEqual([0, 1, 2].map((i) => w.card(`jc${i}`).status), ["WAITING", "COMPLETED", "COMPLETED"]);
+  assert.deepEqual(body.results.map((r) => r.error ?? null), errors);
+  assert.deepEqual([0, 1, 2].map((i) => w.card(`jc${i}`).status), statuses);
 });
 
 test("a card that changes at every try is refused, and says why", async () => {

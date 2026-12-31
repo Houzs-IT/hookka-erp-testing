@@ -102,7 +102,7 @@ const groupBinds = (poIds: string[]): string[] => [...poIds, ...poIds, ...poIds]
 
 /** Product → the base model its orders are cut under: the active BOM first,
  *  then the newest (withCoveringFabCut, po-current-department.ts). */
-async function loadBaseModels(db: D1Database, poIds: string[]): Promise<Map<string, string>> {
+export async function loadBaseModels(db: D1Database, poIds: string[]): Promise<Map<string, string>> {
   const res = await db
     .prepare(
       `SELECT productCode, baseModel FROM bom_templates
@@ -124,6 +124,8 @@ export type BulkScan = {
     cardIds: string[],
     alsoRun: (done: string[]) => D1PreparedStatement[],
   ): Promise<string[]>;
+  /** The orders of the last `complete` were worked out too. */
+  settled(): boolean;
 };
 
 /** Read everything the cards of one report need. `db` must read fresh. */
@@ -135,9 +137,11 @@ export async function openBulkScan(
     orgId: string; dept: string; workerIds: string[]; cards: { id: string; poId: string; scanned?: number[] }[]; office?: OfficeEntry;
     /** Take the cards that finish their order too, Packing among them. */
     finishOrders?: boolean;
+    /** One sticker for the whole step (completeWholeCardsStatements). */
+    wholeStep?: boolean;
   },
 ): Promise<BulkScan> {
-  const normalOnly: BulkScan = { verdict: () => ({ kind: "normal" }), complete: async () => [] };
+  const normalOnly: BulkScan = { verdict: () => ({ kind: "normal" }), complete: async () => [], settled: () => false };
   // Packing finishes goods: only for a caller that asked for that. An outsource
   // worker's scan may need the office's approval.
   if ((p.dept === "PACKING" && !p.finishOrders) || p.cards.length === 0) return normalOnly;
@@ -208,7 +212,9 @@ export async function openBulkScan(
     return { kind: "refused", reason: blockerMessage(namedBlockers(blockers, cardOf, po.id)) };
   };
 
+  let settled = false;
   const complete: BulkScan["complete"] = async (cardIds, alsoRun) => {
+    settled = false;
     const nowIso = new Date().toISOString();
     const today = p.office?.date ?? todayYmdMY();
     const observed = p.office ? observedOn(today, nowIso) : observedCompletionAt(nowIso);
@@ -301,7 +307,7 @@ export async function openBulkScan(
             id: d.before.id, productionOrderId: d.po.id, pieces: Math.max(1, Math.floor(d.before.wipQty || 1)),
             hasSlots: slotsOf.has(d.before.id), scanned: scannedOf.get(d.before.id),
           })),
-          workers, nowIso, today, byHand: !!p.office, abortIf: abort,
+          workers, nowIso, today, byHand: !!p.office, wholeStep: p.wholeStep, abortIf: abort,
         }),
         ...insertRows(db, `INSERT INTO job_card_events (${JOB_CARD_EVENT_COLUMNS})`, events.map(jobCardEventRow)),
         ...wip.statements(db),
@@ -321,7 +327,6 @@ export async function openBulkScan(
     // leaves nothing half counted; it is tried again like the normal scan does.
     const poIds = uniq(done.map((d) => d.po.id));
     const sheets = !!(c.env as { GOOGLE_SHEETS_SA_KEY?: string } | undefined)?.GOOGLE_SHEETS_SA_KEY;
-    let settled = false;
     for (let attempt = 1; attempt <= 3 && !settled; attempt++) {
       try {
         // Fibre first: an order with an open Fibre card is not complete.
@@ -354,7 +359,7 @@ export async function openBulkScan(
     // Packing not followed up: the caller's normal scan finds the card done and does it.
     return p.finishOrders && !settled ? [] : ids;
   };
-  return { verdict, complete };
+  return { verdict, complete, settled: () => settled };
 }
 
 const insertRows = (db: D1Database, head: string, rows: unknown[][]): D1PreparedStatement[] => {

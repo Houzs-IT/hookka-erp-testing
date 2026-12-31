@@ -165,7 +165,7 @@ function bodyKeysIn(text) {
   }
   const JS = new Set(["length", "map", "filter", "trim", "toString", "slice", "some", "every", "forEach", "includes", "find", "push", "join", "split", "toUpperCase", "toLowerCase", "valueOf", "hasOwnProperty"]);
   const readsWhole = vars.size > 0 && [...vars].some((v) => new RegExp(`\\(\\s*c\\s*,\\s*${v}\\s*[,)]|\\.\\.\\.${v}\\b`).test(text));
-  const GATE = /^(require\w*|hasPermission|emitAudit|ensure\w*|getOrgId|orgOf|userOf|actorOf|json|text|resolveActor)$/;
+  const GATE = /^(require\w*|hasPermission|mayUse\w*|emitAudit|ensure\w*|getOrgId|orgOf|userOf|actorOf|json|text|resolveActor)$/;
   const handsContext = [...text.matchAll(/\b(\w+)\(\s*c\s*[,)]/g)].some((m) => !GATE.test(m[1]));
   return { keys: [...keys].filter((k) => !JS.has(k)).sort(), readsBody: vars.size > 0 || /c\.req\s*\.json/.test(text), passesBodyOn: readsWhole || (vars.size === 0 && handsContext) };
 }

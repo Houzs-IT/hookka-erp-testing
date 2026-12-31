@@ -34,3 +34,10 @@ test("the invoice price list says which invoice has a posted note", async () => 
   const said = JSON.stringify(await body(await call("GET", "/api/invoices/line-summary?from=2026-12-01&to=2026-12-31")));
   assert.match(said, /Credit\/debit note issued/, said.slice(0, 400));
 });
+
+test("Ship by date says where each piece is", async () => {
+  run("INSERT INTO sales_orders (id, companySOId, customerName, customerDeliveryDate, status) VALUES ('so-r', 'SO-R', 'Shop A', '2099-01-05', 'IN_PRODUCTION')");
+  run("INSERT INTO production_orders (id, salesOrderId, poNo, productCode, currentDepartment, status, itemCategory) VALUES ('po-r', 'so-r', 'SO-R-01', 'P1', 'UPHOLSTERY', 'IN_PROGRESS', 'SOFA')");
+  const row = (await body(await call("GET", "/api/planning/runway"))).data.find((r) => r.soId === "so-r");
+  assert.deepEqual([row.soNo, row.pieces[0].currentDept, row.gateDept], ["SO-R", "UPHOLSTERY", "UPHOLSTERY"]);
+});

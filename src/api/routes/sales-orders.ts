@@ -15,10 +15,13 @@ import { parseRepairScope } from "../../lib/repair-scope";
 import {
   DEAD_STOCK_RACE_ERROR, ensureDeadStockTable, isDeadStockRace, loadDeadStockDays, loadDeadStockOrderIds, NOT_DEAD_STOCK_SQL,
 } from "../lib/dead-stock-marks";
+import { HEADER_ORDER_STANDS_SQL, INVOICE_ORDER_STANDS_SQL } from "../lib/do-header-order";
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
-import { busyReply, requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { busyReply, hasPermission, requireAnyRead, requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { CASE_FIELDS, CASE_ORDER_READ, caseOrder, caseOrderWithLines, caseQuery } from "../lib/case-source-order";
+import { mayUseServiceOrder, mayUseServiceOrders } from "../lib/service-order-access";
 import { archiveUnionSource } from "../lib/archive-union";
 import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
 import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite, denyForeignRecord, foreignRecordIds } from "../lib/customer-scope";
@@ -27,6 +30,7 @@ import { soListFilter, soListOrder } from "../lib/so-list-filters";
 import { deliveredQtyBySo, loadSoProgress } from "../lib/so-list-progress";
 import { assertCustomerBillable } from "../lib/customer-stage";
 import { emitAudit, buildAuditStatement } from "../lib/audit";
+import { editSides } from "../lib/audit-lines";
 import { actorName } from "../lib/actor-name";
 import { calculateUnitPrice, calculateLineTotal } from "../../lib/pricing";
 import {
@@ -62,6 +66,7 @@ import {
 import { ensureStockOrderSchema } from "../lib/stock-orders";
 import { fewTrips, joinedBatch, joinedReads } from "../lib/db-reads";
 import { marks, tuples } from "../lib/sql-values";
+import { changeLineSpecials, parseSpecialsRequest } from "../lib/so-specials-change";
 import { freshReads } from "../lib/worker-perf";
 import {
   deliveryNos, linesLeftShort, loadDeliveryHolds, loadOrderCover, piecesTheCancelSentBack, planHeldBack, planStockFirst,
@@ -211,8 +216,11 @@ const app = new Hono<Env>();
 // so this filter is a no-op in single-tenant mode but enforces isolation
 // the moment a second tenant is seeded.
 app.get("/", async (c) => {
-  const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  // A service case picks the order it is about: number, customer and status, no price.
+  const forCase = c.req.query("fields") === CASE_FIELDS;
+  const denied = forCase ? await requireAnyRead(c, CASE_ORDER_READ) : await requirePermission(c, "sales-orders", "read");
+  if (forCase && denied) return denied;
+  if (denied && !(c.req.query("isServiceOrder") === "true" && (await mayUseServiceOrders(c, "read")))) return denied;
   const db = c.var.DB;
   // This list filters on is_stock, which a fresh DB may not have yet — no SO
   // write need ever have run here. Memoized per isolate, so only the first
@@ -220,7 +228,7 @@ app.get("/", async (c) => {
   await selfApplyForRead("sales-orders", () => ensurePendingMigrations(db)); // a READ: never 500 on it (BUG-2026-11-21)
   const pageParam = c.req.query("page");
   const limitParam = c.req.query("limit");
-  const paginate = pageParam !== undefined || limitParam !== undefined;
+  const paginate = forCase || pageParam !== undefined || limitParam !== undefined;
   const includeArchive = c.req.query("includeArchive") === "true";
   // 0134 — Service Order vs Sales Order filter.
   //
@@ -236,7 +244,7 @@ app.get("/", async (c) => {
   // cache is bypassed whenever the filter is anything other than the
   // default (false) so we don't end up serving a service-orders list out
   // of the normal SO cache key.
-  const isServiceOrderParam = c.req.query("isServiceOrder");
+  const isServiceOrderParam = forCase ? "false" : c.req.query("isServiceOrder");
   const serviceOrderFilter: "true" | "false" | "all" =
     isServiceOrderParam === "true"
       ? "true"
@@ -282,6 +290,16 @@ app.get("/", async (c) => {
     extraWhere,
   );
 
+  // Named columns leave the scanned PO picture in the database. Some of them
+  // are added at run time, so a database still missing one reads them all.
+  const withoutPicture = (read: (columns: string) => Promise<D1Result<SalesOrderRow>>) =>
+    includeArchive
+      ? read("*")
+      : read(SO_LIST_COLUMNS).catch((err: unknown) => {
+          if (!/column .*does not exist/i.test(String(err))) throw err;
+          return read("*");
+        });
+
   if (!paginate) {
     // 2026-05-23 perf fix: FK-scope the items fetch and drop the 5,000-row
     // cap. The previous unfiltered `SELECT * FROM sales_order_items
@@ -300,12 +318,12 @@ app.get("/", async (c) => {
 
     const computeFullList = async () => {
       const [sos, items] = await Promise.all([
-        db
+        withoutPicture((columns) => db
           .prepare(
-            `SELECT * FROM ${soSourceSql} ${orgWhere}${fullClause} ORDER BY created_at DESC, id DESC`,
+            `SELECT ${columns} FROM ${soSourceSql} ${orgWhere}${fullClause} ORDER BY created_at DESC, id DESC`,
           )
           .bind(...orgParams, ...fullScope.binds)
-          .all<SalesOrderRow>(),
+          .all<SalesOrderRow>()),
         db
           .prepare(
             `SELECT * FROM ${itemsSourceSql}
@@ -654,6 +672,7 @@ app.get("/", async (c) => {
       computeFullList,
       "",
       c, // emit cache.hit / cache.miss counters → real cacheHitRatio
+      { storeBehind: true },
     );
     // The dashboard's Pending-Delivery tile only needs a per-SO
     // {productCode → unitPriceSen} price map — not the full list (720 SOs ×
@@ -693,12 +712,13 @@ app.get("/", async (c) => {
 
   const page = Math.max(1, parseInt(pageParam ?? "1", 10) || 1);
   const rawLimit = parseInt(limitParam ?? "50", 10) || 50;
-  const limit = Math.min(500, Math.max(1, rawLimit));
+  const limit = Math.min(forCase ? 50 : 500, Math.max(1, rawLimit));
   const offset = (page - 1) * limit;
 
-  const filter = await soListFilter((k) => c.req.query(k), itemsSourceSql, (period) => lateOrderIds(c, period));
+  const ask = caseQuery(forCase, (k) => c.req.query(k));
+  const filter = await soListFilter(ask, itemsSourceSql, (period) => lateOrderIds(c, period));
   if (!filter.ok) return c.json({ success: false, error: filter.error }, 400);
-  const orderBy = soListOrder(c.req.query("sort"));
+  const orderBy = soListOrder(ask("sort"));
   if (!orderBy) return c.json({ success: false, error: "sort must be expectedDD, orderDate, customer or amount, then :asc or :desc" }, 400);
 
   // Narrow the PAGE and the COUNT with the same predicate. The response filter
@@ -720,17 +740,11 @@ app.get("/", async (c) => {
       .prepare(`SELECT COUNT(*) AS n FROM ${soSourceSql} ${orgWhere}${filter.clause}${scopeClause}`)
       .bind(...orgParams, ...filter.binds, ...listScope.binds)
       .first<{ n: number }>(),
-    // Named columns leave the scanned PO picture in the database. Some of them
-    // are added at run time, so a database still missing one reads them all.
-    includeArchive
-      ? readPage("*")
-      : readPage(SO_LIST_COLUMNS).catch((err: unknown) => {
-          if (!/column .*does not exist/i.test(String(err))) throw err;
-          return readPage("*");
-        }),
+    withoutPicture(readPage),
   ]);
   const total = countRes?.n ?? 0;
   const soRows = pageRes.results ?? [];
+  if (forCase) return c.json({ success: true, data: soRows.map((s) => caseOrder(rowToSOList(s, []))), page, limit, total });
 
   let items: SalesOrderItemRow[] = [];
   if (soRows.length > 0) {
@@ -1037,7 +1051,7 @@ app.get("/status-changes", async (c) => {
 app.get("/stats", async (c) => {
   // The Sales dashboard tab shows these figures to a tab-limited role.
   const denied = await requireReadOrDashboardTab(c, "sales-orders", "sales");
-  if (denied) return denied;
+  if (denied && !(c.req.query("isServiceOrder") === "true" && (await mayUseServiceOrders(c, "read")))) return denied;
   const orgId = getOrgId(c);
   // Reads is_stock — ensure it exists on this DB first, same as GET / above.
   await selfApplyForRead("sales-orders", () => ensurePendingMigrations(c.var.DB)); // a READ (BUG-2026-11-21)
@@ -1349,7 +1363,7 @@ app.get("/late-to-customer", async (c) => {
 // ---------------------------------------------------------------------------
 app.get("/empty-wip", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrders(c, "read"))) return denied;
   const codes = (c.req.query("productCodes") ?? "").split(",");
   const data = await findEmptyWipProducts(c.var.DB, codes);
   return c.json({ success: true, data });
@@ -1377,7 +1391,7 @@ app.get("/empty-wip", async (c) => {
 // ---------------------------------------------------------------------------
 app.get("/repair-components", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrders(c, "read"))) return denied;
   const productCode = (c.req.query("productCode") ?? "").trim();
   if (!productCode) {
     return c.json({ success: false, error: "productCode is required" }, 400);
@@ -1488,7 +1502,7 @@ async function missingHubError(
 
 app.get("/:id/edit-eligibility", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "read"))) return denied;
   const id = c.req.param("id");
   // Read right after a cancel, release or edit to decide the page's buttons.
   const fresh = freshReads(c.var.DB);
@@ -1839,7 +1853,7 @@ app.post("/:id/override-edit-lock", async (c) => {
 app.post("/", async (c) => {
   // RBAC gate (P3.3) — only roles with sales-orders:create may create SOs.
   const denied = await requirePermission(c, "sales-orders", "create");
-  if (denied) return denied;
+  if (denied && !((await c.req.json().catch(() => null))?.isServiceOrder === true && (await mayUseServiceOrders(c, "create")))) return denied;
   await ensurePendingMigrations(c.var.DB);
 
   // Sprint 3 #4 — idempotency. If the client sends an `Idempotency-Key`
@@ -2606,7 +2620,7 @@ app.post("/:id/confirm", async (c) => {
   // Reuses the dedicated confirm action so a "create-only" role can be
   // configured separately from "create + confirm".
   const denied = await requirePermission(c, "sales-orders", "confirm");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "confirm"))) return denied;
 
   // Sprint 3 #4 — idempotency. Confirm is mutating (writes
   // production_orders, cascades job_cards). Wrap so a duplicate retry
@@ -2958,8 +2972,7 @@ app.post("/:id/confirm", async (c) => {
     resource: "sales-orders",
     resourceId: id,
     action: "confirm",
-    before: existing,
-    after: order,
+    ...editSides(rowToSO(existing), order, false, () => "", []),
   });
 
   // Google Sheets sync — fire-and-forget. Push every freshly-created JC to
@@ -3054,8 +3067,18 @@ app.get("/:ref/footprint", async (c) => {
 });
 
 app.get("/:id", async (c) => {
+  if (c.req.query("fields") === CASE_FIELDS) {
+    const refused = await requireAnyRead(c, CASE_ORDER_READ);
+    if (refused) return refused;
+    const [order, lines] = await Promise.all([
+      c.var.DB.prepare("SELECT * FROM sales_orders WHERE id = ?").bind(c.req.param("id")).first<SalesOrderRow>(),
+      c.var.DB.prepare("SELECT * FROM sales_order_items WHERE salesOrderId = ?").bind(c.req.param("id")).all<SalesOrderItemRow>(),
+    ]);
+    if (!order) return c.json({ success: false, error: "Order not found" }, 404);
+    return c.json({ success: true, data: caseOrderWithLines(rowToSOList(order, lines.results ?? [])) });
+  }
   const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "read"))) return denied;
   let id = c.req.param("id");
   // Doc-chain callers (the DO / Invoice relationship graph, incl. consolidated
   // DOs that carry no salesOrderId) may anchor on the SO NUMBER rather than its
@@ -3185,7 +3208,7 @@ app.get("/:id", async (c) => {
     `SELECT DISTINCT d.id, d.doNo, d.status,
             d.driverName, d.hookkaExpectedDD, d.dispatchedAt, d.deliveredAt
        FROM delivery_orders d
-      WHERE d.salesOrderId = ?
+      WHERE (d.salesOrderId = ? AND ${HEADER_ORDER_STANDS_SQL})
          OR d.id IN (
               SELECT di.deliveryOrderId
                 FROM delivery_order_items di
@@ -3242,7 +3265,7 @@ app.get("/:id", async (c) => {
   // Invoices: by SO link OR by any of this SO's DOs. A consolidated invoice
   // anchors its salesOrderId/companySOId to the FIRST SO in the DO, so a
   // non-anchor SO is only reachable via deliveryOrderId.
-  const invWhere = ["i.salesOrderId = ?", "i.companySOId = ?"];
+  const invWhere = [`((i.salesOrderId = ? OR i.companySOId = ?) AND ${INVOICE_ORDER_STANDS_SQL})`];
   const invParams: unknown[] = [id, companySOId];
   if (doIds.length > 0) {
     invWhere.push(`i.deliveryOrderId IN (${doIds.map(() => "?").join(",")})`);
@@ -3264,7 +3287,10 @@ app.get("/:id", async (c) => {
       paidAmount: number | null;
       paymentDate: string | null;
     }>();
-  const linkedInvoices = (invRes.results ?? []).map((i) => ({
+  // Opened on service-orders alone (`denied`): invoice and payment money needs its own right.
+  const mayInvoices = !denied || (await hasPermission(c, "invoices", "read"));
+  const mayPayments = !denied || (await hasPermission(c, "payments", "read"));
+  const linkedInvoices = (mayInvoices ? (invRes.results ?? []) : []).map((i) => ({
     id: i.id,
     invoiceNo: i.invoiceNo ?? "",
     status: i.status ?? "",
@@ -3283,7 +3309,7 @@ app.get("/:id", async (c) => {
     status: string;
   }> = [];
   const invIds = linkedInvoices.map((i) => i.id);
-  if (invIds.length > 0) {
+  if (mayPayments && invIds.length > 0) {
     const payRes = await c.var.DB.prepare(
       `SELECT DISTINCT id, receiptNumber, date, amount, status
          FROM payment_records
@@ -3403,12 +3429,18 @@ app.get("/:id", async (c) => {
   });
 });
 
+/** What the history keeps of each edited line. */
+const SO_LINE_HISTORY = [
+  "fabricCode", "sizeLabel", "quantity", "gapInches", "divanHeightInches", "legHeightInches",
+  "unitPriceSen", "discountSen", "lineTotalSen", "specialOrder", "repairScope", "notes",
+];
+
 // ---------------------------------------------------------------------------
 // PUT /api/sales-orders/:id — update SO, status transitions, replace items
 // ---------------------------------------------------------------------------
 app.put("/:id", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   // Self-applying columns (incl. 0160 repairScope) — PUT replaces items via
   // DELETE+INSERT, so the column must exist before the INSERT runs on a
   // fresh isolate that never served a POST.
@@ -3438,6 +3470,8 @@ app.put("/:id", async (c) => {
     let deadStockTaken = 0;
     const lockMsg = await checkSalesOrderLocked(fresh, id);
     const body = await c.req.json();
+    // Only a sales-orders role may turn a service order into a normal one.
+    if (denied && (body?.isServiceOrder ?? true) !== true) return denied;
     // BUG-2026-12-01-656 (mobile QA polish 7): the status history names the signed-in user. Screens
     // sent changedBy "Admin" (desktop bulk confirm) or nothing, so the timeline said "by Admin".
     if (body && typeof body === "object") body.changedBy = await actorName(c, body.changedBy);
@@ -3581,6 +3615,13 @@ app.put("/:id", async (c) => {
       isDraftToConfirmed =
         (existing.status === "DRAFT" || existing.status === "PENDING") &&
         (newStatus === "CONFIRMED" || newStatus === "IN_PRODUCTION");
+      // Service order accounts need `confirm` here too, as on POST /:id/confirm. An order
+      // cancelled as a draft was never confirmed; bringing it back with lines starts production.
+      const before = existing.status === "CANCELLED"
+        ? existing.preCancelStatus ?? existing.pre_cancel_status ?? "DRAFT"
+        : existing.status;
+      if (denied && (before === "DRAFT" || before === "PENDING") && newStatus !== "CANCELLED" &&
+        !(await mayUseServiceOrders(c, "confirm"))) return denied;
 
       // ON HOLD reason gate (0185). Putting an order on hold REQUIRES a
       // non-empty reason — the FE hold modal enforces this too; this is the
@@ -3839,6 +3880,8 @@ app.put("/:id", async (c) => {
     let subtotalSen = existing.subtotalSen;
     let totalSen = existing.totalSen;
     let productionLinesChanged = false;
+    /** The lines before this save; null when the lines were not edited. */
+    let linesBefore: SalesOrderItemRow[] | null = null;
 
     if (body.items) {
       const rawItems: Array<Record<string, unknown>> = body.items;
@@ -3938,6 +3981,7 @@ app.put("/:id", async (c) => {
         .bind(id)
         .all<SalesOrderItemRow>();
       const oldItems = oldItemsRes.results ?? [];
+      linesBefore = oldItems;
       const priceAsOf =
         typeof merged.companySODate === "string" && merged.companySODate
           ? merged.companySODate.slice(0, 10)
@@ -4812,8 +4856,7 @@ app.put("/:id", async (c) => {
       resource: "sales-orders",
       resourceId: id,
       action: "update",
-      before: existing,
-      after: updated,
+      ...editSides(rowToSO(existing, linesBefore ?? []), updated, !!linesBefore, (l) => `Line ${l.lineNo} ${l.productCode}`, SO_LINE_HISTORY),
     });
     return c.json({
       success: true,
@@ -4865,7 +4908,7 @@ app.put("/:id", async (c) => {
 // ---------------------------------------------------------------------------
 app.patch("/:id/hub", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   const idParam = c.req.param("id");
   try {
     const body = await c.req.json().catch(() => ({}));
@@ -4941,7 +4984,7 @@ app.patch("/:id/hub", async (c) => {
            FROM delivery_orders d
           WHERE d.status IN ('LOADED','IN_TRANSIT','DELIVERED','INVOICED')
             AND (
-                  d.salesOrderId = ?
+                  (d.salesOrderId = ? AND ${HEADER_ORDER_STANDS_SQL})
                OR d.id IN (
                     SELECT di.deliveryOrderId
                       FROM delivery_order_items di
@@ -5045,7 +5088,7 @@ app.patch("/:id/hub", async (c) => {
            FROM delivery_orders d
           WHERE d.status NOT IN ('LOADED','IN_TRANSIT','DELIVERED','INVOICED')
             AND (
-                  d.salesOrderId = ?
+                  (d.salesOrderId = ? AND ${HEADER_ORDER_STANDS_SQL})
                OR d.id IN (
                     SELECT di.deliveryOrderId
                       FROM delivery_order_items di
@@ -5557,7 +5600,7 @@ app.patch("/:id/hub", async (c) => {
 // ---------------------------------------------------------------------------
 app.patch("/:id/customer", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   if (isCustomerScoped(c)) {
     return c.json({ success: false, error: "Forbidden" }, 403);
   }
@@ -5648,7 +5691,7 @@ app.patch("/:id/customer", async (c) => {
            FROM delivery_orders d
           WHERE d.status IN ('LOADED','IN_TRANSIT','DELIVERED','INVOICED')
             AND (
-                  d.salesOrderId = ?
+                  (d.salesOrderId = ? AND ${HEADER_ORDER_STANDS_SQL})
                OR d.id IN (
                     SELECT di.deliveryOrderId
                       FROM delivery_order_items di
@@ -5678,7 +5721,7 @@ app.patch("/:id/customer", async (c) => {
            FROM delivery_orders d
           WHERE d.status = 'DRAFT'
             AND (
-                  d.salesOrderId = ?
+                  (d.salesOrderId = ? AND ${HEADER_ORDER_STANDS_SQL})
                OR d.id IN (
                     SELECT di.deliveryOrderId
                       FROM delivery_order_items di
@@ -5722,7 +5765,7 @@ app.patch("/:id/customer", async (c) => {
       }
     }
 
-    const invWhere = ["i.salesOrderId = ?", "i.companySOId = ?"];
+    const invWhere = [`((i.salesOrderId = ? OR i.companySOId = ?) AND ${INVOICE_ORDER_STANDS_SQL})`];
     const invParams: unknown[] = [so.id, companySOId];
     if (draftDos.length > 0) {
       invWhere.push(
@@ -6119,7 +6162,7 @@ async function soDatesLockReason(db: D1Database, soId: string, status: string): 
 
 app.patch("/:id/dates", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   if (isCustomerScoped(c)) {
     return c.json({ success: false, error: "Forbidden" }, 403);
   }
@@ -6243,7 +6286,7 @@ app.patch("/:id/dates", async (c) => {
 // ---------------------------------------------------------------------------
 app.patch("/:id/fabric", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   if (isCustomerScoped(c)) {
     return c.json({ success: false, error: "Forbidden" }, 403);
   }
@@ -6425,7 +6468,7 @@ app.patch("/:id/fabric", async (c) => {
 // ---------------------------------------------------------------------------
 app.patch("/:id/prices", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   if (isCustomerScoped(c)) {
     return c.json({ success: false, error: "Forbidden" }, 403);
   }
@@ -6496,11 +6539,55 @@ app.patch("/:id/prices", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
+// PATCH /api/sales-orders/:id/specials (HK-0234): the special order of one line
+// that nobody has started, while other lines of the order are in production.
+//
+// Body: { itemId, specials: string[] (option names), unitPriceSen (the new price, as shown) }
+// ---------------------------------------------------------------------------
+app.patch("/:id/specials", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "update");
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
+  if (isCustomerScoped(c)) {
+    return c.json({ success: false, error: "Forbidden" }, 403);
+  }
+  const id = c.req.param("id");
+  try {
+    const request = parseSpecialsRequest(await c.req.json().catch(() => null));
+    if (!request) return c.json({ success: false, error: "Pick a line and its special orders" }, 400);
+    const db = c.var.DB;
+    const so = await db.prepare("SELECT * FROM sales_orders WHERE id = ?").bind(id).first<SalesOrderRow>();
+    if (!so) return c.json({ success: false, error: "Sales order not found" }, 404);
+    const outcome = await changeLineSpecials(db, so, request, await actorName(c, "Admin"));
+    if (!outcome.ok) return c.json(outcome.body, outcome.status);
+
+    try {
+      const orgId = getOrgId(c);
+      await invalidateHubChangeSnapshots(db, orgId, "sales");
+      await invalidateProductionListCaches(c, orgId);
+    } catch (err) {
+      console.warn("[PATCH /api/sales-orders/:id/specials] cache invalidation failed:", err instanceof Error ? err.message : String(err));
+    }
+    await emitAudit(c, {
+      resource: "sales-orders",
+      resourceId: id,
+      action: "specials-change",
+      before: { itemId: request.itemId, ...outcome.before },
+      after: { itemId: request.itemId, ...outcome.after, productionOrders: outcome.productionOrders },
+    });
+    return c.json({ success: true, data: outcome.after });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[PATCH /api/sales-orders/:id/specials] failed:", msg, err);
+    return c.json({ success: false, error: msg || "Internal error changing the special order" }, 500);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // DELETE /api/sales-orders/:id — cascades to items via FK
 // ---------------------------------------------------------------------------
 app.delete("/:id", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "delete");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "delete"))) return denied;
   const id = c.req.param("id");
   const existing = await c.var.DB.prepare(
     "SELECT id, companySOId, status FROM sales_orders WHERE id = ?",
@@ -6606,7 +6693,7 @@ app.delete("/:id", async (c) => {
 // ---------------------------------------------------------------------------
 app.post("/copy-for-service-order", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "create");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrders(c, "create"))) return denied;
   try {
     const body = await c.req.json();
     const sourceType: string =

@@ -11,6 +11,7 @@ import { FrameCard } from "@/components/ui/frame-card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate, formatDateTime, todayYmdMY } from "@/lib/utils";
+import { SO_STAGES, soStage } from "@/lib/so-stages";
 import {
   Trash2, Download, Edit, Copy,
   CheckCircle2, Truck, FileText, XCircle, PauseCircle, PlayCircle, X,
@@ -29,6 +30,7 @@ import { DatesEditModal } from "@/components/orders/DatesEditModal";
 import { PoNumberEditModal } from "@/components/orders/PoNumberEditModal";
 import { PricesEditModal } from "@/components/orders/PricesEditModal";
 import { FabricSwapModal } from "@/components/orders/FabricSwapModal";
+import { SpecialsChangeModal } from "@/components/orders/SpecialsChangeModal";
 // generateSOPdf is dynamic-imported at the click handler so the 1MB jspdf
 // vendor chunk only ships when the user actually prints.
 import { DocumentChainMap } from "@/components/ui/document-chain-map";
@@ -41,7 +43,6 @@ import { StockMatchDialog, type StockMatch, type StockPicks } from "./StockMatch
 import { getCurrentUser } from "@/lib/auth";
 import type { SalesOrder, SOStatus, Customer } from "@/types";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
-import { progressLabel } from "@/lib/order-progress";
 import { deptLabel, statusLabel } from "@/lib/status-labels";
 import { specialWords } from "../../lib/special-order-surcharge";
 
@@ -290,6 +291,24 @@ function StockAllocationCard({
   const anyStock = codes.some((c) => (avail[c]?.onHandQty ?? 0) > 0);
   const anyHeld = held.length > 0;
   if (!anyStock && !anyHeld) return null;
+  // All-zero table = noise. One quiet sentence says it, and why (DS-POOL-1:
+  // on-hand pieces of a different build are NOT allocatable to these lines).
+  const anyActionable =
+    anyHeld ||
+    codes.some((c) => {
+      const a = avail[c];
+      return !!a && (a.availableQty > 0 || a.inProductionQty > 0 || a.allocatedQty > 0);
+    });
+  if (!anyActionable) {
+    const onHand = codes.reduce((n, c) => n + (avail[c]?.onHandQty ?? 0), 0);
+    return (
+      <Card>
+        <CardContent className="p-4 text-sm text-[#6B7280]">
+          Nothing allocated — no finished stock fits these lines{onHand > 0 ? ` (${onHand} on hand are a different build)` : ""}.
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <Card>
@@ -499,94 +518,33 @@ function StatusTimeline({ history }: { history: StatusChange[] }) {
   );
 }
 
-// --- Order Progress Card ---
-// Mobile-first summary of production + delivery state at a glance.
-// Single column on narrow screens; rows wrap; no horizontal overflow at 360px.
-function OrderProgressCard({
-  linkedPOs,
-  linkedDOs,
-}: {
-  linkedPOs: LinkedPO[];
-  linkedDOs: LinkedDO[];
-}) {
-  if (linkedPOs.length === 0 && linkedDOs.length === 0) return null;
-
-  // Derive a simple production summary label.
-  function productionLabel(po: LinkedPO): string {
-    if (po.status === "COMPLETED") {
-      const parts: string[] = [];
-      if (po.completedDate) parts.push(formatDate(po.completedDate));
-      if (po.completedBy) parts.push(`by ${po.completedBy}`);
-      return parts.length ? `Completed ${parts.join(" ")}` : "Completed";
-    }
-    return progressLabel(po);
-  }
-
+// --- Status journey - the order's place in its lifecycle; same rule as the /m card bar ---
+function StatusJourney({ status }: { status: string }) {
+  const stage = soStage(status);
+  // CANCELLED / ON_HOLD / CONFIRMED checkpoints sit outside the seven stages:
+  // the banner and status chip above already say it, so no bar.
+  if (!stage) return null;
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-base">Order Progress</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {/* Production section */}
-        {linkedPOs.length > 0 && (
-          <div>
-            <p className="text-xs font-semibold text-[#9CA3AF] uppercase tracking-wide mb-2">Production</p>
-            <div className="space-y-2">
-              {linkedPOs.map((po) => (
-                <div key={po.id} className="flex flex-wrap items-center gap-2 min-w-0">
-                  <Badge variant="status" status={po.status} />
-                  <span className="text-xs font-medium doc-number text-[#6B5C32] shrink-0">
-                    {po.poNo.replace(/-\d+$/, po.itemCategory?.toUpperCase() === "SOFA" ? "" : po.poNo.slice(po.poNo.lastIndexOf("-")))}
-                  </span>
-                  <span className="text-xs text-[#1F1D1B] min-w-0 break-words">{[po.productCode, po.sizeLabel].filter(Boolean).join(" · ")}</span>
-                  <span className="text-xs text-[#4B5563] min-w-0 break-words">{productionLabel(po)}</span>
-                  {po.status !== "COMPLETED" && po.status !== "PENDING" && po.status !== "CANCELLED" && (
-                    <span className="text-xs text-[#9CA3AF] shrink-0">{po.progress}%</span>
-                  )}
-                </div>
-              ))}
-            </div>
+    <div className="mb-3">
+      <div className="flex items-center justify-between mb-1.5">
+        <span className="text-xs font-medium text-[#6B7280]">Order journey</span>
+        <span className="text-xs text-[#9CA3AF]">
+          <b className="font-semibold text-[#1F1D1B] sm:hidden">{statusLabel("so", status)} · </b>
+          Stage {stage.n} of {stage.total}
+        </span>
+      </div>
+      <div className="flex gap-1.5">
+        {SO_STAGES.map((s, i) => (
+          <div key={s} className="flex-1 min-w-0">
+            <div className={`h-1.5 rounded-full ${i < stage.n ? "bg-[#6B5C32]" : "bg-[#E8E3DD]"}`} />
+            {/* seven names do not fit a phone: there the line above names the stage */}
+            <p className={`mt-1 hidden truncate text-[10px] leading-tight sm:block ${i === stage.n - 1 ? "font-semibold text-[#1F1D1B]" : "text-[#9CA3AF]"}`}>
+              {statusLabel("so", s)}
+            </p>
           </div>
-        )}
-
-        {/* Delivery section */}
-        {linkedDOs.length > 0 && (
-          <div>
-            <p className="text-xs font-semibold text-[#9CA3AF] uppercase tracking-wide mb-2">Delivery</p>
-            <div className="space-y-3">
-              {linkedDOs.map((d) => (
-                <div key={d.id} className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <a
-                      href="/delivery"
-                      className="text-xs font-medium doc-number text-[#6B5C32] underline underline-offset-2 hover:text-[#4a3f22]"
-                    >
-                      {d.doNo}
-                    </a>
-                    <Badge variant="status" status={d.status} />
-                    {d.driverName && (
-                      <span className="text-xs text-[#4B5563]">{d.driverName}</span>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-[#6B7280]">
-                    {d.scheduledDate && (
-                      <span>Scheduled: {formatDate(d.scheduledDate)}</span>
-                    )}
-                    {d.dispatchedAt && (
-                      <span>Dispatched: {formatDate(d.dispatchedAt)}</span>
-                    )}
-                    {d.deliveredAt && (
-                      <span>Delivered: {formatDate(d.deliveredAt)}</span>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -711,7 +669,7 @@ export default function SalesOrderDetailPage() {
     () => (orderResp?.success ? orderResp.priceOverrides ?? [] : []),
     [orderResp],
   );
-  // Real delivery orders — still needed by OrderProgressCard. The invoice /
+  // Real delivery orders — the delivery card and chain map read these. The invoice /
   // payment legs of the chain are no longer derived here: DocumentChainMap
   // reads them off the same (cached) /api/sales-orders/:id response itself.
   const linkedDOs = useMemo(
@@ -843,6 +801,7 @@ export default function SalesOrderDetailPage() {
   const [pricesModalOpen, setPricesModalOpen] = useState(false);
   // Fabric swap (HK-0211) — must match PATCH /:id/fabric; the server checks the rest.
   const [fabricModalOpen, setFabricModalOpen] = useState(false);
+  const [specialsModalOpen, setSpecialsModalOpen] = useState(false);
   const canEditPrices = !!order && orderResp?.success === true && !orderResp.pricesLockReason;
 
   const customerLockReason = shippedDo
@@ -1490,6 +1449,11 @@ export default function SalesOrderDetailPage() {
                 <Edit className="h-4 w-4" /> Change Fabric
               </Button>
             )}
+            {order && (order.status === "CONFIRMED" || order.status === "IN_PRODUCTION") && (
+              <Button variant="outline" size="sm" onClick={() => setSpecialsModalOpen(true)} title="Change the special order of a line nobody has started on">
+                <Edit className="h-4 w-4" /> Change Special Order
+              </Button>
+            )}
             {!canEdit && productionWindowLocked && (
               <>
                 <Button
@@ -1608,6 +1572,7 @@ export default function SalesOrderDetailPage() {
       {/* Status Action Buttons */}
       <Card>
         <CardContent className="p-4">
+          <StatusJourney status={order.status} />
           <div className="flex items-center gap-3 flex-wrap">
             <span className="text-sm font-medium text-[#374151]">Actions:</span>
 
@@ -1803,6 +1768,20 @@ export default function SalesOrderDetailPage() {
         />
       )}
 
+      {specialsModalOpen && (
+        <SpecialsChangeModal
+          order={order}
+          onClose={() => setSpecialsModalOpen(false)}
+          onSaved={() => {
+            setSpecialsModalOpen(false);
+            toast.success("Special order changed.");
+            invalidateCachePrefix("/api/sales-orders");
+            invalidateCachePrefix("/api/production-orders");
+            fetchOrder();
+          }}
+        />
+      )}
+
       {poModalOpen && (
         <PoNumberEditModal
           open={poModalOpen}
@@ -1891,8 +1870,10 @@ export default function SalesOrderDetailPage() {
         }}
       />
 
-      {/* Order Progress — production + delivery glance card, mobile-first */}
-      <OrderProgressCard linkedPOs={linkedPOs} linkedDOs={linkedDOs} />
+      {/* Relationship map — the document chain and where each part sits.
+          Moved up beside the actions: this is the page's answer to "where is
+          my order", so it reads before the tables, not after them. */}
+      <DocumentChainMap soId={order.id} currentDocNo={order.companySOId} />
 
       {/* R15 — hands finished stock to this order, and takes it back. Renders
           nothing when there is neither stock nor a holding to show. */}
@@ -2307,11 +2288,6 @@ export default function SalesOrderDetailPage() {
       {/* Status Timeline */}
       <StatusTimeline history={statusHistory} />
 
-      {/* Relationship map — replaces the old flow diagram. Same chain, but
-          grey-vs-colour says what does NOT exist yet, and the production strip
-          says which station each part is sitting at and whose hands it's in. */}
-      <DocumentChainMap soId={order.id} currentDocNo={order.companySOId} />
-
       {/* Per-record audit trail — feeds off audit_events. Status flips,
           field edits, item-list changes all show up here with the actor,
           a timestamp, and an expandable field-level diff. */}
@@ -2325,9 +2301,9 @@ export default function SalesOrderDetailPage() {
           poDate: "PO Date",
           deliveryDate: "Delivery Date",
           processingDate: "Processing Date",
-          totalSen: "Total (sen)",
-          balanceSen: "Balance (sen)",
-          depositSen: "Deposit (sen)",
+          totalSen: "Total",
+          balanceSen: "Balance",
+          depositSen: "Deposit",
           status: "Status",
           remarks: "Remarks",
           items: "Items",

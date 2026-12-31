@@ -13,6 +13,7 @@
 // ---------------------------------------------------------------------------
 import { monthYmdMY, todayYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
+import { ordersToConsign } from "../lib/orders-needed";
 import { allWordsClause } from "../lib/search-words-sql";
 import type { Env } from "../worker";
 import {
@@ -286,7 +287,7 @@ app.get("/ready-planning", async (c) => {
     orgId,
     async () => {
       const [pos, coRes, linkedRes, legacyRes, cnRefRes] = await Promise.all([
-        fetchFilteredPOs(db, orgId, null, true, false, true),
+        fetchFilteredPOs(db, orgId, null, true, false, true, null, null, null, null, false, null, ordersToConsign(orgId)),
         db
           .prepare(
             "SELECT id, hookkaExpectedDD, companyCOId, customerId FROM consignment_orders WHERE orgId = ?",

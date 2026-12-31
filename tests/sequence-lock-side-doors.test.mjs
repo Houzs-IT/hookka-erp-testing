@@ -148,9 +148,9 @@ test("the gated paths call the ONE shared gate, and the count is pinned", () => 
   assert.equal((helpers.match(/await gateJobCardSequence\(db, c, \{/g) ?? []).length, 1);
   assert.match(helpers, /if \(transitionConsumesUpstream\(body\.status\)\) \{/);
   // Shop floor: the sticker scan directly, both fan-outs through the thin wrapper.
-  assert.equal((po.match(/await gateJobCardSequence\(db, c, \{/g) ?? []).length, 2);
+  assert.equal((po.match(/await gateJobCardSequence\((?:db|cutHere \? db : read), c, \{/g) ?? []).length, 2);
   assert.equal(
-    (po.match(/gateFanOutSequence\(db, c, poId, cards, body, worker\)/g) ?? []).length,
+    (po.match(/gateFanOutSequence\(read, c, poId, cards, body, worker\)/g) ?? []).length,
     2,
     "scan-complete-dept AND scan-complete-shared, each passing the worker as the actor",
   );

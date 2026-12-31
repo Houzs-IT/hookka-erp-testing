@@ -24,6 +24,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { mayUseServiceOrder } from "../lib/service-order-access";
 import { getOrgId } from "../lib/tenant";
 import { denyForeignRecord } from "../lib/customer-scope";
 import { DEAD_STOCK_RACE_ERROR, isDeadStockRace, loadDeadStockOrderIds, takeDeadStockStatement } from "../lib/dead-stock-marks";
@@ -93,7 +94,7 @@ app.get("/availability", async (c) => {
 // ---------------------------------------------------------------------------
 app.get("/matches", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.query("salesOrderId") ?? "", "read"))) return denied;
   const salesOrderId = c.req.query("salesOrderId");
   if (!salesOrderId) {
     return c.json({ success: false, error: "salesOrderId is required" }, 400);

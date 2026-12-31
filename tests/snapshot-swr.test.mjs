@@ -361,3 +361,40 @@ test("SWR: late probe fails → no rebuild, onRevalidated still fires", async ()
   assert.equal(calls, 0);
   assert.equal(revalidated, 1);
 });
+
+test("storeBehind: the new data, never the old copy, is answered before the copy is written", async () => {
+  const db = makeDb({ snapshotRow: staleRow() });
+  const prepare = db.prepare;
+  let open;
+  const gate = new Promise((r) => { open = r; });
+  let written = false;
+  db.prepare = (sql) => {
+    const stmt = prepare(sql);
+    if (!/INSERT INTO/.test(sql)) return stmt;
+    const slow = { bind: () => slow, run: async () => { await gate; written = true; return {}; } };
+    return slow;
+  };
+  const bg = [];
+  const fakeC = { env: {}, executionCtx: { waitUntil: (p) => bg.push(p) } };
+  const out = await withSnapshot(db, CONFIG, "org1", async () => ({ v: "fresh" }), "k-behind", fakeC, { storeBehind: true });
+  assert.deepEqual(out, { v: "fresh" });
+  assert.equal(written, false);
+  assert.equal(bg.length, 1);
+  open();
+  await Promise.all(bg);
+  assert.equal(written, true);
+});
+
+test("storeBehind: a copy that cannot be written is only logged", async () => {
+  const db = makeDb();
+  const prepare = db.prepare;
+  db.prepare = (sql) => {
+    if (!/INSERT INTO/.test(sql)) return prepare(sql);
+    const fail = { bind: () => fail, run: async () => { throw new Error("no room"); } };
+    return fail;
+  };
+  const bg = [];
+  const fakeC = { env: {}, executionCtx: { waitUntil: (p) => bg.push(p) } };
+  assert.deepEqual(await withSnapshot(db, CONFIG, "org1", async () => ({ v: 1 }), "k-behind-fails", fakeC, { storeBehind: true }), { v: 1 });
+  await Promise.all(bg);
+});

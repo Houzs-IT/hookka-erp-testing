@@ -37,6 +37,7 @@ export const PI_STATUS_LABEL: Record<string, string> = {
   DRAFT: "Draft",
   PENDING_APPROVAL: "Pending Approval",
   APPROVED: "Approved",
+  CONFIRMED: "Confirmed",
   PARTIAL_PAID: "Partial Paid",
   PAID: "Paid",
   CANCELLED: "Cancelled",

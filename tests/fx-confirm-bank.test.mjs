@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
-import { makeLedgerDb, mountAccounting, post, balances, bankMatchedEditError, DEFAULT_COA, ORG } from "./_ledger-mock.mjs";
+import { makeLedgerDb, mountAccounting, post, movingClock, balances, bankMatchedEditError, DEFAULT_COA, ORG } from "./_ledger-mock.mjs";
 
 const href = (p) => pathToFileURL(resolve(process.cwd(), p)).href;
 const acc = await import(href("src/api/routes/accounting.ts"));
@@ -166,7 +166,8 @@ test("confirm: the estimate was right to the sen — nothing re-posted, only the
   assert.ok(db.st.vouchers[0].fxBankConfirmedAt);
 });
 
-test("confirm: keyed again corrects it — only the newest posting counts", async () => {
+test("confirm: keyed again corrects it — only the newest posting counts", async (t) => {
+  movingClock(t);
   const { db, app } = await world();
   assert.equal((await confirmBank(app, 441235)).status, 200);
   assert.equal((await confirmBank(app, 441000)).status, 200);

@@ -17,6 +17,7 @@ import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabValueSen } from "@/lib/status-tab-strip";
 import { formatCurrency, cn, todayYmdMY } from "@/lib/utils";
 import { getPrimarySoCategory } from "@/lib/so-category";
+import { SO_STATUS_LABEL } from "@/lib/status-labels";
 import { buildCoDetailListingAoa } from "@/lib/doc-detail-listings";
 import { Plus, ShoppingCart, Download, Filter, X, Eye, Pencil, Printer, Truck, FileText, ClipboardList, RefreshCw, CheckCircle, ScanLine } from "lucide-react";
 // generateCOPdf is dynamic-imported at the click handler so the 1MB jspdf
@@ -35,19 +36,11 @@ import type { Customer } from "@/types";
 import { csvBlob } from "@/lib/csv-cell";
 import { figureOrDash } from "@/lib/loading-figure";
 import { orderProgressUrl, progressByOrder, type OrderProgressResp } from "@/lib/order-list-progress";
+import { datePresetRange } from "@/lib/date-preset";
 
 const ALL_STATUSES = [
   { value: "", label: "All Statuses" },
-  { value: "DRAFT", label: "Draft" },
-  { value: "CONFIRMED", label: "Confirmed" },
-  { value: "IN_PRODUCTION", label: "In Production" },
-  { value: "READY_TO_SHIP", label: "Ready to Ship" },
-  { value: "SHIPPED", label: "Shipped" },
-  { value: "DELIVERED", label: "Delivered" },
-  { value: "INVOICED", label: "Invoiced" },
-  { value: "CLOSED", label: "Closed" },
-  { value: "ON_HOLD", label: "On Hold" },
-  { value: "CANCELLED", label: "Cancelled" },
+  ...Object.entries(SO_STATUS_LABEL).map(([value, label]) => ({ value, label })),
 ];
 
 // Page size 200 — enough to fit the entire current SO list on one page
@@ -533,21 +526,7 @@ export default function SalesPage() {
   // first write gets dropped) — same bug that hit sales applyDatePreset.
   const setUrlBatch = useUrlBatch();
   const applyDatePreset = (preset: "this-month" | "last-month" | "this-year") => {
-    const now = new Date();
-    const fmt = (d: Date) => d.toISOString().split("T")[0];
-    let fromStr = "";
-    let toStr = "";
-    if (preset === "this-month") {
-      fromStr = fmt(new Date(now.getFullYear(), now.getMonth(), 1));
-      toStr = fmt(new Date(now.getFullYear(), now.getMonth() + 1, 0));
-    } else if (preset === "last-month") {
-      fromStr = fmt(new Date(now.getFullYear(), now.getMonth() - 1, 1));
-      toStr = fmt(new Date(now.getFullYear(), now.getMonth(), 0));
-    } else {
-      fromStr = fmt(new Date(now.getFullYear(), 0, 1));
-      toStr = fmt(new Date(now.getFullYear(), 11, 31));
-    }
-    setUrlBatch({ from: fromStr, to: toStr });
+    setUrlBatch(datePresetRange(preset));
   };
 
   return (

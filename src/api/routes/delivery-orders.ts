@@ -12,6 +12,7 @@
 // fg_units when the operator reopens the DO. The header used to flag
 // these as deferred but the work landed; only the comment was stale.
 // ---------------------------------------------------------------------------
+import { ordersToDeliver } from "../lib/orders-needed";
 import { loadDeadStockOrderIds } from "../lib/dead-stock-marks";
 import { groupSoDos } from "../../lib/so-sent-dos";
 import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
@@ -37,7 +38,7 @@ import {
   loadDoValueMapCached,
   loadPoValueMap,
 } from "../lib/do-value";
-import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { requireAnyRead, requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
 import { customerScopeSql, salesOrderScopeSql, isCustomerScoped, denyForeignRecord, foreignRecordIds, denyForeignSourceOrders } from "../lib/customer-scope";
 import { DO_STATUS_BATCH } from "../../lib/bulk-do-status";
@@ -153,8 +154,12 @@ const app = new Hono<Env>();
 // other three list endpoints but never changes the result set. Left as
 // a param so callers can pass the same query string uniformly.
 app.get("/", async (c) => {
-  // RBAC gate — listing DOs requires delivery-orders:read.
-  const denied = await requirePermission(c, "delivery-orders", "read");
+  // RBAC gate — listing DOs requires delivery-orders:read. The five-step progress of a
+  // service case reads status and dates only, so handling cases is enough for that.
+  const fields = c.req.query("fields");
+  const denied = fields === "case-pipeline"
+    ? await requireAnyRead(c, ["delivery-orders", "service-cases"])
+    : await requirePermission(c, "delivery-orders", "read");
   if (denied) return denied;
 
   const db = c.var.DB;
@@ -667,7 +672,7 @@ export async function loadDeliveryReadyPlanning(
   const { withSnapshot } = await import("../lib/snapshot");
   const compute = async () => {
   const [pos, soRes, itemRes, linkedRes, poValMap, deadStockPOIds] = await Promise.all([
-    fetchFilteredPOs(db, orgId, null, true, false, true, null, null, null, null, false, null, rpPoScope),
+    fetchFilteredPOs(db, orgId, null, true, false, true, null, null, null, null, false, null, ordersToDeliver(orgId, rpPoScope)),
     db
       .prepare(
         `SELECT id, companySOId, customerId, customerSO, customerSOId, customerPO, customerPOId, reference, hookkaExpectedDD FROM sales_orders WHERE orgId = ?${rpSoClause}`,

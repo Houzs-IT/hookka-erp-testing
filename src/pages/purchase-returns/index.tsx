@@ -18,6 +18,7 @@ import { useNavGuard } from "@/lib/use-nav-guard";
 import { isPiLive } from "@/lib/purchase-edit-rules";
 import { MaterialPicker, type MaterialOption } from "@/components/material-picker";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { statusLabel } from "@/lib/status-labels";
 
 // Rows come back camelCase (the pg driver camelizes columns; BUG-CLASSES C23).
 type PurchaseReturn = {
@@ -34,7 +35,7 @@ type PurchaseReturn = {
   createdAt: string | null;
 };
 
-type PIOption = { id: string; piNo: string; supplierName: string; status?: string; paidAmountSen?: number };
+type PIOption = { id: string; piNo: string; supplierInvoiceNo: string; supplierName: string; status?: string; paidAmountSen?: number };
 
 type SourceLine = {
   purchaseInvoiceItemId?: string;
@@ -95,8 +96,9 @@ export default function PurchaseReturnsPage() {
   const confirmStock = async (r: PurchaseReturn) => {
     if (!(await confirm({ title: "Confirm purchase return", danger: true, confirmLabel: "Remove from stock", message: `Confirm ${r.returnNo} and REMOVE the returned goods from stock?\n\nThis reverses inventory (FIFO). The supplier Debit Note is the next step.` }))) return;
     const res = await fetch(`/api/purchase-returns/${r.id}/confirm`, { method: "POST" });
-    const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+    const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: { stockNote?: string } };
     if (!res.ok || !j.success) { window.alert(serverWords(j.error, res.status, "Confirm failed")); return; }
+    if (j.data?.stockNote) window.alert(j.data.stockNote);
     await reload();
   };
 
@@ -220,6 +222,7 @@ function NewPurchaseReturnDialog({ initialPiId, initialGrnId, onClose, onDone }:
       const opts = (raw ?? []).map((p) => ({
         id: String(p.id ?? ""),
         piNo: String(p.piNo ?? p.pi_no ?? ""),
+        supplierInvoiceNo: String(p.supplierInvoiceNo ?? p.supplier_invoice_no ?? "").trim(),
         supplierName: String(p.supplierName ?? p.supplier_name ?? ""),
         status: String(p.status ?? ""),
         paidAmountSen: Number(p.paidAmountSen ?? p.paid_amount_sen ?? 0),
@@ -245,6 +248,11 @@ function NewPurchaseReturnDialog({ initialPiId, initialGrnId, onClose, onDone }:
     setMaterials((rm ?? []).map((x) => ({ itemCode: String(x.itemCode ?? ""), description: String(x.description ?? "") })));
   };
 
+  // Typed text is looked for in the whole line, so both invoice numbers and the supplier find it.
+  const piOptions = useMemo(() => pis.map((p) => ({
+    value: p.id,
+    label: [p.piNo, p.supplierInvoiceNo && `Supplier inv. ${p.supplierInvoiceNo}`, p.supplierName, p.status && statusLabel("pi", p.status)].filter(Boolean).join(" · "),
+  })), [pis]);
   const selectedPi = useMemo(() => pis.find((p) => p.id === piId) ?? null, [pis, piId]);
 
   const loadLines = async (id: string) => {
@@ -378,10 +386,8 @@ function NewPurchaseReturnDialog({ initialPiId, initialGrnId, onClose, onDone }:
                 </>
               ) : (<>
               <label className="text-xs text-[#6B7280] flex flex-col gap-1 col-span-2">Purchase Invoice
-                <select value={piId} onChange={(e) => void loadLines(e.target.value)} className="border border-[#E2DDD8] rounded-lg px-2.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#6B5C32]">
-                  <option value="">— pick a PI —</option>
-                  {pis.map((p) => <option key={p.id} value={p.id}>{p.piNo} · {p.supplierName}{p.status ? ` · ${p.status}` : ""}</option>)}
-                </select>
+                <SearchableSelect value={piId} onChange={(id) => void loadLines(id)} options={piOptions} allowClear
+                  placeholder="Search by PI no., supplier invoice no. or supplier" emptyMessage="No invoice matches" />
               </label>
               {selectedPi && (selectedPi.paidAmountSen ?? 0) > 0 ? (
                 <div className="col-span-2 text-xs text-[#9C6F1E] bg-[#FAEFCB] border border-[#E8D597] rounded-lg px-3 py-2">

@@ -7108,7 +7108,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/grn/:id",
-   "audit": "route (before+after)",
+   "audit": "route (after only)",
    "deletesRows": {
     "tables": [
      "goods_in_transit",
@@ -7162,7 +7162,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/grn/:id",
-   "audit": "route (before+after)",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -13826,7 +13826,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/purchase-orders/:id",
-   "audit": "route (before+after)",
+   "audit": "route (after only)",
    "deletesRows": {
     "tables": [
      "purchase_order_items"
@@ -15316,7 +15316,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/sales-orders/:id",
-   "audit": "route (before+after)",
+   "audit": "route (after only)",
    "deletesRows": {
     "tables": [
      "fg_units",
@@ -15363,7 +15363,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/sales-orders/:id",
-   "audit": "route (before+after)",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -15575,6 +15575,50 @@
      "(dynamic)"
     ],
     "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   },
+   "reviewed": true
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/sales-orders/:id/specials",
+   "module": "sales-orders",
+   "file": "src/api/routes/sales-orders.ts",
+   "permissions": [
+    "sales-orders:update"
+   ],
+   "bodyKeys": [
+    "itemId",
+    "specials",
+    "unitPriceSen"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/sales-orders/:id",
+   "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [
+     "(dynamic)"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "normal",
+   "reason": "",
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   },
+   "bodyTypes": {
+    "itemId": "string",
+    "specials": "string[]",
+    "unitPriceSen": "number"
    },
    "reviewed": true
   },

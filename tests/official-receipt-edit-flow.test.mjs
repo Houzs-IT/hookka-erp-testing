@@ -9,11 +9,12 @@
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
-import { makeLedgerDb, mountAccounting, post, visible, balances, bankMatchedEditError } from "./_ledger-mock.mjs";
+import { makeLedgerDb, mountAccounting, post, movingClock, visible, balances, bankMatchedEditError } from "./_ledger-mock.mjs";
 
 const receipt = (lines, payTo = "310-0001") => ({ date: "2026-07-05", receivedFrom: "A buyer", description: "Scrap sale", payTo, lines });
 
-test("post → match → edit keeps the bank match → refused change → unmatch → edit → void → unvoid", async () => {
+test("post → match → edit keeps the bank match → refused change → unmatch → edit → void → unvoid", async (t) => {
+  movingClock(t);
   const db = makeLedgerDb();
   const app = mountAccounting(db);
 

@@ -24,6 +24,7 @@ import { jcMinutesTotal } from "../../lib/job-card-minutes";
 import { loadSoLinePriceIndex, priceForItem } from "../lib/do-value";
 import { computeFabricNext30ByCategory } from "../lib/fabric-usage";
 import { loadFabricFifo } from "../lib/fabric-fifo-data";
+import { sharedReads } from "../lib/shared-reads";
 import {
   readSnapshot,
   writeSnapshot,
@@ -72,6 +73,15 @@ const SHIPPED_DO_STATUSES = new Set([
 
 /** Capacity = average output over this many working days (owner 2026-11-12: two weeks). */
 const CAPACITY_WORKING_DAYS = 12;
+
+/** The job cards the capacity and backlog figures look at. A card finished before the
+ *  period and before the last weeks' working days is in none of them, and those are most
+ *  of the table. A finished card without a date still counts as open in a past month. */
+const CARDS_IN_USE_SQL = `(jc.completedDate IS NULL OR jc.completedDate >= ?
+              OR COALESCE(jc.status, '') NOT IN ('COMPLETED', 'TRANSFERRED'))`;
+/** Twelve working days back from yesterday, a holiday of weeks included. */
+const CARDS_BACK_DAYS = 45;
+
 const app = new Hono<Env>();
 
 // Every table the overview compute reads, here and in the helpers it calls.
@@ -191,7 +201,7 @@ app.get("/", async (c) => {
   // same version (it is not keyed by it, so a deploy that adds fields would
   // otherwise keep serving the old shape until a source table changed —
   // which is what hid #1538's month split on 2026-11-22).
-  const overviewV = "v32"; // v32 (2026-12-25): same shape, retires copies signed after the compute (BUG-2026-12-25-965); v31 (2026-11-22): backlogByDept[].byMonth + activeJobsByMonth; v30: capacityDays outsource/inHouse; v29: punched-in headcount
+  const overviewV = "v33"; // v33 (2026-12-31): fabric lists carry every fabric, not 25; v32 (2026-12-25): same shape, retires copies signed after the compute (BUG-2026-12-25-965); v31 (2026-11-22): backlogByDept[].byMonth + activeJobsByMonth; v30: capacityDays outsource/inHouse; v29: punched-in headcount
   if (period === "all") {
     const [snap, sig] = await Promise.all([
       readSnapshot(c.var.DB, orgId),
@@ -316,6 +326,9 @@ app.get("/", async (c) => {
       }
     }
 
+    const lately = fmtISO(new Date(new Date(today).getTime() - CARDS_BACK_DAYS * 24 * 60 * 60 * 1000));
+    const cardsFrom = monthScope && monthScope.start < lately ? monthScope.start : lately;
+
     // The two working-day windows (rolling 7 for Backlog, the Daily-Capacity
     // window) are built further down, right after the job cards load: a
     // Sunday / public holiday counts only when production happened on it
@@ -360,9 +373,9 @@ app.get("/", async (c) => {
              LEFT JOIN production_orders po ON po.id = jc.productionOrderId
              LEFT JOIN sales_orders so ON so.id = po.salesOrderId
              LEFT JOIN consignment_orders co ON co.id = po.consignmentOrderId
-            WHERE jc.orgId = ?`,
+            WHERE jc.orgId = ? AND ${CARDS_IN_USE_SQL}`,
         )
-        .bind(orgId)
+        .bind(orgId, cardsFrom)
         .all<{
           departmentCode: string | null;
           status: string;
@@ -1698,12 +1711,14 @@ app.get("/", async (c) => {
     // Category-correct Next-30 forecast (BOM, FAB_CUT jobs due ≤30d),
     // bucketed by the JC's PO category — so a bedframe fabric never
     // shows its demand under Sofa. Same engine as the Fab Cut page.
-    const fabNext30Cat = await computeFabricNext30ByCategory(db);
+    // Both fabric reads ask for the BOMs and the sofa pieces: asked once.
+    const fabDb = sharedReads(db);
+    const fabNext30Cat = await computeFabricNext30ByCategory(fabDb);
     // Used, cost and Past 30d all come from the Fabric Usage on the cut orders,
     // costed first-in-first-out against the latest stock take (owner 2026-11-06).
     // The RM_ISSUE ledger is not used: it only holds what a batch could supply.
     // A failure here leaves the fabric cards empty rather than the dashboard down.
-    const fabFifo = await loadFabricFifo(db, orgId, last30StartISO).catch((err) => {
+    const fabFifo = await loadFabricFifo(fabDb, orgId, last30StartISO).catch((err) => {
       console.error("[dashboard-overview] fabric FIFO failed", err);
       return { rows: [], past30: new Map<string, Map<string, number>>() };
     });
@@ -1762,8 +1777,9 @@ app.get("/", async (c) => {
         .sort(
           (a, b) =>
             b.meters - a.meters || b.next30Meters - a.next30Meters,
-        )
-        .slice(0, 25);
+        );
+      // Every fabric, not the top 25: the cards show 10 and "Show more"
+      // opens the rest (owner 2026-12-31).
     };
     // Metres cut per month, whatever period is selected: this is the trend.
     const fabMonthByCat = (cat: string) => {
@@ -2279,7 +2295,10 @@ export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: s
     `dashboard:revenue-split:${orgId}:${version}:${period}`,
     warmed ? 1800 : 60,
     () => closedMonthReport(c.var.DB, orgId, { report: "revenue-split", period, params: { version }, sourceTables: REVENUE_SPLIT_SOURCE_TABLES, todayYmd: todayISO }, compute),
-    warmed ? { ...opts, staleSeconds: 86_400 } : opts,
+    // A closed period is answered with the kept copy and checked behind the
+    // answer. The running quarter and year and "all" still wait: their old copy
+    // would be missing today's figures.
+    warmed || isClosedPeriod(period, todayISO) ? { ...opts, staleSeconds: 86_400 } : opts,
   );
 }
 

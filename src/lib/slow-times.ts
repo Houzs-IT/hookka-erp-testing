@@ -26,6 +26,22 @@ export type SlowPage = { name: string; waits: number; blank: number; /** of the 
 export type SlowPart = { key: string; label: string; fromMin: number; hours: string; opens: number; waits: number; lost: number; broken: number; pages: SlowPage[] };
 export type SlowTimes = { day: string; parts: SlowPart[] };
 
+/** One day's waits of over 3 seconds, next to the pages opened that day. */
+export type DayWaits = { day: string; waits: number; opens: number };
+
+// More than one page in twenty kept somebody waiting; a handful of waits on a quiet day is not a pattern.
+export const SLOW_WAITS_SHARE = 0.05;
+export const SLOW_WAITS_MIN = 20;
+
+/** The one test for the System Health banner and the IT Hub check "When is it slow". */
+export const tooManyWaits = (w: { waits: number; opens: number }): boolean => w.waits >= SLOW_WAITS_MIN && w.waits > w.opens * SLOW_WAITS_SHARE;
+
+export function dayWaits(t: SlowTimes | null): DayWaits | null {
+  if (!t) return null;
+  const total = (of: "waits" | "opens") => t.parts.reduce((n, p) => n + p[of], 0);
+  return { day: t.day, waits: total("waits"), opens: total("opens") };
+}
+
 const MYT_MS = 8 * 3_600_000;
 const DAY_MIN = 1440;
 const NOON_BREAK = 13 * 60;

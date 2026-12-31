@@ -23,6 +23,7 @@ import { invalidateCachePrefix } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import { uomFor } from "@/lib/doc-columns";
 import { editsByInvoice, monthRange, type SummaryLine } from "@/lib/invoice-price-summary";
+import { useNavGuard } from "@/lib/use-nav-guard";
 
 type Line = SummaryLine & {
   invoiceId: string;
@@ -194,6 +195,8 @@ export default function InvoicePriceSummary() {
   const [batchPrice, setBatchPrice] = useState<number | null>(null);
 
   const changed = useMemo(() => (lines ?? []).filter((l) => isDirty(l, draft)), [lines, draft]);
+  // Typed prices are only here: following an invoice link or Back asks first.
+  useNavGuard(changed.length > 0, `${changed.length} price change(s) are not saved. Leave without saving?`);
 
   const load = async (force = false) => {
     const range = mode === "month" ? monthRange(month) : { from, to };
@@ -279,8 +282,11 @@ export default function InvoicePriceSummary() {
     if (ok) toast.success(`${ok} invoice${ok === 1 ? "" : "s"} updated.`);
     if (failed.length) toast.error(`Not saved — ${failed.join("; ")}`);
     if (errors.length) toast.error(`${errors.length} line(s) not saved — see the red notes.`);
-    // Reload so every row shows what is now stored, then keep only the errors.
-    await load(true);
+    // Reload so every row shows what is now stored. A refused line keeps what
+    // was typed, beside its reason, so it can be saved again.
+    if (await load(true)) {
+      setDraft(Object.fromEntries(Object.keys(errs).map((id) => [id, draft[id]])));
+    }
     setLineErrors(errs);
   };
 

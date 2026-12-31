@@ -23,6 +23,8 @@ const SHARED = [
   "do-revive-draft", "do-pick-list", "do-all-returned", "cogs-integrity",
   // what a department finished per day
   "dept-count-light", "finished-orders-since",
+  // what the WIP list reads of a finished order behind negative stock
+  "wip-list-reads",
   // the lists of New stock production order, the change log of a day
   "stock-item-history", "audit-window",
   // one supplier delivery order number on two receipts
