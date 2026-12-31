@@ -8,21 +8,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { register } from "node:module";
+import { pathToFileURL } from "node:url";
 
 const SRC = readFileSync("src/api/routes/fe-rum.ts", "utf8");
 
-// The module isn't import-friendly in isolation (it builds a Hono app against
-// Env), so exercise the same matching contract the source declares. Extract
-// the pattern list from the source so the test can't drift from it.
-function extractPatterns(src) {
-  const block = src.slice(
-    src.indexOf("const BENIGN_FE_ERROR_PATTERNS = ["),
-    src.indexOf("];", src.indexOf("const BENIGN_FE_ERROR_PATTERNS = [")) + 2,
-  );
-  return [...block.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+try {
+  register("tsx/esm", pathToFileURL("./"));
+} catch {
+  // The test runner already loads tsx.
 }
-const patterns = extractPatterns(SRC);
-const isBenign = (msg) => patterns.some((p) => msg.toLowerCase().includes(p));
+const { isBenignFeError } = await import("../src/api/routes/fe-rum.ts");
+const isBenign = (msg, stack = "") => isBenignFeError(msg, stack);
 
 test("the three documented camera messages are dropped", () => {
   assert.ok(isBenign("The associated Track is in an invalid state"));
@@ -32,6 +29,18 @@ test("the three documented camera messages are dropped", () => {
 
 test("a script that a phone's own in-app browser adds to the page is dropped", () => {
   assert.ok(isBenign("Uncaught ReferenceError: WebViewJavascriptBridge is not defined"));
+});
+
+test("the browser's resize note is dropped", () => {
+  assert.ok(isBenign("ResizeObserver loop completed with undelivered notifications."));
+  assert.ok(isBenign("ResizeObserver loop limit exceeded"));
+});
+
+test("an outside message with one of our files in its stack is still counted", () => {
+  const ours = "ReferenceError: x | at f (https://erp.example.test/assets/index-abc123.js:1:2)";
+  assert.ok(!isBenign("WebViewJavascriptBridge is not defined", ours));
+  assert.ok(!isBenign("ResizeObserver loop limit exceeded", ours));
+  assert.ok(isBenign("WebViewJavascriptBridge is not defined", "ReferenceError: x | at <anonymous>:1:1"));
 });
 
 test("matching is case-insensitive and substring — real payloads vary in casing/suffix", () => {
@@ -56,7 +65,7 @@ test("the filter is applied before the write, and only to errors", () => {
     SRC.indexOf('if (ev.kind === "error")'),
     SRC.indexOf('} else if (ev.kind === "perf")'),
   );
-  assert.match(errBranch, /if \(isBenignFeError\(String\(e\.msg[^)]*\)\)\) continue;/);
+  assert.match(errBranch, /if \(isBenignFeError\(.*\)\) continue;/);
   assert.ok(
     errBranch.indexOf("isBenignFeError") < errBranch.indexOf("writeDataPoint"),
     "the drop check must run before the AE write",
