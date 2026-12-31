@@ -17,6 +17,7 @@ import {
   Reply, ReplyAll, RotateCw, Star, Tag, Trash2, Undo2, X, Download, CircleAlert,
 } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { useUsersList } from "@/lib/use-users-list";
 import { refreshMailWaiting } from "@/lib/mail-waiting";
 import { BTN, BottomBar, C, Column, CommsScreen, CommsSheet, GhostButton, InfoNote, NUM, PageBar, PrimaryButton, Skeletons, Spinner, StateCard, useToast } from "../comms-kit";
 import { ConfirmDialog, MediaViewer, type ConfirmSpec, type ViewerItem } from "../comms-overlay";
@@ -39,7 +40,7 @@ export function MailThread({ id, onBack, onReply, showBack = true }: { id: strin
   const ctx = useMailCtx();
   const url = `/api/mail-center/threads/${encodeURIComponent(id)}`;
   const q = useCachedJson<ThreadDetail>(url, 30);
-  const usersQ = useCachedJson<UsersEnvelope>(ctx.canUpdate ? "/api/users" : null, 300);
+  const usersQ = useUsersList<UsersEnvelope>(ctx.canUpdate, 300);
   const [toast, showToast] = useToast();
   useEffect(() => {
     const m = takeFlash();
