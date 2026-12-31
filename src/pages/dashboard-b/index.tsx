@@ -11,7 +11,7 @@
 import { usePermissions } from "@/lib/use-permission";
 import { CAT, NEUTRAL, STATUS } from "@/lib/chart-standard";
 import { lazy, Suspense, useMemo, useState } from "react";
-import { categoryDays } from "@/pages/dashboards/dashboard-widgets-lib";
+import { categoryDays, FABRIC_ROWS_SHOWN } from "@/pages/dashboards/dashboard-widgets-lib";
 import {
   backlogMonthKeys,
   deptMonthSegments,
@@ -745,6 +745,8 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
       else n.add(k);
       return n;
     });
+  // Which fabric cards show every fabric, not the first 10 (owner 2026-12-31).
+  const [fabAll, setFabAll] = useState<{ BEDFRAME?: boolean; SOFA?: boolean }>({});
   const [fabMode, setFabMode] = useState<"prev" | "next">("prev");
   const [fabGran, setFabGran] = useState<"month" | "quarter">("month");
   // Sofa / Bedframe + delivery-month toggles live in a page-wide store:
@@ -1152,11 +1154,9 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
             ? (blk?.list ?? [])
                 .filter((f) => f.next30Meters > 0)
                 .sort((a, b) => b.next30Meters - a.next30Meters)
-                .slice(0, 10)
             : (blk?.list ?? [])
                 .filter((f) => f.meters > 0)
-                .sort((a, b) => b.meters - a.meters)
-                .slice(0, 10);
+                .sort((a, b) => b.meters - a.meters);
         return { cat, trend, mMax, fabRows };
       }),
     [ov.fabric, fabGran, fabMode],
@@ -2677,7 +2677,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                         </tr>
                       </thead>
                       <tbody>
-                        {fabRows.map((f) => (
+                        {(fabAll[cat] ? fabRows : fabRows.slice(0, FABRIC_ROWS_SHOWN)).map((f) => (
                           <tr
                             key={f.fabCode}
                             className="border-b border-[#F7F4EF]"
@@ -2710,8 +2710,35 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                           </tr>
                         ))}
                       </tbody>
+                      {fabAll[cat] && (
+                        <tfoot>
+                          <tr className="font-semibold text-[#1F1D1B]">
+                            <td className="py-1.5">Total · {fabRows.length} fabrics</td>
+                            <td className="py-1.5 text-right tabular-nums">
+                              {Math.round(fabRows.reduce((a, f) => a + (fabMode === "next" ? f.next30Meters : f.meters), 0)).toLocaleString()} m
+                            </td>
+                            <td className="py-1.5 text-right tabular-nums">
+                              {Math.round(fabRows.reduce((a, f) => a + f.past30Meters, 0)).toLocaleString()} m
+                            </td>
+                            <td />
+                            <td className="py-1.5 text-right tabular-nums">
+                              {rm(fabRows.reduce((a, f) => a + (f.costSen ?? 0), 0))}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      )}
                     </table>
                     </div>
+                  )}
+                  {fabRows.length > FABRIC_ROWS_SHOWN && (
+                    <button
+                      type="button"
+                      aria-expanded={!!fabAll[cat]}
+                      onClick={() => setFabAll((v) => ({ ...v, [cat]: !v[cat] }))}
+                      className="mt-2 w-full rounded-md bg-[#F5F2ED] py-1.5 text-xs font-medium text-[#5A5550] transition-colors hover:bg-[#EAE5DC]"
+                    >
+                      {fabAll[cat] ? "Show fewer" : `Show more · all ${fabRows.length} fabrics`}
+                    </button>
                   )}
                   <div className="mt-3 border-t border-[#F0ECE6] pt-2 space-y-1">
                     <p className="text-[11px] font-semibold text-[#5A5550] mb-1">
