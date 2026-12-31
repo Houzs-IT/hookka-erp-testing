@@ -50,7 +50,7 @@ export const SCREENS: ScreenEntry[] = [
       { label: "View History", kind: "button", does: "Maintenance view: opens the effective-dated history of the master maintenance config (GET /api/maintenance-config/history)." },
       { label: "Add", kind: "button", does: "Maintenance view, in edit mode: adds a new option (with an RM surcharge on priced lists) to the current list. Bedframe Sizes shows \"Add size\" instead. Saved only with Save." },
       { label: "Remove", kind: "row-action", does: "Maintenance view, in edit mode: removes that option from the list (saved only with Save)." },
-      { label: "Save", kind: "button", does: "Maintenance view: asks for an effective date and posts the whole config to POST /api/maintenance-config/changes.", permission: "users:update", sideEffects: "Changes options and surcharges used by BOM, Sales Orders and Production from the effective date." },
+      { label: "Save", kind: "button", does: "Maintenance view: asks for an effective date and posts the whole config to POST /api/maintenance-config/changes.", permission: "users:update", sideEffects: "Changes the options used by BOM, Sales Orders and Production. Surcharges here are the company's reference: every existing customer keeps the surcharges it has, changed on the Customers page under its own prices." },
       { label: "Change fabric price tier", kind: "row-action", does: "Maintenance view, Fabrics list: changes a fabric's price tier (PUT /api/fabric-tracking/:id).", permission: "fabric-tracking:update", sideEffects: "Changes which bedframe price (Price 1 or Price 2) that fabric uses." },
     ],
     detail: "full",

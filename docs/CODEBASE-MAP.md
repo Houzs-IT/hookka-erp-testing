@@ -1165,7 +1165,7 @@ that proves those locks can actually go red.
 - SUPPLIER PO MAIL (HK-0113) is a Mail Center compose, not an outbox notice: PO detail "Email to Supplier" builds the PO PDF (`generatePurchaseOrderPdf(..., { returnDoc: true })`), pre-fills `ComposeDialog` through its `prefill` prop (`src/lib/po-email-draft.ts`) and passes `stayOnSent`; after the send it calls `POST /api/purchase-orders/:id/mark-emailed` to stamp `lastEmailedAt`. DRAFT -> SUBMITTED no longer emails the supplier. `tests/po-email-draft.test.mjs`.
 
 **Gotchas**
-- customer-maintenance.ts is a SNAPSHOT mirror: copies EVERY master maintenance_config_history snapshot per customer and REFUSES to write if the master config is corrupt — don't bypass that guard or write per-customer config directly.
+- customer-maintenance.ts gives a customer the company options it has no price for and never replaces one; own-option-prices.ts does the same for every customer before a company option price changes. Refuses when the company list is corrupt: don't bypass that.
 - RBAC is a hard gate: users.ts uses `requireSuperAdmin(c)` on all 7 account mutations — rejects any role != SUPER_ADMIN even with *:*; Users.tsx hides Disable/Reset/Delete/invite unless SUPER_ADMIN. ADMIN deliberately cannot manage accounts.
 - Two separate auth systems: auth.ts/auth-oauth/auth-totp (office users) vs worker-auth.ts (factory workers) — NOT interchangeable; worker-auth has a 'default-protect' invariant with its own test.
 - camelCase/snake_case: read paths dual-key (r.effectiveFrom ?? r.effective_from ?? r.effectivefrom); any new camelCase WRITE column needs a `column-rename-map.json` entry or it 400s. Prefer snake_case.

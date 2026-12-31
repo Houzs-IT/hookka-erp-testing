@@ -1414,7 +1414,7 @@ function MaintenanceView() {
           see the change without a round-trip through the history fetch. */}
       <div className="flex items-center justify-between">
         <p className="text-xs text-[#6B7280]">
-          The lists of options for products. Used by BOM, Sales Orders and Production.
+          The lists of options for products. Used by BOM, Sales Orders and Production. Prices here are for reference: changing one does not change what existing customers pay (Customers → own prices).
         </p>
         <div className="flex items-center gap-2">
           <button

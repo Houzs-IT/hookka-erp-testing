@@ -26,7 +26,7 @@ import type { Env } from "../../worker";
 import { requirePermission } from "../../lib/rbac";
 import { getOrgId } from "../../lib/tenant";
 import { calculateUnitPrice, calculateLineTotalWithDiscount } from "../../../lib/pricing";
-import { loadSpecialsConfig, loadHeightsConfig } from "../../lib/specials-config";
+import { specialsByCustomer, loadHeightsConfig } from "../../lib/specials-config";
 import { resolveHeightPriceSen } from "../../../lib/height-surcharge";
 import {
   resolveSpecialOrderPriceSen,
@@ -95,11 +95,6 @@ app.post("/refresh-so-surcharges", async (c) => {
   if ("error" in scope) return c.json({ success: false, error: scope.error }, 400);
   const db = c.var.DB;
   const orgId = getOrgId(c);
-
-  const [specials, heights] = await Promise.all([
-    loadSpecialsConfig(db),
-    loadHeightsConfig(db),
-  ]);
 
   const soRes = await db
     .prepare(
@@ -205,11 +200,19 @@ app.post("/refresh-so-surcharges", async (c) => {
     soId: string;
   }> = [];
 
+  // The customer's own prices, as on a new order.
+  const specialsOf = specialsByCustomer(db);
+  const heightsRead = new Map<string, ReturnType<typeof loadHeightsConfig>>();
+  const heightsOf = (id: string) => {
+    if (!heightsRead.has(id)) heightsRead.set(id, loadHeightsConfig(db, id || null));
+    return heightsRead.get(id)!;
+  };
   for (const raw of itemsRes.results ?? []) {
     const it = raw as Record<string, number | string | null>;
     const soId = String(it.salesOrderId ?? "");
     const so = soById.get(soId);
     if (!so) continue;
+    const [specials, heights] = await Promise.all([specialsOf(so.customerId), heightsOf(so.customerId ?? "")]);
 
     // undefined = "derive it" — see the header note.
     const divan = resolveHeightPriceSen(
