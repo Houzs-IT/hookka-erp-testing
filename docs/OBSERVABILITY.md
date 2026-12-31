@@ -25,6 +25,7 @@ This document describes the observability surface added in Phase 6 (P6.1 → P6.
 
 - Worker side: `wrangler.toml [vars] SENTRY_DSN` is set, and `src/api/worker.ts:1873` calls `reportWorkerError(err, c.env.SENTRY_DSN, …)` from the global `onError` (via `src/api/lib/monitoring.ts`). It never sends: the import uses a variable, so toucan-js is not bundled, and the code calls the package's default export, which is not a class. Worker errors are in the `[worker]` console logs.
 - Client side: off. `src/lib/monitoring.ts` loads `@sentry/react` only when the build has `VITE_SENTRY_DSN`, and `deploy.yml` does not set it. It was set until 2026-12-25, but the SDK never loaded (BUG-2026-12-25-921). Browser errors go to `/api/fe-rum/event`. Setting the variable starts sending them to Sentry too.
+- Why a page froze for over 1 s (Chrome and Edge only, `long-animation-frame`): `src/lib/freeze-cause.ts` sends our build file, function, position and what started it, with no person and with ids masked. Stored as `fe_freeze` rows, read by `GET /api/admin/health/fe-perf` (`freezes`), shown under the Front-End perf table. A React click or redraw names the React file, not our function (measured 2027-01-01 in headless Chromium). Build files are minified with no source maps: to read a position, build the same commit with `build.sourcemap`.
 - The DSN lives in plaintext deliberately — a Sentry DSN grants event submission only.
 
 ## P6.1 — `traceparent`
