@@ -15,7 +15,7 @@ import { formatCurrency, todayYmdMY } from "@/lib/utils";
 import { calculateUnitPrice, calculateLineTotal } from "@/lib/pricing";
 import { bedframeTierPriceSen, fabricTierForCategory, matchSeatTierSen } from "@/lib/so-base-price";
 import { mergeVariantsConfig } from "@/lib/variants-config-merge";
-import { distributeComboUnitPrices } from "@/api/lib/sofa-combo";
+import { comboRulePriority, distributeComboUnitPrices } from "@/api/lib/sofa-combo";
 import {
   hasMixedSofaBedframe,
   SO_MIXED_CATEGORY_ERROR,
@@ -325,39 +325,27 @@ function CreateSalesOrderPage() {
     pricesByHeight: Record<string, number>;
     customerId: string | null;
     effectiveFrom: string;
+    fromCompany?: boolean;
   };
   const [sofaCombos, setSofaCombos] = useState<SofaComboRule[]>([]);
   useEffect(() => {
     let cancelled = false;
-    const loads: Promise<SofaComboRule[]>[] = [];
-    // Company-wide rules — always relevant.
-    loads.push(
-      fetch("/api/sofa-combos?customerId=null")
-        .then((r) => r.json())
-        .then((raw) => {
-          const j = raw as { success?: boolean; data?: SofaComboRule[] };
-          return j?.success ? (j.data ?? []) : [];
-        })
-        .catch(() => []),
-    );
-    // Customer-scoped rules when a customer is selected.
-    if (customerId) {
-      loads.push(
-        fetch(`/api/sofa-combos?customerId=${encodeURIComponent(customerId)}`)
-          .then((r) => r.json())
-          .then((raw) => {
-          const j = raw as { success?: boolean; data?: SofaComboRule[] };
-          return j?.success ? (j.data ?? []) : [];
-        })
-          .catch(() => []),
-      );
-    }
-    Promise.all(loads).then((batches) => {
-      if (cancelled) return;
-      const merged: SofaComboRule[] = [];
-      for (const arr of batches) merged.push(...arr);
-      setSofaCombos(merged);
-    });
+    // The server decides which rules may price this customer's order: with combo
+    // prices of its own, the company-wide ones are left out.
+    fetch(
+      customerId
+        ? `/api/sofa-combos?customerId=${encodeURIComponent(customerId)}&forOrder=true`
+        : "/api/sofa-combos?customerId=null",
+    )
+      .then((r) => r.json())
+      .then((raw) => {
+        const j = raw as { success?: boolean; data?: SofaComboRule[] };
+        return j?.success ? (j.data ?? []) : [];
+      })
+      .catch(() => [])
+      .then((loaded) => {
+        if (!cancelled) setSofaCombos(loaded);
+      });
     return () => {
       cancelled = true;
     };
@@ -1733,15 +1721,8 @@ function CreateSalesOrderPage() {
       // can't be fully filled by this group are dropped. Extras (lines
       // outside the matched subset) keep their per-piece master price.
       // Priority: (customer + tier) > (customer + ANY) > (company + tier) > (company + ANY).
-      const priorityOf = (r: SofaComboRule): number => {
-        const isCustomer = r.customerId === customerId && customerId !== "";
-        const tierMatch = r.fabricTier === groupTier;
-        if (isCustomer && tierMatch) return 4;
-        if (isCustomer && r.fabricTier === "ANY") return 3;
-        if (!r.customerId && tierMatch) return 2;
-        if (!r.customerId && r.fabricTier === "ANY") return 1;
-        return 0;
-      };
+      const priorityOf = (r: SofaComboRule): number =>
+        comboRulePriority(r, customerId, groupTier);
       // A group can hold MULTIPLE complete sets (a customer ordering two
       // identical sofa combos). findComboSubset consumes one set per call, so
       // re-match on the REMAINING lines until none is left — otherwise the

@@ -1,6 +1,8 @@
 ## 🔵 customer prices never follow the product price (owner 2026-12-31, Houzs-IT/hookka-erp-testing#2222)
 
-- [ ] Changing a product price, in any way, moves no customer's price; customer prices change on the customer side.
-- [ ] Assign SKU stores the price of that day as the customer's own.
+- [x] Changing a product price, in any way, moves no customer's price; customer prices change on the customer side.
+- [x] Assign SKU stores the price of that day as the customer's own.
 - [x] Owner gets the list of customer products whose price had already moved, to correct on the customer side.
-- [ ] Owner decides: company-wide sofa combo prices also reach customers without a combo rule of their own (not changed).
+- [x] Owner decided: sofa combo prices work the same way (next point).
+- [ ] Changing, adding or removing a company-wide sofa combo price moves no existing customer's set price; it is changed on the customer side.
+- [ ] Owner is told what an order does with a product not assigned to the customer (it uses the product price).

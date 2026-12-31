@@ -59,12 +59,12 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `CustomersPage` | `src/pages/customers.tsx:3562` | List/KPI/columns/CRUD/context menu (default export) |
+| `CustomersPage` | `src/pages/customers.tsx:3582` | List/KPI/columns/CRUD/context menu (default export) |
 | `CustomerProductsPanel` | `src/pages/customers.tsx:205` | Per-customer pricing (mirrors Products bulk-edit) |
 | `CustomerMaintenancePanel` | `src/pages/customers.tsx:1700` | Per-customer config snapshot tabs |
 | `CustomerSofaCombosPanel` | `src/pages/customers.tsx:2474` | Per-customer combo pricing (config editor) |
-| `CustomerPriceHistoryDialog` | `src/pages/customers.tsx:2828` | Price-history viewer |
-| `AssignSkuModal` | `src/pages/customers.tsx:3361` | SKU assignment modal |
+| `CustomerPriceHistoryDialog` | `src/pages/customers.tsx:2856` | Price-history viewer |
+| `AssignSkuModal` | `src/pages/customers.tsx:3389` | SKU assignment modal |
 | `UsersPage` | `src/pages/settings/Users.tsx:243` | Users/Org/Mailbox tab shell |
 | `validateDebtorCode` | `src/api/routes/customers.ts:101` | Debtor-code validation on create/edit |
 | `rowToCustomer` | `src/api/routes/customers.ts:302` | Dual-key row → customer, buckets hubs. Also: GET list / `:id` net unapplied receipt advances off `outstandingSen` (`withNetOutstanding`, matches Debtor Aging "By debtor"). |

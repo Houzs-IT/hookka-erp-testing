@@ -32,6 +32,7 @@ import {
 } from "../lib/customer-scope";
 import { todayYmdMY } from "../../lib/utils";
 import { emitAudit } from "../lib/audit";
+import { isFromCompany, keepCustomerComboPrices, ownComboCustomers } from "../lib/own-combo-prices";
 
 const app = new Hono<Env>();
 
@@ -137,6 +138,12 @@ app.get("/", async (c) => {
   // ACTUALLY apply to them, instead of nothing or everything.
   const includeApplicableMaster =
     c.req.query("includeApplicableMaster") === "true";
+  // Every rule a new order of this customer is priced with (the order screen).
+  const forOrder = c.req.query("forOrder") === "true";
+  // A customer with combo prices of its own is not touched by the company's.
+  const companyApplies =
+    !!customerId && (includeApplicableMaster || forOrder) &&
+    !(await ownComboCustomers(c.var.DB, customerId)).has(customerId);
 
   const where: string[] = [];
   const binds: unknown[] = [];
@@ -148,7 +155,10 @@ app.get("/", async (c) => {
   if (customerId) {
     if (customerId === "null" || customerId === "NULL") {
       where.push("scr.customerId IS NULL");
-    } else if (includeApplicableMaster) {
+    } else if (forOrder && companyApplies) {
+      where.push("(scr.customerId = ? OR scr.customerId IS NULL)");
+      binds.push(customerId);
+    } else if (includeApplicableMaster && companyApplies) {
       // OR clause: customer-specific rows OR company-wide rows whose
       // baseModel is in the customer's assigned product baseModels.
       // Compute the assigned baseModels first.
@@ -215,6 +225,7 @@ app.get("/", async (c) => {
     pricesByHeight: parseJson<Record<string, number>>(r.pricesByHeight, {}),
     customerId: r.customerId,
     customerName: r.customerName,
+    fromCompany: isFromCompany(r),
     effectiveFrom: r.effectiveFrom,
     notes: r.notes ?? "",
     createdAt: r.createdAt,
@@ -304,7 +315,7 @@ app.post("/", async (c) => {
     // silently stacked them (BUG-2026-11-30-638). A different date is a new
     // effective-dated version and stays allowed.
     const dupSql =
-      `SELECT id FROM sofa_combo_rules
+      `SELECT * FROM sofa_combo_rules
         WHERE baseModel = ? AND componentSizes = ? AND fabricTier = ?
           AND effectiveFrom = ? AND ` +
       (customerId ? "customerId = ?" : "customerId IS NULL");
@@ -312,8 +323,9 @@ app.post("/", async (c) => {
     if (customerId) dupBinds.push(customerId);
     const dup = await c.var.DB.prepare(dupSql)
       .bind(...dupBinds)
-      .first<{ id: string }>();
-    if (dup) {
+      .all<SofaComboRuleRow>();
+    // A price kept from the company list gives way to one set for the customer.
+    if ((dup.results ?? []).some((r) => !isFromCompany(r))) {
       return c.json(
         {
           success: false,
@@ -326,6 +338,10 @@ app.post("/", async (c) => {
         409,
       );
     }
+
+    // The company price is only a reference: what every customer pays today
+    // becomes the customer's own before it changes.
+    if (!customerId) await keepCustomerComboPrices(c.var.DB);
 
     const id = genId();
     const pricesJson = JSON.stringify(body.pricesByHeight);
@@ -403,11 +419,9 @@ app.post("/", async (c) => {
 // independently of the master. Mirrors the Customer Products / Customer
 // Maintenance copy-from-master pattern Wei Siang asked for.
 //
-// Skips rules that already have a customer-scoped duplicate (same
-// baseModel + componentSizes + fabricTier already exists for this
-// customer) — re-running the action is idempotent. Each new copy
-// inherits the source's pricesByHeight + notes verbatim, with
-// effectiveFrom defaulted to today (or whatever the caller passed).
+// Only combos this customer has no price for yet are added: a price the
+// customer already has (its own, or kept from the company list) never moves.
+// Re-running is safe. Dated versions keep the company's own dates.
 // ---------------------------------------------------------------------------
 app.post("/copy-from-master", async (c) => {
   const denied = await requirePermission(c, "sofa-combos", "create");
@@ -431,15 +445,7 @@ app.post("/copy-from-master", async (c) => {
       );
     }
 
-    // Mirror EVERY master combo row (full effective-dated history) into
-    // the customer scope. Previously only the newest row per (baseModel,
-    // componentSizes, fabricTier) was copied — that hid the master's
-    // pricing timeline from the customer-side history dialog. Wei Siang
-    // explicitly asked for parity with the SKU price-history flow.
-    //
-    // Idempotency: dedup by (baseModel, componentSizes, fabricTier,
-    // effectiveFrom). Re-running this on a customer with partial mirror
-    // backfills only the missing rows.
+    const kept = await keepCustomerComboPrices(c.var.DB, customerId);
     const masterRes = await c.var.DB.prepare(
       `SELECT id, baseModel, componentSizes, fabricTier, pricesByHeight,
               effectiveFrom, notes
@@ -458,11 +464,9 @@ app.post("/copy-from-master", async (c) => {
     }>();
     const masterRows = masterRes.results ?? [];
 
-    // Existing customer-scoped rules — keyed by (baseModel,
-    // componentSizes, fabricTier, effectiveFrom) so historical mirrored
-    // rows aren't overwritten on re-run.
+    // Combos the customer has any price for already.
     const existingRes = await c.var.DB.prepare(
-      `SELECT baseModel, componentSizes, fabricTier, effectiveFrom
+      `SELECT baseModel, componentSizes, fabricTier
          FROM sofa_combo_rules
         WHERE customerId = ?`,
     )
@@ -471,20 +475,19 @@ app.post("/copy-from-master", async (c) => {
         baseModel: string;
         componentSizes: string;
         fabricTier: string;
-        effectiveFrom: string;
       }>();
     const existingKeys = new Set(
       (existingRes.results ?? []).map(
         (r) =>
-          `${r.baseModel}|${r.componentSizes}|${r.fabricTier}|${r.effectiveFrom}`,
+          `${r.baseModel}|${r.componentSizes}|${r.fabricTier}`,
       ),
     );
 
     const inserts: D1PreparedStatement[] = [];
-    let copied = 0;
+    let copied = kept;
     let skipped = 0;
     for (const r of masterRows) {
-      const k = `${r.baseModel}|${r.componentSizes}|${r.fabricTier}|${r.effectiveFrom}`;
+      const k = `${r.baseModel}|${r.componentSizes}|${r.fabricTier}`;
       if (existingKeys.has(k)) {
         skipped++;
         continue;
@@ -631,6 +634,9 @@ app.put("/:id", async (c) => {
     const pricesJson = JSON.stringify(body.pricesByHeight);
     const notes = body.notes !== undefined ? (body.notes ? String(body.notes) : null) : undefined;
 
+    // Changed, or turned into / out of a company-wide rule: customers keep theirs.
+    if (!existing.customerId || !customerId) await keepCustomerComboPrices(c.var.DB);
+
     await c.var.DB
       .prepare(
         `UPDATE sofa_combo_rules
@@ -641,6 +647,7 @@ app.put("/:id", async (c) => {
                 customerId = ?,
                 effectiveFrom = ?
                 ${notes !== undefined ? ", notes = ?" : ""}
+                ${isFromCompany(existing) ? ", from_company = 0" : ""}
           WHERE id = ?`,
       )
       .bind(
@@ -704,6 +711,7 @@ app.delete("/:id", async (c) => {
   if (!existing) {
     return c.json({ success: false, error: "Combo rule not found" }, 404);
   }
+  if (!existing.customerId) await keepCustomerComboPrices(c.var.DB);
   await c.var.DB.prepare("DELETE FROM sofa_combo_rules WHERE id = ?")
     .bind(id)
     .run();
