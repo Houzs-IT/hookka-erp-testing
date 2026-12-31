@@ -106,7 +106,7 @@ Money is integer sen; many product columns are legacy camelCase.
 | `CustomerAssignmentsSection` | `src/pages/products/customer-assignments.tsx:35` | Per-customer SKU assignment (expand row) |
 | `ProductionConfig` / `CategoryBadge` | `src/pages/products/index.tsx:436 / 415` | Per-dept config display helpers |
 | `ProductCatalog` | `src/pages/products/catalog.tsx:138` | Model-based photo grid (inline catalog view) |
-| `rowToProduct` | `src/api/routes/products.ts:166` | Re-nests children + parses JSON columns on read |
+| `rowToProduct` | `src/api/routes/products.ts:174` | Re-nests children + parses JSON columns on read |
 | `app.post("/")` / `app.put("/:id")` | `src/api/routes/products.ts:751 / 1109` | Product create / edit (full-replace children) |
 | `app.post("/bulk-import")` | `src/api/routes/products.ts:889` | Batch create/update by `code`, one D1 transaction, blank-safe merge |
 | `resolveProductPriceAsOf` | `src/api/routes/products.ts:1407` | Master price effective-dated resolver |

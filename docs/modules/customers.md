@@ -70,9 +70,9 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 | `rowToCustomer` | `src/api/routes/customers.ts:302` | Dual-key row → customer, buckets hubs. Also: GET list / `:id` net unapplied receipt advances off `outstandingSen` (`withNetOutstanding`, matches Debtor Aging "By debtor"). |
 | `app.post("/")` / `app.put("/:id")` | `src/api/routes/customers.ts:435 / 610` | Customer create / edit (+ column self-apply) |
 | `resolvePrices` | `src/api/routes/customer-products.ts:100` | Merge master + per-customer prices |
-| `app.post("/copy-from-master")` | `src/api/routes/customer-products.ts:1010` | Add ACTIVE own-org products the customer lacks (+ master history for those only; existing untouched) |
-| `app.post("/bulk-assign")` | `src/api/routes/customer-products.ts:928` | Bulk-assign SKUs to a customer |
-| `resolveCustomerPriceAsOf` | `src/api/routes/customer-products.ts:1178` | Effective-dated price lookup |
+| `app.post("/copy-from-master")` | `src/api/routes/customer-products.ts:1029` | Add ACTIVE own-org products the customer lacks (+ master history for those only; existing untouched) |
+| `app.post("/bulk-assign")` | `src/api/routes/customer-products.ts:944` | Bulk-assign SKUs to a customer |
+| `resolveCustomerPriceAsOf` | `src/api/routes/customer-products.ts:1151` | Effective-dated price lookup |
 | `app.post("/:customerId/copy-from-master")` | `src/api/routes/customer-maintenance.ts:30` | Copy `kv_config` master blob + mirror `maintenance_config_history` (corrupt-guard) |
 | `requireSuperAdmin`-gated mutations | `src/api/routes/users.ts:172/280/423/739/817` | backfill-org / create / edit / delete / reset-password (also `:873` reset-2fa, `:1136` invite, `:1347` resend, `:1402` invite-delete) |
 | Pending-invitation list, two shapes | `src/api/routes/users.ts` `GET /invites` | `users:read` sees who is invited, as what, and until when. The invitation LINK is the credential — on its own it creates the account with that role — so it is returned only to a caller who clears the same Super-Admin bar as re-sending (2026-12-25, `docs/bugs/BUG-2026-12-25-091435.md`). |
