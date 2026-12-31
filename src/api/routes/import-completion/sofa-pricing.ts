@@ -8,6 +8,9 @@ import {
 } from "../../../lib/pricing";
 import { PRICE_BASELINE_DATE, type BaselineCandidate, MODEL_MAP_HOUZS, priceFor, HEIGHTS_TO_FILL, SOFA_TARGET_BASES, type SoiRow, type SoRow } from "./_shared";
 import { todayYmdMY } from "../../../lib/utils";
+import { isFromCompany, ownComboCustomers } from "../../lib/own-combo-prices";
+import { comboRulePriority, type SofaTier } from "../../lib/sofa-combo";
+import { freezeCustomerPrices } from "../../lib/freeze-customer-prices";
 
 
 // A row's effectiveFrom alone does not identify the winner: a same-day
@@ -236,6 +239,9 @@ app.post("/derive-historical-price-baselines", async (c) => {
       sample,
     });
   }
+
+  // Customers keep the price they have; the product price is only a reference.
+  await freezeCustomerPrices(db, candidates.flatMap((x) => (x.scope === "master" ? [x.productId] : [])));
 
   let inserted = 0;
   const errors: Array<{ key: string; message: string }> = [];
@@ -470,6 +476,9 @@ app.post("/queen-price-correction-rm5", async (c) => {
     });
   }
 
+  // Customers keep the price they have; the product price is only a reference.
+  await freezeCustomerPrices(db, masterRows.map((r) => r.productId));
+
   // 5. Apply. Batched to keep round-trip count down.
   const masterStmts = masterRows.map((r) =>
     db
@@ -592,6 +601,10 @@ app.post("/apply-houzs-sofa-pricesheet", async (c) => {
   //   - if scope includes master: upsert product_prices @ 4/01
   //   - if scope includes houzs:  upsert customer_product_prices @ 4/01
   //     (lookup customer_products row by (customerId='cust-1', productId))
+  if (scope === "master" || scope === "both") {
+    // Customers keep the price they have; the product price is only a reference.
+    await freezeCustomerPrices(db, plans.filter((p) => !p.skipped).map((p) => p.id));
+  }
   let masterRowsWritten = 0, houzsRowsWritten = 0, houzsSkipped = 0;
   for (const plan of plans) {
     if (plan.skipped) continue;
@@ -1077,11 +1090,12 @@ app.post("/recompute-so-sofa-prices", async (c) => {
     pricesByHeight: Record<string, number>;
     customerId: string | null;
     effectiveFrom: string;
+    fromCompany: boolean;
   };
+  const ownCombos = await ownComboCustomers(db);
   const comboRes = await db
     .prepare(
-      `SELECT baseModel, componentSizes, fabricTier, pricesByHeight,
-              customerId, effectiveFrom
+      `SELECT *
          FROM sofa_combo_rules
         WHERE effectiveFrom <= ?`,
     )
@@ -1093,7 +1107,7 @@ app.post("/recompute-so-sofa-prices", async (c) => {
     }>();
   const comboRules: ComboRule[] = (comboRes.results ?? []).map((r) => ({
     baseModel: r.baseModel, fabricTier: r.fabricTier,
-    customerId: r.customerId, effectiveFrom: r.effectiveFrom,
+    customerId: r.customerId, effectiveFrom: r.effectiveFrom, fromCompany: isFromCompany(r),
     componentSizes: (() => { try { return JSON.parse(r.componentSizes); } catch { return []; } })(),
     pricesByHeight: (() => { try { return JSON.parse(r.pricesByHeight); } catch { return {}; } })(),
   }));
@@ -1164,15 +1178,10 @@ app.post("/recompute-so-sofa-prices", async (c) => {
       // (1A(LHF), 2NA, etc.) token used by combo rule matching. Pair
       // each variant with its plan so findComboSubset can return the
       // matched plans directly.
-      const priorityOf = (r: ComboRule): number => {
-        const isCustomer = r.customerId === so.customerId && so.customerId;
-        const tierMatch = r.fabricTier === groupTier;
-        if (isCustomer && tierMatch) return 4;
-        if (isCustomer && r.fabricTier === "ANY") return 3;
-        if (!r.customerId && tierMatch) return 2;
-        if (!r.customerId && r.fabricTier === "ANY") return 1;
-        return 0;
-      };
+      const priorityOf = (r: ComboRule): number =>
+        !r.customerId && ownCombos.has(so.customerId ?? "")
+          ? 0
+          : comboRulePriority(r, so.customerId ?? "", groupTier as SofaTier);
       // A group can hold MULTIPLE complete sets (a customer ordering two
       // identical combos). Re-match on the REMAINING pieces until none is left
       // so EVERY set gets the discount — matches the canonical applySofaCombos
@@ -1614,17 +1623,18 @@ app.post("/recompute-co-sofa-prices", async (c) => {
   }
 
   // Sofa combo subset pass (mirrors SO version).
-  type ComboRule = { baseModel: string; componentSizes: unknown; fabricTier: "PRICE_1" | "PRICE_2" | "PRICE_3" | "ANY"; pricesByHeight: Record<string, number>; customerId: string | null; effectiveFrom: string };
+  type ComboRule = { baseModel: string; componentSizes: unknown; fabricTier: "PRICE_1" | "PRICE_2" | "PRICE_3" | "ANY"; pricesByHeight: Record<string, number>; customerId: string | null; effectiveFrom: string; fromCompany: boolean };
+  const ownCombos = await ownComboCustomers(db);
   const comboRes = await db
     .prepare(
-      `SELECT baseModel, componentSizes, fabricTier, pricesByHeight, customerId, effectiveFrom
+      `SELECT *
          FROM sofa_combo_rules
         WHERE effectiveFrom <= ?`,
     )
     .bind(today)
     .all<{ baseModel: string; componentSizes: string; fabricTier: "PRICE_1" | "PRICE_2" | "PRICE_3" | "ANY"; pricesByHeight: string; customerId: string | null; effectiveFrom: string }>();
   const comboRules: ComboRule[] = (comboRes.results ?? []).map((r) => ({
-    baseModel: r.baseModel, fabricTier: r.fabricTier, customerId: r.customerId, effectiveFrom: r.effectiveFrom,
+    baseModel: r.baseModel, fabricTier: r.fabricTier, customerId: r.customerId, effectiveFrom: r.effectiveFrom, fromCompany: isFromCompany(r),
     componentSizes: (() => { try { return JSON.parse(r.componentSizes); } catch { return []; } })(),
     pricesByHeight: (() => { try { return JSON.parse(r.pricesByHeight); } catch { return {}; } })(),
   }));
@@ -1677,15 +1687,10 @@ app.post("/recompute-co-sofa-prices", async (c) => {
       if (heights.size > 1) continue;
       const seatHeight = [...heights][0]!;
       const groupTier = [...tiers][0]!;
-      const priorityOf = (r: ComboRule): number => {
-        const isCustomer = r.customerId === co.customerId && co.customerId;
-        const tierMatch = r.fabricTier === groupTier;
-        if (isCustomer && tierMatch) return 4;
-        if (isCustomer && r.fabricTier === "ANY") return 3;
-        if (!r.customerId && tierMatch) return 2;
-        if (!r.customerId && r.fabricTier === "ANY") return 1;
-        return 0;
-      };
+      const priorityOf = (r: ComboRule): number =>
+        !r.customerId && ownCombos.has(co.customerId ?? "")
+          ? 0
+          : comboRulePriority(r, co.customerId ?? "", groupTier as SofaTier);
       // Multi-set: re-match on the REMAINING pieces so every complete set in the
       // group gets the combo (matches applySofaCombos; was only combo'ing the
       // first set — over-charging the 2nd+, the bug PR #95 fixed live).

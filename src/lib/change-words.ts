@@ -86,6 +86,7 @@ const VERB: Record<string, string> = {
   "dates-change": "changed the dates of",
   "fabric-change": "changed the fabric on",
   "price-change": "changed prices on",
+  "specials-change": "changed the special order on",
   "customer-change": "changed the customer of",
   "set-invoice-date": "changed the invoice date of",
   "set-received-date": "changed the received date of",

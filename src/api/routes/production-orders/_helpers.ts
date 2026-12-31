@@ -66,7 +66,9 @@ import { applyPackingRack } from "../../lib/packing-rack-write";
 import { getOrgId, tryGetOrgId, DEFAULT_ORG_ID } from "../../lib/tenant";
 import { cardsFilledFromSpare, describeReturn, NO_WORKER_ON_STOCK_STEP, planSpareReturn, stockFilledAmong, type SpareReturnPlan } from "../../lib/spare-wip-store";
 import { giveSpareToOrder, offerStockToOrders, spareActor, stampSpareMarks, type SpareLook } from "../../lib/spare-wip-hooks";
-import { cancelIntoSpare, finishedSteps, syncStockPiece, syncStockPieces, takeStockPieceBack } from "../../lib/work-order-stock";
+import { cancelExtraPieces } from "../../lib/work-order-cancel";
+import { PIECE_MOVED } from "../../lib/order-pieces";
+import { syncStockPiece, syncStockPieces, takeStockPieceBack } from "../../lib/work-order-stock";
 import { isPartStockOrder } from "../../lib/work-order-tables";
 import { holdUntilSaved, throwIfCanTryAgain, whenSaved, isOpenTransaction } from "../../lib/saved-whole";
 import { DEAD_STOCK_LOCKED, deadStockOrdersAmong, isDeadStockOrder } from "../../lib/dead-stock-marks";
@@ -6857,13 +6859,21 @@ export async function applyPoStatusChange(
     }
   }
 
+  if (isExtra) {
+    const out = await cancelExtraPieces(c, [id], reason);
+    if (!out.ok) return c.json({ success: false, error: out.error }, 409);
+    // Finished or cancelled by somebody else since the check above.
+    if (out.pieces.length === 0) return c.json({ success: false, error: PIECE_MOVED }, 409);
+    const { cards, spareNotes } = out.pieces[0];
+    return c.json({ success: true, id, status: "CANCELLED", previousStatus: from, jcCascadeCount: cards, reason, spareNotes });
+  }
+
   const now = new Date().toISOString();
   const statements: D1PreparedStatement[] = [];
   // Spare pieces go back first, so their cards are open and cancelled with the
   // rest below.
   let spareNotes: string[] = [];
   let spareCards = 0;
-  let steps: Awaited<ReturnType<typeof finishedSteps>> = [];
   const backInStock: string[] = [];
   if (next === "CANCELLED") {
     const back = await planSpareReturn(
@@ -6872,8 +6882,7 @@ export async function applyPoStatusChange(
     statements.push(...back.statements);
     spareNotes = describeReturn(back);
     spareCards = back.cardIds.length;
-    if (isExtra) steps = await finishedSteps(db, getOrgId(c), id, back.cardIds);
-    backInStock.push(...back.returned.map((r) => r.wipCode), ...steps.map((s) => s.spec.wipCode));
+    backInStock.push(...back.returned.map((r) => r.wipCode));
   }
 
   // Un-cancel restores whatever the PO was BEFORE the cancel. Rows cancelled
@@ -6980,13 +6989,7 @@ export async function applyPoStatusChange(
     }
   }
 
-  if (steps.length > 0) {
-    const saved = await cancelIntoSpare(db, getOrgId(c), id, steps, await spareActor(c), statements);
-    if (!saved.ok) return c.json({ success: false, error: saved.error }, 409);
-    spareNotes.push(...steps.map((s) => `Put into spare: ${s.spec.wipCode} x${s.qty}.`));
-  } else {
-    await db.batch(statements);
-  }
+  await db.batch(statements);
   jcCascadeCount += spareCards;
   // Its last piece in the factory may be the one just cancelled (order-pieces-out.ts).
   if (existing.salesOrderId && (next === "CANCELLED" || next === "UNCANCEL")) {

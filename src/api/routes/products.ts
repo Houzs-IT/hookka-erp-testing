@@ -25,6 +25,8 @@ import {
 } from "../lib/product-bulk-import";
 import { todayYmdMY } from "../../lib/utils";
 import { mergeSeatHeightPrices } from "../lib/seat-height-merge";
+import { isFromCompany } from "../lib/own-combo-prices";
+import { freezeCustomerPrices } from "../lib/freeze-customer-prices";
 import { buildNewModels, NEW_MODELS_PRICE_NOTE, type NmCombo, type NmProduct } from "../../lib/new-models-export";
 import { getFile } from "../lib/supabase-storage";
 import { refCached } from "../lib/ref-cache";
@@ -665,13 +667,13 @@ app.get("/new-models", async (c) => {
   if (canPrice && canCombo) {
     const mine = await customerScopeSql(c, "scr.customerId");
     const cr = await c.var.DB.prepare(
-      `SELECT scr.baseModel AS "baseModel", scr.componentSizes AS "componentSizes",
-              scr.pricesByHeight AS "pricesByHeight", scr.fabricTier AS "fabricTier", cu.name AS "customerName"
+      `SELECT scr.*, cu.name AS "customerName"
          FROM sofa_combo_rules scr LEFT JOIN customers cu ON cu.id = scr.customerId
         WHERE (scr.effectiveFrom IS NULL OR scr.effectiveFrom <= ?)${mine.clause ? ` AND ${mine.clause}` : ""}`,
     ).bind(today, ...mine.binds).all<{ baseModel: string; componentSizes: string | null; pricesByHeight: string | null; fabricTier: string | null; customerName: string | null }>()
       .catch(() => ({ results: [] as never[] }));
-    combos = (cr.results ?? []).map((r) => ({
+    // A customer's kept copy of a company price is not another price to list.
+    combos = (cr.results ?? []).filter((r) => !isFromCompany(r)).map((r) => ({
       baseModel: r.baseModel,
       componentSizes: parseJson<string[][]>(r.componentSizes, []),
       pricesByHeight: parseJson<Record<string, number>>(r.pricesByHeight, {}),
@@ -960,6 +962,7 @@ app.post("/bulk-import", async (c) => {
 
   const nowIso = new Date().toISOString();
   const statements: D1PreparedStatement[] = [];
+  const repriced: string[] = [];
   const rejected: { row: number; reason: string }[] = [];
   let created = 0;
   let updated = 0;
@@ -1003,6 +1006,7 @@ app.post("/bulk-import", async (c) => {
         unitM3: r.unitM3 ?? prior.unitM3,
         status: r.status ?? prior.status,
       };
+      if (merged.basePriceSen !== prior.basePriceSen) repriced.push(merged.id);
       statements.push(
         c.var.DB.prepare(
           `UPDATE products SET
@@ -1084,6 +1088,9 @@ app.post("/bulk-import", async (c) => {
       created++;
     }
   });
+
+  // Customers keep the price they have; the product price is only a reference.
+  await freezeCustomerPrices(c.var.DB, repriced);
 
   const auditStmt = await buildAuditStatement(c, {
     resource: "products",
@@ -1310,6 +1317,14 @@ app.put("/:id", async (c) => {
 
     // Read only for the history, so a failure here never stops the save.
     const before = await fetchProductWithChildren(c.var.DB, id).catch(() => null);
+    if (
+      merged.basePriceSen !== existing.basePriceSen ||
+      merged.price1Sen !== existing.price1Sen ||
+      merged.seatHeightPrices !== existing.seatHeightPrices
+    ) {
+      // Customers keep the price they have; the product price is only a reference.
+      await freezeCustomerPrices(c.var.DB, [id]);
+    }
     await c.var.DB.batch(statements);
 
     const updated = await fetchProductWithChildren(c.var.DB, id);
@@ -1503,6 +1518,9 @@ app.post("/:productId/prices", async (c) => {
       );
     }
 
+    // Customers keep the price they have; the product price is only a reference.
+    await freezeCustomerPrices(c.var.DB, [productId]);
+
     // Auto-baseline: when scheduling the FIRST product_prices row for a SKU
     // and the new effective_from is in the future, capture the SKU's
     // current live price (from products) as a row dated today. Otherwise
@@ -1645,6 +1663,8 @@ app.delete("/price-row/:priceRowId", async (c) => {
   if (!existing) {
     return c.json({ success: false, error: "Price row not found" }, 404);
   }
+  // Customers keep the price they have; the product price is only a reference.
+  await freezeCustomerPrices(c.var.DB, [existing.productId]);
   await c.var.DB.prepare("DELETE FROM product_prices WHERE id = ?")
     .bind(id)
     .run();

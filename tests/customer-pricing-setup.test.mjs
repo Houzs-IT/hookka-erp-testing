@@ -41,6 +41,16 @@ function makeDb(seed = {}) {
 
   function run(sql, args, mode) {
     const s = sql.replace(/\s+/g, " ").trim();
+    // --- freezeCustomerPrices ------------------------------------------
+    const all = s.match(/^SELECT \* FROM (customer_products|products|product_prices|customer_product_prices) WHERE (\w+) IN \([?, ]+\)$/);
+    if (all) return t[all[1]].filter((r) => args.includes(r[all[2]])).map((r) => ({ ...r }));
+    const fill = s.match(/^UPDATE (customer_products|customer_product_prices) SET basePriceSen = \?, price1Sen = \?, seatHeightPrices = \? WHERE id = \?$/);
+    if (fill) {
+      const [basePriceSen, price1Sen, seatHeightPrices, id] = args;
+      Object.assign(t[fill[1]].find((r) => r.id === id), { basePriceSen, price1Sen, seatHeightPrices });
+      return [];
+    }
+    if (/^SELECT \* FROM customer_products WHERE id = \?/.test(s)) return t.customer_products.filter((r) => r.id === args[0]);
     // --- customer_products ---------------------------------------------
     if (/^SELECT cp\.\*, cu\.name/.test(s)) {
       const [pid] = args;
@@ -128,8 +138,8 @@ function makeDb(seed = {}) {
       return t.customer_product_prices.filter((r) => r.id === args[0]);
     }
     if (/^INSERT INTO customer_product_prices/.test(s)) {
-      const [id, customerProductId, basePriceSen, price1Sen, seatHeightPrices, effectiveFrom, notes, createdBy] = args;
-      t.customer_product_prices.push({ id, customerProductId, basePriceSen, price1Sen, seatHeightPrices, effectiveFrom, notes, createdBy, created_at: ++clock });
+      const [id, customerProductId, basePriceSen, price1Sen, seatHeightPrices, effectiveFrom, notes, createdBy, madeAt] = args;
+      t.customer_product_prices.push({ id, customerProductId, basePriceSen, price1Sen, seatHeightPrices, effectiveFrom, notes, createdBy, created_at: madeAt ? Number(madeAt) : ++clock });
       return [];
     }
     // --- products / product_prices -------------------------------------
@@ -256,14 +266,16 @@ test("616: /by-product and the customer list GET / agree", async () => {
 });
 
 // ---- 617 -----------------------------------------------------------------
-test("617: an omitted seatHeightPrices carries forward; explicit null still inherits", async () => {
+test("617: an omitted seatHeightPrices carries forward; an explicit null keeps today's product price", async () => {
   const db = makeDb(baseSeed());
   const app = await mount(CP_ROUTER, db, "SUPER_ADMIN");
   let r = await post(app, "/cp1/prices", { basePriceSen: 111100, price1Sen: null, effectiveFrom: RECENT });
   assert.equal(r.status, 201);
   let row = db.tables.customer_product_prices.at(-1);
   assert.equal(row.basePriceSen, 111100);
-  assert.equal(row.price1Sen, null, "explicit null = inherit master");
+  // Owner 2026-12-31: a customer price never follows the product, so an empty field
+  // is stored with the product's price of that date, not as "inherit".
+  assert.equal(row.price1Sen, 130000, "explicit null = the product's price, kept");
   assert.equal(row.seatHeightPrices, SEATS, "omitted seat prices are carried forward from the legacy cp column");
 
   // Next save omits Price 2 → carried from the dated row just written.
@@ -273,7 +285,7 @@ test("617: an omitted seatHeightPrices carries forward; explicit null still inhe
   assert.equal(row.seatHeightPrices, SEATS);
 
   r = await post(app, "/cp1/prices", { seatHeightPrices: null, effectiveFrom: "2026-03-01" });
-  assert.equal(db.tables.customer_product_prices.at(-1).seatHeightPrices, null, "explicit null = inherit");
+  assert.equal(db.tables.customer_product_prices.at(-1).seatHeightPrices, null, "the product has no seat prices to keep");
 });
 
 test("617: carry-forward reads the row in force on the NEW row's effectiveFrom", async () => {

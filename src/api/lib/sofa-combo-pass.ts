@@ -14,7 +14,6 @@
 import {
   applySofaCombos,
   type ComboLineInput,
-  type ComboRuleInput,
   type SofaTier,
 } from "./sofa-combo";
 import {
@@ -22,6 +21,7 @@ import {
   calculateLineTotalWithDiscount,
 } from "../../lib/pricing";
 import { todayYmdMY } from "../../lib/utils";
+import { comboRulesFor } from "./own-combo-prices";
 
 export type ComboPassItem = {
   id: string;
@@ -85,6 +85,8 @@ export async function runSofaComboPass(
    * price lists (BUG-2026-11-30-645). Omitted → today (legacy callers).
    */
   asOf?: string,
+  /** Throw when the rules can't be read, for a caller that must know (HK-0234). */
+  mustRead = false,
 ): Promise<void> {
   try {
     const sofa = items.filter((i) => (i.itemCategory ?? "") === "SOFA");
@@ -119,40 +121,14 @@ export async function runSofaComboPass(
       for (const r of res.results ?? [])
         tierByFab.set(r.fabricCode, r.sofaPriceTier ?? r.priceTier ?? null);
     }
-    // Applicable rules: ALL of this customer's + company-wide, effective on
+    // Applicable rules: this customer's, and the company-wide ones only while the
+    // customer has no combo prices of its own (own-combo-prices.ts), effective on
     // the order's price date (BUG-2026-11-30-645). The helper picks the best.
     const todayDateStr =
       typeof asOf === "string" && /^\d{4}-\d{2}-\d{2}/.test(asOf)
         ? asOf.slice(0, 10)
         : todayYmdMY();
-    const rulesRes = await db
-      .prepare(
-        "SELECT * FROM sofa_combo_rules WHERE (customerId = ? OR customerId IS NULL) AND effectiveFrom <= ?",
-      )
-      .bind(customerId, todayDateStr)
-      .all<{
-        baseModel: string;
-        componentSizes: string;
-        fabricTier: "ANY" | SofaTier;
-        pricesByHeight: string;
-        customerId: string | null;
-        effectiveFrom: string;
-      }>();
-    const rules: ComboRuleInput[] = [];
-    for (const r of rulesRes.results ?? []) {
-      try {
-        rules.push({
-          baseModel: String(r.baseModel ?? ""),
-          componentSizes: JSON.parse(r.componentSizes || "[]"),
-          fabricTier: r.fabricTier,
-          pricesByHeight: JSON.parse(r.pricesByHeight || "{}"),
-          customerId: r.customerId ?? null,
-          effectiveFrom: r.effectiveFrom,
-        });
-      } catch {
-        /* skip a malformed rule row */
-      }
-    }
+    const rules = await comboRulesFor(db, customerId, todayDateStr, mustRead);
     if (rules.length === 0) return;
     const lines: ComboLineInput[] = items.map((it, idx) => {
       const raw = rawItems[idx] ?? {};
@@ -211,6 +187,7 @@ export async function runSofaComboPass(
       );
     }
   } catch (e) {
+    if (mustRead) throw e;
     console.warn("[sofa-combo-pass] skipped:", e);
   }
 }

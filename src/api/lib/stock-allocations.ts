@@ -58,6 +58,7 @@
 // ---------------------------------------------------------------------------
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { runSelfApply, memoizeSelfApply } from "./self-apply";
+import { marks, tuples } from "./sql-values";
 import { STOCK_CUSTOMER_NAME } from "./stock-orders";
 import { ensureWorkOrderTables, notPartStockSql } from "./work-order-tables";
 import { ensureProductionOrderStockLine } from "./production-order-line";
@@ -160,24 +161,16 @@ function genAllocationId(): string {
 export function buildAllocationStatement(
   db: D1Database,
   action: AllocationAction,
-  input: AllocationInput,
+  ...inputs: AllocationInput[]
 ): D1PreparedStatement {
-  const actor = input.actor ?? SYSTEM_ALLOCATION_ACTOR;
-  const qty = Math.max(0, Math.floor(input.quantity));
-  return db
-    .prepare(
-      `INSERT INTO stock_allocations (id, org_id, action, direction, quantity,
-         product_code, sales_order_id, sales_order_no, so_item_id, so_line_no,
-         source_po_id, actor_type, actor_id, actor_name, occurred_at,
-         reverses_id, reason, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(
+  const rows = inputs.map((input) => {
+    const actor = input.actor ?? SYSTEM_ALLOCATION_ACTOR;
+    return [
       genAllocationId(),
       input.orgId ?? "hookka",
       action,
       directionFor(action),
-      qty,
+      Math.max(0, Math.floor(input.quantity)),
       input.productCode,
       input.salesOrderId,
       input.salesOrderNo ?? null,
@@ -191,7 +184,17 @@ export function buildAllocationStatement(
       input.reversesId ?? null,
       input.reason ?? null,
       new Date().toISOString(),
-    );
+    ];
+  });
+  return db
+    .prepare(
+      `INSERT INTO stock_allocations (id, org_id, action, direction, quantity,
+         product_code, sales_order_id, sales_order_no, so_item_id, so_line_no,
+         source_po_id, actor_type, actor_id, actor_name, occurred_at,
+         reverses_id, reason, created_at)
+       VALUES ${tuples(rows)}`,
+    )
+    .bind(...rows.flat());
 }
 
 export type ProductAvailability = {
@@ -604,29 +607,22 @@ export function buildOwnershipTransferStatements(
  */
 export function buildOwnershipReleaseStatements(
   db: D1Database,
-  pos: Array<{ id: string; stockOriginSoId: string }>,
-  stockOrderNo: string | null,
+  poIds: string[],
   updatedAt: string,
 ): D1PreparedStatement[] {
-  return pos.flatMap((po) => [
-    returnDeadStockStatement(db, po.id),
+  return [
+    returnDeadStockStatement(db, poIds),
     db
       .prepare(
         `UPDATE production_orders
-            SET salesOrderId = ?, salesOrderNo = ?, companySOId = ?,
-                customerName = ?, customerState = ?, stock_line_no = NULL, updated_at = ?
-          WHERE id = ?`,
+            SET salesOrderId = stock_origin_so_id,
+                salesOrderNo = (SELECT s.companySOId FROM sales_orders s WHERE s.id = production_orders.stock_origin_so_id),
+                companySOId = (SELECT s.companySOId FROM sales_orders s WHERE s.id = production_orders.stock_origin_so_id),
+                customerName = ?, customerState = '', stock_line_no = NULL, updated_at = ?
+          WHERE id IN (${marks(poIds)})`,
       )
-      .bind(
-        po.stockOriginSoId,
-        stockOrderNo,
-        stockOrderNo,
-        STOCK_CUSTOMER_NAME,
-        "",
-        updatedAt,
-        po.id,
-      ),
-  ]);
+      .bind(STOCK_CUSTOMER_NAME, updatedAt, ...poIds),
+  ];
 }
 
 /** The production orders this sales order currently holds FROM STOCK. */

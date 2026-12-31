@@ -79,7 +79,7 @@ test("?slim=1 returns the header summary only; the bare list keeps the full shap
   assert.ok(slim.length >= 5);
   assert.deepEqual(
     Object.keys(slim[0]).sort(),
-    ["amountSen", "dueDate", "id", "invoiceDate", "paidAmountSen", "status", "supplierName", "piNo"].sort(),
+    ["amountSen", "dueDate", "id", "invoiceDate", "paidAmountSen", "status", "supplierName", "piNo", "taxSen"].sort(),
     "slim keys only",
   );
   assert.ok(!("remarks" in slim[0]), "fat fields dropped");

@@ -1226,6 +1226,19 @@
     "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
    }
   },
+  "PATCH /api/sales-orders/:id/specials": {
+   "body": {
+    "itemId": "string",
+    "specials": "string[]",
+    "unitPriceSen": "number"
+   },
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   }
+  },
   "POST /api/pay-rules": {
    "allowDelete": {
     "tables": [

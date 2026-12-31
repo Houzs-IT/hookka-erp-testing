@@ -88,6 +88,7 @@ const service = [
   ["PATCH", "/so-sv/dates", { hookkaExpectedDD: "2026-12-30" }],
   ["PATCH", "/so-sv/fabric", { fromFabricCode: "a", toFabricCode: "b" }],
   ["PATCH", "/so-sv/prices", {}],
+  ["PATCH", "/so-sv/specials", {}],
   ["DELETE", "/so-sv"],
 ];
 for (const [method, path, body] of service) {
@@ -120,6 +121,7 @@ const normal = [
   ["PATCH", "/so-normal/dates", { hookkaExpectedDD: "2026-12-30" }],
   ["PATCH", "/so-normal/fabric", { fromFabricCode: "a", toFabricCode: "b" }],
   ["PATCH", "/so-normal/prices", {}],
+  ["PATCH", "/so-normal/specials", {}],
   ["DELETE", "/so-normal"],
 ];
 for (const [method, path, body] of normal) {

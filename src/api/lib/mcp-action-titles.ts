@@ -517,6 +517,7 @@ export const ACTION_TITLES: Record<string, Title> = {
   "PATCH /api/sales-orders/:id/hub": "Change the delivery hub on SO {who}",
   "POST /api/sales-orders/:id/override-edit-lock": "Unlock SO {who} for editing",
   "PATCH /api/sales-orders/:id/prices": "Change the prices on SO {who}",
+  "PATCH /api/sales-orders/:id/specials": "Change the special order of a line on SO {who}",
   "POST /api/sales-orders/backfill-hub-by-state": "IT job: check sales orders missing a delivery hub (nothing is changed)",
   "POST /api/sales-orders/batch-company": "Move several sales orders to another company",
   "POST /api/sales-orders/check-customer-pos": "Look up if customer PO numbers are used (nothing is changed)",

@@ -420,7 +420,7 @@ app.post("/release", async (c) => {
   const now = new Date().toISOString();
   const orgId = getOrgId(c);
   const reason = body?.reason ? String(body.reason) : null;
-  const writes = await planPiecesBack(db, giveBack, {
+  const writes = planPiecesBack(db, giveBack, {
     orgId, salesOrderId, now, reason, actor: actorFrom(c), soItemId,
   });
   let created: { id: string; poNo: string }[] = [];

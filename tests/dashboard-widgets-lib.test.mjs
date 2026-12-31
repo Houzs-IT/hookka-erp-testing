@@ -180,7 +180,7 @@ test("toQuarterly + fabricView", () => {
     fabCode: `F${i}`, meters: i, past30Meters: 0, next30Meters: 12 - i, costSen: 0, fifoPerMeterSen: 0,
   }));
   const prev = fabricView({ list, monthly }, "prev", "month");
-  assert.equal(prev.rows.length, 10);
+  assert.equal(prev.rows.length, 11, "every used fabric: the card cuts to 10, Show more opens the rest");
   assert.equal(prev.rows[0].fabCode, "F11", "biggest usage first");
   assert.ok(prev.rows.every((r) => r.meters > 0), "zero-usage fabrics dropped");
   assert.equal(prev.trend[0].label, "2026-04", "newest first");

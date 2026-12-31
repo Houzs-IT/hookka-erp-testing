@@ -224,7 +224,7 @@ test("nobody hand-rolls Math.ceil(x / 100) * 100 — roundUpToRinggitSen is the 
 test("the combo distribution has ONE implementation — the create page imports it", () => {
   const page = readFileSync(join(SRC, "pages/sales/create.tsx"), "utf8");
   assert.ok(
-    /import \{ distributeComboUnitPrices \} from "@\/api\/lib\/sofa-combo"/.test(page),
+    /import \{[^}]*\bdistributeComboUnitPrices\b[^}]*\} from "@\/api\/lib\/sofa-combo"/.test(page),
     "src/pages/sales/create.tsx must call the shared distributor, not re-derive it",
   );
   assert.ok(
