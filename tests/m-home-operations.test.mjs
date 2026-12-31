@@ -14,7 +14,7 @@ import { TAB_SUBS, parseDashboardUrl } from "../src/pages/dashboards/dashboard-u
 import { quarterPeriod, widgetPeriod } from "../src/pages/dashboards/dashboard-shared-lib.ts";
 import {
   slotStatus, sectionStatus, drSummary, drRows, DR_CHECKS, stateTag, plantGauge, capacityWindowLabel, backlogRows, deptRevenueRows, deptBuckets, splitDayIndex,
-  overdueSplit, deptChips, filterOrders, duePill, shortageSummary, pnlMaterials, costingByDay, costingCols, costOf, rollUpMonths, costingMonths, labourPerDay,
+  overdueSplit, deptChips, filterOrders, duePill, shortageSummary, materialLines, monthSst, costToDate, costingByDay, costingCols, costOf, rollUpMonths, costingMonths, labourPerDay,
   planBars, planCumulative, planTotals, stageRows, fabricRows, fabricTrend, purchasingCalc, purchasingMonths, stockTake, perWorkerMin, completedHead,
   hm as hmFmt, hrs as hrsFmt,
   drFull, drMoreText, drMoreDetail, drCards, DR_SORT, DR_LIST_HEAD, DR_RULE, backlogView, backlogMonthChips, plantFiltered, prodRevenueView, deptWorkDays, deptAvg, hasAccessory,
@@ -455,23 +455,56 @@ test("endpoints are the desktop's and none is new", () => {
 });
 
 // ---- Costing --------------------------------------------------------------
-test("Costing: materials at the month's P&L ratio, the running month at the last finished month's, labour per day", () => {
-  const revByDay = new Map([["2026-10-01", { total: 100 }], ["2026-10-02", { total: 100 }], ["2026-11-02", { total: 200 }]]);
-  const cs = { data: { cols: ["2026-10", "2026-11"], groups: [{ group: "A", months: [{ opening: 50, purchase: 100, closing: 50 }, { opening: 9, purchase: 9, closing: 9 }] }] } };
-  const pnl = pnlMaterials([cs], "2026-11-05");
-  assert.deepEqual([...pnl.entries()], [["2026-10", 100]], "the running month has no closing stock and is left out");
-  const byDay = costingByDay({ revByDay, pnl, labourByDay: labourPerDay(new Map([["w1|2026-10-01", 30], ["w2|2026-10-01", 10]])), pis: [], from: "2026-10-01", to: "2026-11-05" });
-  assert.equal(byDay.get("2026-10-01").material, 50);
-  assert.equal(byDay.get("2026-11-02").material, 100, "estimated: 0.5 of revenue, from October");
+test("Costing: materials = supplier invoices by invoice date, never stock or an estimate (owner 2026-12-31)", () => {
+  const revByDay = new Map([["2026-10-01", { total: 100 }], ["2026-10-02", { total: 100 }], ["2026-11-02", { total: 200 }], ["2026-11-03", { total: 200 }]]);
+  const pis = [
+    { invoiceDate: "2026-10-01", amountSen: 80, status: "PAID" },
+    { invoiceDate: "2026-11-02", amountSen: "150", status: "CONFIRMED" },
+    { invoiceDate: "2026-11-03", amountSen: 10, status: "CONFIRMED" },
+    { invoiceDate: "2026-11-03", amountSen: 999, status: "CANCELLED" },
+  ];
+  const byDay = costingByDay({ revByDay, labourByDay: labourPerDay(new Map([["w1|2026-10-01", 30], ["w2|2026-10-01", 10]])), pis, from: "2026-10-01", to: "2026-11-05" });
+  assert.equal(byDay.get("2026-10-01").material, 80);
+  assert.equal(byDay.get("2026-10-02").material, 0, "no invoice that day, nothing spread or estimated");
   assert.equal(byDay.get("2026-10-01").labour, 40);
   const byMonth = rollUpMonths(byDay);
-  const cols = costingCols({ byDay, byMonth, focusMonth: "2026-11", today: "2026-11-05", estimated: (ym) => !pnl.has(ym) });
+  assert.equal(byMonth.get("2026-11").material, 160, "the running month is its own invoices, cancelled ones out");
+  const pm = purchasingMonths("2026-11", "2026-11-05");
+  assert.ok(pm, "same rows as Purchasing");
+  const cols = costingCols({ byDay, byMonth, focusMonth: "2026-11", today: "2026-11-05" });
   assert.deepEqual(cols.map((c) => c.label), ["Nov 2026", "Oct 2026", "3-month avg"]);
-  assert.match(cols[0].sub, /to date · live · materials est\./);
-  assert.equal(costOf(byMonth.get("2026-10"), false), 100);
-  assert.equal(costOf(byMonth.get("2026-10"), true), 140, "labour adds only when the reader may see it");
-  assert.equal(costingCols({ byDay, byMonth, focusMonth: "2026-11", day: "2026-11-02", today: "2026-11-05", estimated: () => true })[0].sub, "the selected day");
+  assert.equal(cols[0].sub, "to date · live");
+  assert.equal(costOf(byMonth.get("2026-10"), false), 80);
+  assert.equal(costOf(byMonth.get("2026-10"), true), 120, "labour adds only when the reader may see it");
+  assert.equal(costingCols({ byDay, byMonth, focusMonth: "2026-11", day: "2026-11-02", today: "2026-11-05" })[0].sub, "the selected day");
   assert.deepEqual(costingMonths("2026-11", false, "2026-11-05"), ["2026-08", "2026-09", "2026-10", "2026-11"]);
+  const toDate = costToDate(byDay, false);
+  assert.equal(toDate.get("2026-11-02"), 75);
+  assert.equal(toDate.get("2026-11-03"), 40, "the last day is the month's own cost %, and a new month starts again");
+  const taxed = [{ invoiceDate: "2026-11-02", amountSen: 110, taxSen: 10, status: "PAID" }, { invoiceDate: "2026-11-03", amountSen: 55, taxSen: "5", status: "CONFIRMED" }, { invoiceDate: "2026-11-03", amountSen: 9, taxSen: 9, status: "CANCELLED" }, { invoiceDate: "2026-10-03", amountSen: 9, taxSen: 9, status: "PAID" }, { invoiceDate: "2026-11-04", amountSen: 7, status: "PAID" }];
+  assert.equal(monthSst(taxed, "2026-11", "2026-11-05"), 15, "SST is the tax inside the invoices, cancelled ones out");
+  const cs = { data: { cols: ["2026-11"], groups: [{ group: "A", months: [{ opening: 50, purchase: 20, closing: 9 }] }, { group: "B", months: [{ purchase: 100 }] }, { group: "C", months: [{ opening: 5, purchase: 0, closing: 5 }] }] } };
+  assert.deepEqual(materialLines([cs], "2026-11").map((r) => [r.code, r.purchase]), [["B", 100], ["A", 20]]);
+});
+
+test("Costing and Purchasing read one purchases figure; no stock and no estimate on either layout", () => {
+  const desk = readFileSync("src/pages/dashboards/CostingPanel.tsx", "utf8");
+  for (const src of [desk, read("HomeOpsB.tsx")]) {
+    assert.doesNotMatch(src, /materials est\.|\.closing|\.opening|pnlMaterials/);
+    assert.match(src, /SST included/);
+    assert.match(src, /invoices not in the P&L yet/, "the breakdown always adds up to the card");
+  }
+  assert.match(desk, /addTo\(m, d, "material", Number\(p\.amountSen\)/);
+});
+
+test("Fabric cards open every fabric: neither the server nor the card cuts the list for good", () => {
+  const api = readFileSync("src/api/routes/dashboard-overview.ts", "utf8");
+  const fn = api.slice(api.indexOf("const fabListByCat"), api.indexOf("const fabMonthByCat"));
+  assert.doesNotMatch(fn, /\.slice\(/);
+  assert.match(readFileSync("src/pages/dashboard-b/index.tsx", "utf8"), /Show more · all \$\{fabRows\.length\} fabrics/);
+  assert.match(read("HomeOpsC.tsx"), /Show more · all \$\{allRows\.length\} fabrics/);
+  const many = { list: Array.from({ length: 30 }, (_, i) => ({ fabCode: `F${i}`, meters: i + 1, past30Meters: 0, next30Meters: 0 })), monthly: [] };
+  assert.equal(fabricRows(many, "previous").length, 30);
 });
 
 // ---- Plan vs actual -------------------------------------------------------
@@ -601,8 +634,7 @@ test("Output & Cost follows the approved design: glass cards, Day-by-day only on
   assert.doesNotMatch(b + c, /0\.62|62%|> ?62/, "no invented 62% threshold on the cost pills");
   assert.match(b, /Direct labour/);
   assert.match(b, /Non-production/);
-  assert.match(b, /Purchases · not in cost/);
-  assert.match(b, /Materials used breakdown/);
+  assert.match(b, /Materials purchased breakdown/);
   assert.doesNotMatch(b + c, /Illustrative|sample data/i, "no prototype sample wording");
   // Purchasing: four tiles open four details with the design's lists.
   for (const t of ["Invoiced spend", "% of production revenue", "Outstanding POs", "Raw material stock", "TOP SUPPLIERS", "BY P&L ACCOUNT", "Not the live system balance"]) assert.ok(c.includes(t), t);
@@ -625,12 +657,12 @@ test("fabric cost per metre divides the FIFO cost by the PRICED metres (a metre 
 
 test("labour splits into direct and non-production at each month's own ratio, and always adds up", () => {
   const revByDay = new Map([["2026-10-01", { total: 100000 }]]);
-  const byDay = costingByDay({ revByDay, pnl: new Map(), labourByDay: new Map([["2026-10-01", 40000]]), directShare: new Map([["2026-10", 0.75]]), pis: [], from: "2026-10-01", to: "2026-10-31" });
+  const byDay = costingByDay({ revByDay, labourByDay: new Map([["2026-10-01", 40000]]), directShare: new Map([["2026-10", 0.75]]), pis: [], from: "2026-10-01", to: "2026-10-31" });
   const b = byDay.get("2026-10-01");
   assert.equal(b.direct, 30000);
   assert.equal(b.nonProd, 10000);
   assert.equal(b.direct + b.nonProd, b.labour);
-  const none = costingByDay({ revByDay, pnl: new Map(), labourByDay: new Map([["2026-10-01", 40000]]), pis: [], from: "2026-10-01", to: "2026-10-31" }).get("2026-10-01");
+  const none = costingByDay({ revByDay, labourByDay: new Map([["2026-10-01", 40000]]), pis: [], from: "2026-10-01", to: "2026-10-31" }).get("2026-10-01");
   assert.equal(none.direct, 40000, "a month without a ratio is all direct (desktop)");
 });
 

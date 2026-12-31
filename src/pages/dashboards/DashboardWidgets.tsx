@@ -6,7 +6,7 @@ import { useCachedJson } from "@/lib/cached-fetch";
 import { agingBucketTotals } from "@/lib/aging-export";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
-  completedHeadline, customerRevenue, capacityPerWorkerMin, deptBacklogRows, fabricView,
+  completedHeadline, customerRevenue, capacityPerWorkerMin, deptBacklogRows, FABRIC_ROWS_SHOWN, fabricView,
   financeRatios, orderPipeline, pendingDeliveryTotalSen, plantLoad, stateTags,
   type CustCat, type DoStatsResp, type FinanceDashRow, type Overview, type PendingValueResp,
   type SoStats, type StateSnapshot,
@@ -838,6 +838,7 @@ export function FabricUsageCard({ period }: { period: Period }) {
   const fc = ov?.fabricCostPerMeterSen;
   const [mode, setMode] = useState<"prev" | "next">("prev");
   const [gran, setGran] = useState<"month" | "quarter">("month");
+  const [all, setAll] = useState<{ BEDFRAME?: boolean; SOFA?: boolean }>({});
   return (
     <CardShell
       title={`Fabric Usage — Bedframe vs Sofa · ${widgetPeriodLabel(period)}`}
@@ -872,7 +873,7 @@ export function FabricUsageCard({ period }: { period: Period }) {
                   ) : (
                     <MiniTable
                       cols={["Fabric", mode === "next" ? "Next 30d (live)" : `Used · ${wp === "all" ? "all time" : wp}`, "Past 30d (live)", "FIFO /m", "FIFO cost"]}
-                      rows={v.rows.map((f) => [
+                      rows={(all[cat] ? v.rows : v.rows.slice(0, FABRIC_ROWS_SHOWN)).map((f) => [
                         f.fabCode,
                         `${fmtDec2(mode === "next" ? f.next30Meters : f.meters)} m`,
                         `${fmtDec2(f.past30Meters)} m`,
@@ -880,6 +881,11 @@ export function FabricUsageCard({ period }: { period: Period }) {
                         f.costSen ? fmtRM2(f.costSen) : "—",
                       ])}
                     />
+                  )}
+                  {v.rows.length > FABRIC_ROWS_SHOWN && (
+                    <button type="button" aria-expanded={!!all[cat]} onClick={() => setAll((x) => ({ ...x, [cat]: !x[cat] }))} className="w-full rounded-md bg-[#F5F2ED] py-1.5 text-xs font-medium text-[#5A5550] hover:bg-[#EAE5DC]">
+                      {all[cat] ? "Show fewer" : `Show more · all ${v.rows.length} fabrics`}
+                    </button>
                   )}
                   <p className="pt-1 text-[11px] font-semibold text-[#5A5550]">
                     {gran === "quarter" ? "Quarterly meters used — last 8" : "Monthly meters used — last 12"} (newest first)

@@ -1133,7 +1133,7 @@ app.get("/", async (c) => {
   // ?slim=1 — header summary only, for the dashboards (Costing / Purchasing
   // panels, phone Operations view). They aggregate spend / owed per day and
   // list a handful of columns in a drill, so the fat fields (remarks, FX,
-  // GRN / supplier references, SST split, source document) are dead weight:
+  // GRN / supplier references, source document) are dead weight:
   // the full list is the single largest payload those views download, and it
   // also has to fit the localStorage fetch cache. Same handler, same filters,
   // same RBAC — only the projection changes.
@@ -1146,6 +1146,8 @@ app.get("/", async (c) => {
         invoiceDate: p.invoiceDate,
         dueDate: p.dueDate,
         amountSen: p.amountSen,
+        // The SST inside amountSen: Costing's popup shows it as its own line.
+        taxSen: p.taxSen,
         paidAmountSen: p.paidAmountSen,
         status: p.status,
         supplierName: p.supplierName,

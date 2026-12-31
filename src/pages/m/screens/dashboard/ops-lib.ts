@@ -415,10 +415,10 @@ export function shortageSummary(rows: NonNullable<OpsFeed["inventory"]>["materia
 // 8 · Costing vs production revenue
 // ---------------------------------------------------------------------------
 /** `direct` + `nonProd` split `labour` at each month's own ratio (desktop CostingPanel); they always add up to `labour`. */
-export type Bucket = { revenue: number; material: number; labour: number; direct: number; nonProd: number; purchases: number };
-export const ZERO: Bucket = { revenue: 0, material: 0, labour: 0, direct: 0, nonProd: 0, purchases: 0 };
+export type Bucket = { revenue: number; material: number; labour: number; direct: number; nonProd: number };
+export const ZERO: Bucket = { revenue: 0, material: 0, labour: 0, direct: 0, nonProd: 0 };
 export type CostStructure = { data?: { cols?: string[]; groups?: { group?: string; description?: string; months?: ({ opening?: number; purchase?: number; closing?: number } | null)[] }[] } };
-export type Pi = { piNo?: string | null; invoiceDate: string | null; dueDate?: string | null; amountSen: number | string | null; paidAmountSen?: number | string | null; status: string; supplierName?: string | null };
+export type Pi = { piNo?: string | null; invoiceDate: string | null; dueDate?: string | null; amountSen: number | string | null; taxSen?: number | string | null; paidAmountSen?: number | string | null; status: string; supplierName?: string | null };
 
 /** Months the summary needs: the focus month and the three before it, plus every month of the year on a year view; never beyond today. */
 export function costingMonths(focusMonth: string, ytd: boolean, today: string): string[] {
@@ -428,60 +428,37 @@ export function costingMonths(focusMonth: string, ytd: boolean, today: string): 
   return [...set].filter((m) => m <= today.slice(0, 7)).sort();
 }
 
-/** The P&L's materials used per finished month: opening + purchases − closing, summed over the purchase accounts. The running month has no closing stock and is left out (estimated instead). */
-export function pnlMaterials(sets: (CostStructure | null | undefined)[], today: string): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const cs of sets) {
-    (cs?.data?.cols ?? []).forEach((ym, i) => {
-      if (ym >= today.slice(0, 7)) return;
-      let used = 0;
-      let any = false;
-      for (const g of cs?.data?.groups ?? []) {
-        const m = g.months?.[i];
-        if (!m) continue;
-        any = true;
-        used += (m.opening ?? 0) + (m.purchase ?? 0) - (m.closing ?? 0);
-      }
-      if (any) out.set(ym, used);
-    });
-  }
-  return out;
-}
-
+/** The month's purchases per P&L purchase account, biggest first (the breakdown behind the card's Materials). */
 export function materialLines(sets: (CostStructure | null | undefined)[], ym: string) {
-  const out: { code: string; name: string; opening: number; purchase: number; closing: number }[] = [];
+  const out: { code: string; name: string; purchase: number }[] = [];
   for (const cs of sets) {
     const i = (cs?.data?.cols ?? []).indexOf(ym);
     if (i < 0) continue;
     for (const g of cs?.data?.groups ?? []) {
-      const m = g.months?.[i];
-      if (!m) continue;
-      out.push({ code: g.group ?? "", name: g.description ?? "", opening: m.opening ?? 0, purchase: m.purchase ?? 0, closing: m.closing ?? 0 });
+      const purchase = g.months?.[i]?.purchase ?? 0;
+      if (purchase) out.push({ code: g.group ?? "", name: g.description ?? "", purchase });
     }
   }
-  return out.filter((r) => r.opening || r.purchase || r.closing).sort((a, b) => (b.opening + b.purchase - b.closing) - (a.opening + a.purchase - a.closing));
+  return out.sort((a, b) => b.purchase - a.purchase);
 }
 
-/** Everything per day (desktop CostingPanel `byDay`): revenue, materials at the month's P&L ratio (the running month at the last finished month's), labour, purchases. */
+/** The SST inside the month's supplier invoices up to `to`, cancelled out. */
+export function monthSst(pis: Pi[], ym: string, to: string): number {
+  return pis.reduce((a, p) => {
+    const d = String(p.invoiceDate ?? "").slice(0, 10);
+    return p.status === "CANCELLED" || d.slice(0, 7) !== ym || d > to ? a : a + (Number(p.taxSen) || 0);
+  }, 0);
+}
+
+/** Everything per day (desktop CostingPanel `byDay`): revenue, labour, and materials = supplier invoices by invoice date, cancelled out (owner 2026-12-31: purchases only, no stock, no estimate). */
 export function costingByDay(a: {
-  revByDay: Map<string, { total: number }>; pnl: Map<string, number>; labourByDay: Map<string, number>; pis: Pi[]; from: string; to: string;
+  revByDay: Map<string, { total: number }>; labourByDay: Map<string, number>; pis: Pi[]; from: string; to: string;
   /** month → direct share of that month's labour (desktop `directShare`); a month without one is all direct. */
   directShare?: Map<string, number>;
 }): Map<string, Bucket> {
   const m = new Map<string, Bucket>();
   const add = (key: string, k: keyof Bucket, v: number) => { const b = m.get(key) ?? { ...ZERO }; b[k] += v; m.set(key, b); };
   for (const [d, v] of a.revByDay) if (d >= a.from && d <= a.to) add(d, "revenue", v.total);
-  const revByMonth = new Map<string, number>();
-  for (const [d, v] of a.revByDay) revByMonth.set(d.slice(0, 7), (revByMonth.get(d.slice(0, 7)) ?? 0) + v.total);
-  const finished = [...a.pnl.keys()].sort();
-  const ratioOf = (ym: string) => {
-    const known = a.pnl.get(ym);
-    const r = revByMonth.get(ym) ?? 0;
-    if (known != null) return r > 0 ? known / r : 0;
-    const last = [...finished].reverse().find((f) => f < ym && (revByMonth.get(f) ?? 0) > 0);
-    return last ? (a.pnl.get(last) ?? 0) / (revByMonth.get(last) ?? 1) : 0;
-  };
-  for (const [d, v] of a.revByDay) if (d >= a.from && d <= a.to) add(d, "material", v.total * ratioOf(d.slice(0, 7)));
   for (const [d, v] of a.labourByDay) {
     const r = a.directShare?.get(d.slice(0, 7)) ?? 1;
     add(d, "labour", v); add(d, "direct", v * r); add(d, "nonProd", v * (1 - r));
@@ -489,7 +466,7 @@ export function costingByDay(a: {
   for (const p of a.pis) {
     const d = String(p.invoiceDate ?? "").slice(0, 10);
     if (p.status === "CANCELLED" || d < a.from || d > a.to) continue;
-    add(d, "purchases", Number(p.amountSen) || 0);
+    add(d, "material", Number(p.amountSen) || 0);
   }
   return m;
 }
@@ -514,22 +491,36 @@ export function rollUpMonths(byDay: Map<string, Bucket>): Map<string, Bucket> {
 
 export type CostCol = { label: string; sub: string; b: Bucket; avg?: boolean; ym?: string };
 /** The summary rows of the card: [the picked day], the focus month, last month, the 3 months before as an average (desktop, line for line). */
-export function costingCols(a: { byDay: Map<string, Bucket>; byMonth: Map<string, Bucket>; focusMonth: string; day?: string; today: string; estimated: (ym: string) => boolean }): CostCol[] {
+export function costingCols(a: { byDay: Map<string, Bucket>; byMonth: Map<string, Bucket>; focusMonth: string; day?: string; today: string }): CostCol[] {
   const prev = shiftMonth(a.focusMonth, -1);
   const three = [1, 2, 3].map((i) => a.byMonth.get(shiftMonth(a.focusMonth, -i)) ?? ZERO);
-  const sum = three.reduce<Bucket>((x, y) => ({ revenue: x.revenue + y.revenue, material: x.material + y.material, labour: x.labour + y.labour, direct: x.direct + y.direct, nonProd: x.nonProd + y.nonProd, purchases: x.purchases + y.purchases }), { ...ZERO });
+  const sum = three.reduce<Bucket>((x, y) => ({ revenue: x.revenue + y.revenue, material: x.material + y.material, labour: x.labour + y.labour, direct: x.direct + y.direct, nonProd: x.nonProd + y.nonProd }), { ...ZERO });
   const isCurrent = a.focusMonth === a.today.slice(0, 7);
-  const est = a.estimated(a.focusMonth) ? " · materials est." : "";
   return [
     ...(a.day ? [{ label: a.day.slice(5).replace("-", "/"), sub: "the selected day", b: a.byDay.get(a.day) ?? ZERO }] : []),
-    { label: monthLabel(a.focusMonth), sub: isCurrent ? `to date · live${est}` : `whole month${est}`, b: a.byMonth.get(a.focusMonth) ?? ZERO, ym: a.focusMonth },
+    { label: monthLabel(a.focusMonth), sub: isCurrent ? "to date · live" : "whole month", b: a.byMonth.get(a.focusMonth) ?? ZERO, ym: a.focusMonth },
     { label: monthLabel(prev), sub: "last month", b: a.byMonth.get(prev) ?? ZERO, ym: prev },
-    { label: "3-month avg", sub: `${monthLabel(shiftMonth(a.focusMonth, -3))} – ${monthLabel(prev)}`, b: { revenue: sum.revenue / 3, material: sum.material / 3, labour: sum.labour / 3, direct: sum.direct / 3, nonProd: sum.nonProd / 3, purchases: sum.purchases / 3 }, avg: true },
+    { label: "3-month avg", sub: `${monthLabel(shiftMonth(a.focusMonth, -3))} – ${monthLabel(prev)}`, b: { revenue: sum.revenue / 3, material: sum.material / 3, labour: sum.labour / 3, direct: sum.direct / 3, nonProd: sum.nonProd / 3 }, avg: true },
   ];
 }
 export const costOf = (b: Bucket, withLabour: boolean): number => b.material + (withLabour ? b.labour : 0);
 
-/** Cost % per day of the period (idle Sundays out) for the read-only sparkline; per month on a year view. */
+/** Cost % of the month up to and including each day: invoices arrive in lumps, so one day alone says nothing. */
+export function costToDate(byDay: Map<string, Bucket>, withLabour: boolean): Map<string, number | null> {
+  const out = new Map<string, number | null>();
+  let ym = "";
+  let revenue = 0;
+  let cost = 0;
+  for (const [d, b] of [...byDay.entries()].sort(([x], [y]) => x.localeCompare(y))) {
+    if (d.slice(0, 7) !== ym) { ym = d.slice(0, 7); revenue = 0; cost = 0; }
+    revenue += b.revenue;
+    cost += costOf(b, withLabour);
+    out.set(d, pctOf(cost, revenue));
+  }
+  return out;
+}
+
+/** Cost % (month to date) per day of the period (idle Sundays out) for the read-only sparkline; per month on a year view. */
 export function costTrend(a: { byDay: Map<string, Bucket>; byMonth: Map<string, Bucket>; period: Period; months: string[]; focusMonth: string; withLabour: boolean }): { key: string; pct: number | null }[] {
   if (a.period.mode === "ytd") {
     return a.months.filter((m) => m.slice(0, 4) === a.focusMonth.slice(0, 4)).map((m) => {
@@ -537,9 +528,10 @@ export function costTrend(a: { byDay: Map<string, Bucket>; byMonth: Map<string, 
       return { key: m, pct: pctOf(costOf(b, a.withLabour), b.revenue) };
     });
   }
+  const toDate = costToDate(a.byDay, a.withLabour);
   const dayKeys = [...a.byDay.keys()].filter((d) => inPeriod(a.period, d)).sort();
   return dropIdleSundays(dayKeys.map((d) => ({ d, b: a.byDay.get(d)! })), (x) => x.d, (x) => [x.b.revenue, x.b.material, x.b.labour])
-    .map(({ d, b }) => ({ key: d, pct: pctOf(costOf(b, a.withLabour), b.revenue) }));
+    .map(({ d }) => ({ key: d, pct: toDate.get(d) ?? null }));
 }
 
 // ---------------------------------------------------------------------------
@@ -674,9 +666,10 @@ export function stockTake(cs: CostStructure | null | undefined, today: string) {
 // ---------------------------------------------------------------------------
 export type FabMode = "previous" | "next";
 export type FabGran = "monthly" | "quarterly";
+export const FABRIC_ROWS_SHOWN = 10;
 export function fabricRows(cat: FabricCat | undefined, mode: FabMode) {
   const list = cat?.list ?? [];
-  return (mode === "next" ? list.filter((r) => r.next30Meters > 0).sort((a, b) => b.next30Meters - a.next30Meters) : list.filter((r) => r.meters > 0).sort((a, b) => b.meters - a.meters)).slice(0, 10);
+  return (mode === "next" ? list.filter((r) => r.next30Meters > 0).sort((a, b) => b.next30Meters - a.next30Meters) : list.filter((r) => r.meters > 0).sort((a, b) => b.meters - a.meters));
 }
 /** Meters posted: last 12 posting months, or last 8 quarters, newest first; cost per metre = issue cost ÷ meters. */
 export function fabricTrend(cat: FabricCat | undefined, gran: FabGran): { key: string; label: string; meters: number; perM: number | null }[] {
