@@ -8,15 +8,15 @@
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { auditModuleOf } from "./audit-modules";
-import { hasAnyRead, hasPermission, requirePermission, requireSuperAdmin } from "./rbac";
+import { hasAnyRead } from "./rbac";
 import { fileAreas } from "./file-areas";
 import { CONSIGNMENT_VALUES_READ, FABRIC_PRICE_READ, STOCK_ADJUSTMENT_VALUES_READ, TRIP_RATES_READ } from "./read-gates";
 import { getOrgId } from "./tenant";
 import { maySeeWorkerPrivate, WORKER_PRIVATE_FIELDS } from "./worker-private";
-import { GATED_KEYS, isVariantsConfigKey, PRICE_KEYS } from "../routes/kv-config";
+import { PRICE_KEYS } from "../routes/kv-config";
 import { getMailScope } from "../routes/mail-center";
 
-type Row = { resource: string; resourceId?: string; action?: string; actorUserId?: string | null; before: unknown; after: unknown };
+type Row = { resource: string; resourceId?: string; actorUserId?: string | null; before: unknown; after: unknown };
 /** Yes or no for every entry, or entry by entry where the page decides per record. */
 type Reader = (c: Context<Env>, rows: Row[]) => Promise<boolean | ((row: Row) => boolean)>;
 type Rule = {
@@ -132,11 +132,6 @@ const RULES: Record<string, Rule[]> = {
   "bom-templates": [],
   "fabric-tracking": [{ hides: named("price"), shownTo: anyRead(...FABRIC_PRICE_READ) }],
   "maintenance-config": [{ hides: (k, v) => PRICE_KEYS.has(k) && typeof v === "number", shownTo: anyRead("product-pricing") }],
-  // The option lists are open; what an option adds to the price is not.
-  "kv-config": [{
-    hides: (k, v) => PRICE_KEYS.has(k) && typeof v === "number",
-    shownTo: async (c) => (await hasPermission(c, "product-pricing", "read")) || ((row) => !isVariantsConfigKey(row.resourceId ?? "")),
-  }],
   "three-pl-vehicles": [{ hides: isAmount, shownTo: anyRead(...TRIP_RATES_READ) }],
   "three-pl-state-rates": [{ hides: isAmount, shownTo: anyRead(...TRIP_RATES_READ) }],
   // A write-off made from a service order: the same readers as the adjustment's own value.
@@ -226,72 +221,4 @@ export async function historyForReader<T extends Row>(c: Context<Env>, rows: T[]
       after: rules.reduce(without, row.after),
     };
   });
-}
-
-// ---------------------------------------------------------------------------
-// One record's history of accounts, settings and agents opens with the right of
-// its own page, on top of the read right of its name. (In the feed these are the
-// Super Admin's: SECURITY_RESOURCES in audit-modules.ts.) "users" has no rule:
-// its page asks for users:read, and so does its history.
-// ---------------------------------------------------------------------------
-type Entries = (c: Context<Env>, resourceId: string) => Promise<Response | ((row: Row) => boolean)>;
-
-/** What Settings > AI Connector shows everyone: the switches and the kinds of alert. */
-const CONNECTOR_SWITCH = /^(actions$|(action|module|module-high|switch|alert-type):)/;
-
-/** What the Agent Console and the assistant's agent_overview and teach_agent tools show: how the agents are set, their runs, their rules. */
-const AGENT_ENTRIES = new Set([
-  "pause", "resume", "auto_on", "auto_off", "gate", "phase", "kill-all", "kill-all-off", "run-now", "teach", "teach-retire",
-]);
-
-/** Sign-ins and questions to the assistant: the Super Admin's, and a person's own. */
-const ownOnly: Entries = async (c) => {
-  const me = who(c, "userId");
-  return (row) => isRole(c, "SUPER_ADMIN") || (!!me && [row.actorUserId, row.resourceId].includes(me));
-};
-
-const ENTRIES: Record<string, Entries> = {
-  auth: ownOnly,
-  "auth-oauth": ownOnly,
-  "auth-totp": ownOnly,
-  "connect-login": ownOnly,
-  "assistant-sql": ownOnly,
-  "assistant-tool": ownOnly,
-  "assistant-attachment": ownOnly,
-  "user-permissions": async (c) => requireSuperAdmin(c) ?? (() => true),
-  // GET /api/kv-config/:key: finance settings ask for their page's right.
-  "kv-config": async (c, key) => {
-    const gate = GATED_KEYS.find((g) => g.test(key));
-    return (gate && (await requirePermission(c, gate.resource, "read"))) ?? (() => true);
-  },
-  // GET /api/mcp-admin/me and its siblings: the switches, and what is about the person.
-  "ai-connector": async (c) => {
-    const me = who(c, "userId");
-    return (row) => {
-      if (isRole(c, "SUPER_ADMIN")) return true;
-      const id = row.resourceId ?? "";
-      if (CONNECTOR_SWITCH.test(id)) return true;
-      if (!me || valueOf(row, "leakCheck") !== undefined) return false;
-      const people = ["request", "ownerId", "delegateId", "decidedFor"].map((f) => valueOf(row, f));
-      return [row.actorUserId, id, ...people].includes(me) || id.endsWith(`:${me}`);
-    };
-  },
-  // Every signed-in person can ask the assistant for how the agents are set, their
-  // runs and their rules. Parameters and roll-backs are on the Super Admin's pages.
-  agents: async (c) => {
-    const planning = await hasPermission(c, "production-orders", "read");
-    return (row) => {
-      const action = row.action ?? "";
-      if (isRole(c, "SUPER_ADMIN") || AGENT_ENTRIES.has(action)) return true;
-      return planning && /^proposals-(approve|reject)$/.test(action);
-    };
-  },
-};
-
-/** Whether a record's history has a rule for which entries open (the same test goes through it). */
-export const hasEntryRule = (resource: string): boolean => Object.hasOwn(ENTRIES, resource);
-
-/** Which entries of one record this reader may open, or the page's own refusal. */
-export async function entriesForReader(c: Context<Env>, resource: string, resourceId: string): Promise<Response | ((row: Row) => boolean)> {
-  return hasEntryRule(resource) ? ENTRIES[resource](c, resourceId) : () => true;
 }

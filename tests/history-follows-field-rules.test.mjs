@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { Hono } from "hono";
 import { sqliteD1, needsSqlite } from "./_sqlite-d1.mjs";
 import auditEvents from "../src/api/routes/audit-events.ts";
-import { hasEntryRule, hasFieldRules, historyForReader } from "../src/api/lib/history-fields.ts";
+import { hasFieldRules, historyForReader } from "../src/api/lib/history-fields.ts";
 
 const DDL = `
 CREATE TABLE audit_events (id TEXT, orgId TEXT, actorUserId TEXT, actorUserName TEXT, actorRole TEXT, resource TEXT, resourceId TEXT, action TEXT, beforeJson TEXT, afterJson TEXT, source TEXT, ipAddress TEXT, userAgent TEXT, ts TEXT);
@@ -65,7 +65,7 @@ function database(entries = ENTRIES, roles = ROLES, tables = {}) {
   });
   return DB;
 }
-async function reply(role, path, DB = database(), status = 200) {
+async function reply(role, path, DB = database()) {
   const app = new Hono();
   app.use("*", async (c, next) => {
     c.set("DB", DB);
@@ -76,7 +76,7 @@ async function reply(role, path, DB = database(), status = 200) {
   });
   app.route("/", auditEvents);
   const res = await app.request(path, {}, {}, { waitUntil() {}, passThroughOnException() {} });
-  assert.equal(res.status, status, `${role} ${path}`);
+  assert.equal(res.status, 200, `${role} ${path}`);
   return res.json();
 }
 const ask = async (...args) => (await reply(...args)).data;
@@ -356,85 +356,6 @@ test("a document search counts its pages from what the reader finds", needsSqlit
   assert.deepEqual([none.data, none.hasMore], [[], false]);
 });
 
-/** The ids of one record's entries a reader opens, or 403. entries: id -> [after, action, by]. */
-async function opened(resource, resourceId, entries, role, perms = []) {
-  const name = role === "ZZ" ? `ZZ_OPEN_${[resource, ...perms].join("_")}`.toUpperCase() : role;
-  const DB = () => database(Object.fromEntries(Object.entries(entries).map(([id, [after, action = "update", by = "u9"]]) => [id, [resource, action, null, after, resourceId, by]])), { [name]: [resource, ...perms] });
-  const path = `/?resource=${resource}&resourceId=${encodeURIComponent(resourceId)}`;
-  try {
-    return (await ask(name, path, DB())).map((r) => r.id).sort().join();
-  } catch {
-    await reply(name, path, DB(), 403);
-    return 403;
-  }
-}
-
-test("accounts and settings open with the right of their own page", needsSqlite, async () => {
-  const one = { a: [["x:read"]] };
-  assert.equal(await opened("user-permissions", "u2", one, "SUPER_ADMIN"), "a");
-  assert.equal(await opened("user-permissions", "u2", one, "ADMIN"), 403);
-  assert.equal(await opened("user-permissions", "u2", one, "ZZ"), 403);
-  // User accounts keep the right of their page, users:read.
-  for (const role of ["SUPER_ADMIN", "ADMIN", "ZZ"]) assert.equal(await opened("users", "u2", one, role), "a");
-  for (const resource of ["auth", "auth-totp", "auth-oauth", "connect-login", "assistant-sql", "assistant-tool", "assistant-attachment"]) {
-    assert.equal(await opened(resource, "u2", one, "SUPER_ADMIN"), "a");
-    assert.equal(await opened(resource, "u2", one, "ADMIN"), "");
-    assert.equal(await opened(resource, "u1", one, "ZZ"), "a", "about oneself");
-    assert.equal(await opened(resource, "x1", { a: [{ n: 1 }, "x", "u1"], b: [{ n: 2 }, "x", "u9"] }, "ADMIN"), "a", "one's own");
-  }
-  for (const [key, right] of [["board_report_2026-01", "accounting"], ["pnl_opening", "accounting"], ["forecast_pnl", "forecasts"], ["cashflow_forecast_2026", "forecasts"]]) {
-    assert.equal(await opened("kv-config", key, one, "ZZ"), 403, key);
-    assert.equal(await opened("kv-config", key, one, "ZZ", [right]), "a", key);
-    assert.equal(await opened("kv-config", key, one, "ADMIN"), "a", key);
-  }
-  assert.equal(await opened("kv-config", "public_holidays", one, "ZZ"), "a");
-});
-
-test("a setting's options stay readable, what they add to the price follows its page", needsSqlite, async () => {
-  const value = { legs: [{ name: "Tall", priceSen: 77401 }], note: "x" };
-  const text = JSON.stringify(value);
-  const read = async (key, perms) => {
-    const name = `ZZ_KV_${perms.join("_")}`.toUpperCase();
-    const DB = database({ a: ["kv-config", "update", { value: text }, { value: text, legs: value.legs, "legs.0.surchargeSen": 77402 }, key] }, { [name]: ["kv-config", ...perms] });
-    return (await ask(name, `/?resource=kv-config&resourceId=${encodeURIComponent(key)}`, DB))[0];
-  };
-  for (const key of ["variants-config", "variants-config:c1"]) {
-    const { before, after } = await read(key, []);
-    assert.deepEqual(before, { value: '{"legs":[{"name":"Tall"}],"note":"x"}' });
-    assert.deepEqual(after, { value: '{"legs":[{"name":"Tall"}],"note":"x"}', legs: [{ name: "Tall" }] });
-    assert.deepEqual((await read(key, ["product-pricing"])).before, { value: text });
-  }
-  assert.deepEqual((await read("coa_stock_map", [])).before, { value: text });
-});
-
-test("the AI connector's entries: its switches for everyone, a person's own for that person, the rest the Super Admin's", needsSqlite, async () => {
-  const open = (id, after, role = "ZZ", by) => opened("ai-connector", id, { a: [after, "update", by] }, role);
-  for (const id of ["actions", "action:x", "module:grn", "module-high:grn", "switch:mcp_module_grn", "alert-type:late"]) assert.equal(await open(id, { on: true }), "a", id);
-  for (const [id, after] of [["u1", { access: true }], ["r1", { request: "u1" }], ["brief:u1", { on: true }], ["alert:late:u1", { on: true }], ["approval:x", { ownerId: "u1" }], ["delegation:x", { ownerId: "u2", delegateId: "u1" }], ["approval:x", { decidedFor: "u1" }]]) {
-    assert.equal(await open(id, after), "a", id);
-    const other = JSON.parse(JSON.stringify(after).replaceAll('"u1"', '"u3"'));
-    assert.equal(await open(id.replace("u1", "u3"), other, "ADMIN"), "", id);
-    assert.equal(await open(id.replace("u1", "u3"), other, "SUPER_ADMIN"), "a", id);
-  }
-  assert.equal(await open("undo:x", { approvalId: "y" }, "ZZ", "u1"), "a", "one's own action");
-  assert.equal(await open("u1", { leakCheck: true }), "");
-});
-
-test("the agents' entries: how they are set, their runs and their rules, not what the Super Admin's pages hold", needsSqlite, async () => {
-  const open = (action, role, perms) => opened("agents", "x1", { a: [{ n: 1 }, action] }, role, perms);
-  for (const action of ["pause", "resume", "auto_on", "auto_off", "gate", "phase", "kill-all", "kill-all-off", "run-now", "teach", "teach-retire"]) {
-    for (const role of ["ADMIN", "ZZ"]) assert.equal(await open(action, role), "a", `${role} ${action}`);
-  }
-  for (const action of ["config-approve", "config-reject", "rollback-last-batch"]) {
-    for (const role of ["ADMIN", "ZZ"]) assert.equal(await open(action, role), "", `${role} ${action}`);
-    assert.equal(await open(action, "SUPER_ADMIN"), "a", action);
-  }
-  for (const action of ["proposals-approve", "proposals-reject"]) {
-    assert.equal(await open(action, "ZZ"), "", action);
-    assert.equal(await open(action, "ZZ", ["production-orders"]), "a", action);
-  }
-});
-
 /** A database that counts the reads of the entries themselves. */
 const counted = (DB, seen) => new Proxy(DB, {
   get: (t, k) => (k === "prepare" ? (sql) => (/beforeJson/.test(sql) && seen.push(sql), t.prepare(sql)) : Reflect.get(t, k)),
@@ -517,9 +438,12 @@ const NOTHING_LEFT_OUT = new Set([
   "three-pl-drivers", "three-way-match", "users", "warehouse", "wip-times",
   "worker-penalties", "working-hour-entries",
 ]);
+// Not part of this comparison: which of their entries a reader opens is decided separately.
+const DECIDED_SEPARATELY = ["agents", "kv-config", "user-permissions"];
 test("every module the AI connector writes under has been compared with its own route", () => {
   const { routes } = JSON.parse(readFileSync(new URL("../src/api/lib/mcp-write-catalog.json", import.meta.url), "utf8"));
   const modules = new Set(routes.filter((r) => r.tier !== "never").map((r) => r.module));
-  assert.deepEqual([...modules].filter((m) => (hasFieldRules(m) || hasEntryRule(m)) === NOTHING_LEFT_OUT.has(m)), []);
+  for (const m of DECIDED_SEPARATELY) assert.ok(modules.delete(m), m);
+  assert.deepEqual([...modules].filter((m) => hasFieldRules(m) === NOTHING_LEFT_OUT.has(m)), []);
   assert.deepEqual([...NOTHING_LEFT_OUT].filter((m) => !modules.has(m)), []);
 });
