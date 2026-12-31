@@ -82,6 +82,39 @@ export class SupabaseStorageNotConfiguredError extends Error {
   }
 }
 
+/** An upload the store answered with a refusal. `name` and `code` carry no file name. */
+export class StorageRefusedError extends Error {
+  readonly code: number;
+  readonly reason: string;
+  constructor(message: string, code: number, reason: string) {
+    super(message);
+    this.code = code;
+    this.reason = reason;
+  }
+}
+
+// The store answers HTTP 400 for most refusals and puts the real status in the body.
+function storageRefusal(message: string, status: number, body: string): StorageRefusedError {
+  try {
+    const j = JSON.parse(body) as { statusCode?: unknown; error?: unknown };
+    return new StorageRefusedError(message, Number(j.statusCode) || status, String(j.error ?? ""));
+  } catch {
+    return new StorageRefusedError(message, status, "");
+  }
+}
+
+/**
+ * One part of an object key. The store refuses every other character with 400
+ * InvalidKey (supabase/storage `isValidKey`): a Chinese name, "#", "%", "[",
+ * "~", or the narrow space a Mac puts before "PM" in a screenshot's name.
+ * A name the store already takes is returned unchanged.
+ */
+export function storageNamePart(name: string): string {
+  return Array.from(name, (ch) =>
+    /^[A-Za-z0-9_!.*'() &$=@;:+,?-]$/.test(ch) ? ch : `=${ch.codePointAt(0)!.toString(16)}=`,
+  ).join("");
+}
+
 /**
  * Backwards-compatible alias for callers that still catch
  * `R2BucketNotConfiguredError`. The error class itself was renamed to
@@ -200,9 +233,7 @@ export async function putFile(
   });
   if (!res.ok) {
     const text = await safeReadText(res);
-    throw new Error(
-      `[supabase-storage] putFile ${bucket}/${key} failed: ${res.status} ${text}`,
-    );
+    throw storageRefusal(`[supabase-storage] putFile ${bucket}/${key} failed: ${res.status} ${text}`, res.status, text);
   }
   return key;
 }
