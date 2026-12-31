@@ -201,7 +201,7 @@ app.get("/", async (c) => {
   // same version (it is not keyed by it, so a deploy that adds fields would
   // otherwise keep serving the old shape until a source table changed —
   // which is what hid #1538's month split on 2026-11-22).
-  const overviewV = "v32"; // v32 (2026-12-25): same shape, retires copies signed after the compute (BUG-2026-12-25-965); v31 (2026-11-22): backlogByDept[].byMonth + activeJobsByMonth; v30: capacityDays outsource/inHouse; v29: punched-in headcount
+  const overviewV = "v33"; // v33 (2026-12-31): fabric lists carry every fabric, not 25; v32 (2026-12-25): same shape, retires copies signed after the compute (BUG-2026-12-25-965); v31 (2026-11-22): backlogByDept[].byMonth + activeJobsByMonth; v30: capacityDays outsource/inHouse; v29: punched-in headcount
   if (period === "all") {
     const [snap, sig] = await Promise.all([
       readSnapshot(c.var.DB, orgId),
@@ -1777,8 +1777,9 @@ app.get("/", async (c) => {
         .sort(
           (a, b) =>
             b.meters - a.meters || b.next30Meters - a.next30Meters,
-        )
-        .slice(0, 25);
+        );
+      // Every fabric, not the top 25: the cards show 10 and "Show more"
+      // opens the rest (owner 2026-12-31).
     };
     // Metres cut per month, whatever period is selected: this is the trend.
     const fabMonthByCat = (cat: string) => {
