@@ -66,6 +66,7 @@ import {
 import { ensureStockOrderSchema } from "../lib/stock-orders";
 import { fewTrips, joinedBatch, joinedReads } from "../lib/db-reads";
 import { tuples } from "../lib/sql-values";
+import { changeLineSpecials, parseSpecialsRequest } from "../lib/so-specials-change";
 import { freshReads } from "../lib/worker-perf";
 import {
   deliveryNos, linesLeftShort, loadDeliveryHolds, loadOrderCover, piecesTheCancelSentBack, planHeldBack, planStockFirst,
@@ -6523,6 +6524,50 @@ app.patch("/:id/prices", async (c) => {
       { success: false, error: msg || "Internal error updating prices" },
       500,
     );
+  }
+});
+
+// ---------------------------------------------------------------------------
+// PATCH /api/sales-orders/:id/specials (HK-0234): the special order of one line
+// that nobody has started, while other lines of the order are in production.
+//
+// Body: { itemId, specials: string[] (option names), unitPriceSen (the new price, as shown) }
+// ---------------------------------------------------------------------------
+app.patch("/:id/specials", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "update");
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
+  if (isCustomerScoped(c)) {
+    return c.json({ success: false, error: "Forbidden" }, 403);
+  }
+  const id = c.req.param("id");
+  try {
+    const request = parseSpecialsRequest(await c.req.json().catch(() => null));
+    if (!request) return c.json({ success: false, error: "Pick a line and its special orders" }, 400);
+    const db = c.var.DB;
+    const so = await db.prepare("SELECT * FROM sales_orders WHERE id = ?").bind(id).first<SalesOrderRow>();
+    if (!so) return c.json({ success: false, error: "Sales order not found" }, 404);
+    const outcome = await changeLineSpecials(db, so, request, await actorName(c, "Admin"));
+    if (!outcome.ok) return c.json(outcome.body, outcome.status);
+
+    try {
+      const orgId = getOrgId(c);
+      await invalidateHubChangeSnapshots(db, orgId, "sales");
+      await invalidateProductionListCaches(c, orgId);
+    } catch (err) {
+      console.warn("[PATCH /api/sales-orders/:id/specials] cache invalidation failed:", err instanceof Error ? err.message : String(err));
+    }
+    await emitAudit(c, {
+      resource: "sales-orders",
+      resourceId: id,
+      action: "specials-change",
+      before: { itemId: request.itemId, ...outcome.before },
+      after: { itemId: request.itemId, ...outcome.after, productionOrders: outcome.productionOrders },
+    });
+    return c.json({ success: true, data: outcome.after });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[PATCH /api/sales-orders/:id/specials] failed:", msg, err);
+    return c.json({ success: false, error: msg || "Internal error changing the special order" }, 500);
   }
 });
 

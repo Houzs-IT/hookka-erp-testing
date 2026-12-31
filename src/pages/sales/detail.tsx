@@ -30,6 +30,7 @@ import { DatesEditModal } from "@/components/orders/DatesEditModal";
 import { PoNumberEditModal } from "@/components/orders/PoNumberEditModal";
 import { PricesEditModal } from "@/components/orders/PricesEditModal";
 import { FabricSwapModal } from "@/components/orders/FabricSwapModal";
+import { SpecialsChangeModal } from "@/components/orders/SpecialsChangeModal";
 // generateSOPdf is dynamic-imported at the click handler so the 1MB jspdf
 // vendor chunk only ships when the user actually prints.
 import { DocumentChainMap } from "@/components/ui/document-chain-map";
@@ -800,6 +801,7 @@ export default function SalesOrderDetailPage() {
   const [pricesModalOpen, setPricesModalOpen] = useState(false);
   // Fabric swap (HK-0211) — must match PATCH /:id/fabric; the server checks the rest.
   const [fabricModalOpen, setFabricModalOpen] = useState(false);
+  const [specialsModalOpen, setSpecialsModalOpen] = useState(false);
   const canEditPrices = !!order && orderResp?.success === true && !orderResp.pricesLockReason;
 
   const customerLockReason = shippedDo
@@ -1447,6 +1449,11 @@ export default function SalesOrderDetailPage() {
                 <Edit className="h-4 w-4" /> Change Fabric
               </Button>
             )}
+            {order && (order.status === "CONFIRMED" || order.status === "IN_PRODUCTION") && (
+              <Button variant="outline" size="sm" onClick={() => setSpecialsModalOpen(true)} title="Change the special order of a line nobody has started on">
+                <Edit className="h-4 w-4" /> Change Special Order
+              </Button>
+            )}
             {!canEdit && productionWindowLocked && (
               <>
                 <Button
@@ -1754,6 +1761,20 @@ export default function SalesOrderDetailPage() {
           onSaved={(lines) => {
             setFabricModalOpen(false);
             toast.success(`Fabric changed on ${lines} line${lines === 1 ? "" : "s"}.`);
+            invalidateCachePrefix("/api/sales-orders");
+            invalidateCachePrefix("/api/production-orders");
+            fetchOrder();
+          }}
+        />
+      )}
+
+      {specialsModalOpen && (
+        <SpecialsChangeModal
+          order={order}
+          onClose={() => setSpecialsModalOpen(false)}
+          onSaved={() => {
+            setSpecialsModalOpen(false);
+            toast.success("Special order changed.");
             invalidateCachePrefix("/api/sales-orders");
             invalidateCachePrefix("/api/production-orders");
             fetchOrder();
