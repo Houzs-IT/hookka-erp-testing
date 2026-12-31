@@ -26,6 +26,7 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, hasPermission } from "../lib/rbac";
 import { blankSurcharges } from "./kv-config";
+import { keepCustomerOptionPrices } from "../lib/own-option-prices";
 import { todayYmdMY } from "../../lib/utils";
 
 const app = new Hono<Env>();
@@ -209,6 +210,8 @@ app.post("/changes", async (c) => {
   if (body.config === undefined || body.config === null) {
     return c.json({ success: false, error: "config is required" }, 400);
   }
+  // The company list is only a reference: every customer keeps the prices of now.
+  if (scope === "master") await keepCustomerOptionPrices(c.var.DB);
   const id = genId();
   const configStr = JSON.stringify(body.config);
   await c.var.DB.prepare(
@@ -236,13 +239,14 @@ app.delete("/changes/:id", async (c) => {
   if (denied) return denied;
   const id = c.req.param("id");
   const existing = await c.var.DB.prepare(
-    `SELECT id FROM maintenance_config_history WHERE id = ?`,
+    `SELECT id, scope FROM maintenance_config_history WHERE id = ?`,
   )
     .bind(id)
-    .first<{ id: string }>();
+    .first<{ id: string; scope: string }>();
   if (!existing) {
     return c.json({ success: false, error: "Not found" }, 404);
   }
+  if (existing.scope === "master") await keepCustomerOptionPrices(c.var.DB);
   await c.var.DB.prepare(
     `DELETE FROM maintenance_config_history WHERE id = ?`,
   )

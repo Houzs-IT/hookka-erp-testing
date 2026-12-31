@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { keepCustomerOptionPrices } from "../../lib/own-option-prices";
 import type { Env } from "../../worker";
 import { requirePermission } from "../../lib/rbac";
 import { autofillWorkingHoursFromPunch } from "../../lib/punch-autofill";
@@ -34,6 +35,9 @@ app.post("/sync-maintenance-history-from-kv", async (c) => {
   const db = c.var.DB;
   const dryRun = c.req.query("dryRun") === "true";
   const today = todayYmdMY();
+
+  // The company list gets a dated row below: every customer keeps the prices of now.
+  if (!dryRun) await keepCustomerOptionPrices(db);
 
   // Load every kv_config row that's a maintenance blob.
   const kvRes = await db

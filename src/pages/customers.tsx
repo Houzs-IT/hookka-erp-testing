@@ -83,6 +83,7 @@ import { ConsentFormDownloads } from "@/components/customer/ConsentFormDownloads
 import { FLOW_FILE_ACCEPT } from "@/lib/flow-files";
 import { useSofaSeatHeights } from "@/lib/use-sofa-seat-heights";
 import { fetchVariantsConfig, readKvConfig } from "@/lib/kv-config";
+import { addMissingOptions } from "@/lib/variants-config-merge";
 import { sofaSeatLabel } from "@/lib/sofa-seat-heights";
 import { useDiscardGuard, useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { figureOrDash } from "@/lib/loading-figure";
@@ -1597,8 +1598,8 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
 // Specials / Sofa Sizes / Sofa Leg Heights / Sofa Specials, plus a Fabrics
 // price-tier list (PRICE_1 / PRICE_2 / PRICE_3). Each customer keeps their
 // OWN copy of this blob keyed kv_config['variants-config:<customerId>'] —
-// snapshotted at customer setup; from then on master changes don't flow
-// through automatically.
+// filled from master before every master change (lib/own-option-prices.ts), so
+// a master change never moves a customer's price.
 //
 // UX mirrors src/pages/products/index.tsx MaintenanceView:
 //   - Tabbed view (BEDFRAME: Divan / Total / Gaps / Leg / Specials,
@@ -1748,11 +1749,15 @@ function CustomerMaintenancePanel({ customerId, customerName }: { customerId: st
     setLoading(true);
     setErrorMsg("");
     setSeeded(null);
-    readKvConfig<unknown>(customerKey)
-      .then((saved) => {
+    Promise.all([
+      readKvConfig<Record<string, unknown>>(customerKey),
+      readKvConfig<Record<string, unknown>>("variants-config"),
+    ])
+      .then(([saved, company]) => {
         if (cancelled) return;
         if (saved) {
-          const cfg = parseCustMaintConfig(saved);
+          // With the options only the company list has: an order offers those too.
+          const cfg = parseCustMaintConfig(addMissingOptions(saved, company));
           setConfig(cfg);
           setSavedConfig(cfg);
           setSeeded(true);
@@ -1813,8 +1818,8 @@ function CustomerMaintenancePanel({ customerId, customerName }: { customerId: st
     if (!(await confirm({
       title: "Copy from Master?",
       message:
-        `Copy current Master Maintenance values to "${customerName}"?\n\n` +
-        `This gives ${customerName} its own prices. Later changes to the master list will not change them: from now on you edit ${customerName}'s prices here.`,
+        `Give "${customerName}" its own price for every option it has none for yet, at today's master price?\n\n` +
+        `Prices ${customerName} already has stay as they are. Later changes to the master list will not change them: you edit ${customerName}'s prices here.`,
     }))) return;
     setCopying(true);
     setErrorMsg("");
@@ -2051,8 +2056,8 @@ function CustomerMaintenancePanel({ customerId, customerName }: { customerId: st
           </div>
         ) : seeded === null ? null : seeded === false || !config ? (
           <div className="text-center py-10 text-sm text-[#6B7280] bg-[#FAF9F7] rounded-md border border-dashed border-[#E2DDD8]">
-            <p className="mb-2">{customerName} has no own prices yet.</p>
-            <p className="text-xs">Click <strong>Copy from Master Maintenance</strong> above to give it its own prices. After that, your changes apply to this customer only.</p>
+            <p className="mb-2">{customerName} has no own prices yet and pays the master prices of today.</p>
+            <p className="text-xs">They become its own before the master list is next changed. To change them now, click <strong>Copy from Master Maintenance</strong> above; your changes then apply to this customer only.</p>
           </div>
         ) : (
           <div className="space-y-3">

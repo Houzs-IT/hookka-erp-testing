@@ -42,7 +42,7 @@ import {
   repriceSavedSpecialsLine,
   type CustomSpecialInput,
 } from "../../lib/special-order-surcharge";
-import { loadSpecialsConfig } from "../lib/specials-config";
+import { specialsByCustomer } from "../lib/specials-config";
 import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { emitAudit } from "../lib/audit";
 import { ensureInvoicePoLinkColumn } from "../lib/invoice-po-link";
@@ -1335,7 +1335,7 @@ app.get("/backfill-special-order-surcharge", async (c) => {
   if (su) return su;
   const db = c.var.DB;
 
-  const cfgSpecials = await loadSpecialsConfig(db);
+  const specialsOf = specialsByCustomer(db);
 
   // Every SO line that names a special order. We compute the owed surcharge in
   // JS (shared helper = same rule the write path now uses) rather than in SQL,
@@ -1349,7 +1349,7 @@ app.get("/backfill-special-order-surcharge", async (c) => {
               i.basePriceSen AS basePriceSen, i.unitPriceSen AS unitPriceSen,
               i.discountSen AS discountSen, i.lineTotalSen AS lineTotalSen,
               i.quantity AS quantity,
-              s.companySOId AS companySOId, s.status AS so_status,
+              s.companySOId AS companySOId, s.customerId AS customerId, s.status AS so_status,
               s.customerName AS customerName, s.createdAt AS createdAt,
               s.isServiceOrder AS isServiceOrder
          FROM sales_order_items i
@@ -1368,7 +1368,7 @@ app.get("/backfill-special-order-surcharge", async (c) => {
       specialOrderPriceSen: number | null; basePriceSen: number | null;
       unitPriceSen: number | null; discountSen: number | null;
       lineTotalSen: number | null; quantity: number | null;
-      companySOId: string | null; soStatus: string | null;
+      companySOId: string | null; customerId: string | null; soStatus: string | null;
       customerName: string | null; createdAt: string | null;
       isServiceOrder: boolean | number | null;
     }>();
@@ -1392,7 +1392,7 @@ app.get("/backfill-special-order-surcharge", async (c) => {
     // a deliberate 0 can't be told apart from a missed one HERE, so we only
     // touch rows that owe money AND currently sit at 0.
     if (charged > 0) continue;
-    const owed = deriveSpecialOrderSurchargeSen(r.specialOrder, null, cfgSpecials);
+    const owed = deriveSpecialOrderSurchargeSen(r.specialOrder, null, await specialsOf(r.customerId));
     if (owed <= 0) continue;
 
     const qty = Number(r.quantity) || 1;
@@ -1699,7 +1699,7 @@ async function buildInvoicedFixPlan(
       bind: (...a: unknown[]) => { all: <T>() => Promise<{ results?: T[] }> };
     };
   },
-  cfgSpecials: Awaited<ReturnType<typeof loadSpecialsConfig>>,
+  specialsOf: ReturnType<typeof specialsByCustomer>,
 ): Promise<{ fixes: InvoicedFix[]; needsManual: Array<Record<string, unknown>> }> {
   const soRows = await db
     .prepare(
@@ -1708,7 +1708,7 @@ async function buildInvoicedFixPlan(
               i.specialOrder AS specialOrder,
               i.specialOrderPriceSen AS specialOrderPriceSen,
               i.quantity AS quantity,
-              s.companySOId AS companySOId, s.isServiceOrder AS isServiceOrder
+              s.companySOId AS companySOId, s.customerId AS customerId, s.isServiceOrder AS isServiceOrder
          FROM sales_order_items i
          JOIN sales_orders s ON s.id = i.salesOrderId
         WHERE i.specialOrder IS NOT NULL AND i.specialOrder != ''
@@ -1719,7 +1719,7 @@ async function buildInvoicedFixPlan(
       itemId: string; salesOrderId: string; productCode: string | null;
       fabricCode: string | null; specialOrder: string | null;
       specialOrderPriceSen: number | null; quantity: number | null;
-      companySOId: string | null; isServiceOrder: boolean | number | null;
+      companySOId: string | null; customerId: string | null; isServiceOrder: boolean | number | null;
     }>();
 
   const owedBySo = new Map<string, Array<{ key: string; owed: number; productCode: string }>>();
@@ -1728,7 +1728,7 @@ async function buildInvoicedFixPlan(
     if (r.isServiceOrder === true || r.isServiceOrder === 1) continue;
     if (String(r.companySOId ?? "").toUpperCase().startsWith("SV-")) continue;
     if ((Number(r.specialOrderPriceSen) || 0) > 0) continue;
-    const owed = deriveSpecialOrderSurchargeSen(r.specialOrder, null, cfgSpecials);
+    const owed = deriveSpecialOrderSurchargeSen(r.specialOrder, null, await specialsOf(r.customerId));
     if (owed <= 0) continue;
     const key = `${(r.productCode ?? "").trim()}|${(r.fabricCode ?? "").trim()}`;
     if (!owedBySo.has(r.salesOrderId)) owedBySo.set(r.salesOrderId, []);
@@ -1836,7 +1836,7 @@ async function buildInvoicedFixPlan(
 app.get("/backfill-invoiced-plan", async (c) => {
   const su = requireSuperAdmin(c);
   if (su) return su;
-  const cfg = await loadSpecialsConfig(c.var.DB);
+  const cfg = specialsByCustomer(c.var.DB);
   const { fixes, needsManual } = await buildInvoicedFixPlan(
     c.var.DB as never,
     cfg,
@@ -1922,7 +1922,7 @@ app.post("/backfill-special-order-surcharge", async (c) => {
     );
   }
 
-  const cfgSpecials = await loadSpecialsConfig(db);
+  const specialsOf = specialsByCustomer(db);
 
   const rows = await db
     .prepare(
@@ -1931,7 +1931,7 @@ app.post("/backfill-special-order-surcharge", async (c) => {
               i.specialOrderPriceSen AS specialOrderPriceSen,
               i.unitPriceSen AS unitPriceSen, i.discountSen AS discountSen,
               i.quantity AS quantity,
-              s.companySOId AS companySOId, s.isServiceOrder AS isServiceOrder
+              s.companySOId AS companySOId, s.customerId AS customerId, s.isServiceOrder AS isServiceOrder
          FROM sales_order_items i
          JOIN sales_orders s ON s.id = i.salesOrderId
         WHERE i.specialOrder IS NOT NULL AND i.specialOrder != ''
@@ -1941,7 +1941,7 @@ app.post("/backfill-special-order-surcharge", async (c) => {
       itemId: string; salesOrderId: string; specialOrder: string | null;
       specialOrderPriceSen: number | null; unitPriceSen: number | null;
       discountSen: number | null; quantity: number | null;
-      companySOId: string | null; isServiceOrder: boolean | number | null;
+      companySOId: string | null; customerId: string | null; isServiceOrder: boolean | number | null;
     }>();
 
   // Which SOs already have an invoice — needed for the default scope.
@@ -1962,7 +1962,7 @@ app.post("/backfill-special-order-surcharge", async (c) => {
     if (String(r.companySOId ?? "").toUpperCase().startsWith("SV-")) continue;
     if ((Number(r.specialOrderPriceSen) || 0) > 0) continue; // idempotent
     if (onlySoNos && !onlySoNos.has(String(r.companySOId ?? "").trim())) continue;
-    const owed = deriveSpecialOrderSurchargeSen(r.specialOrder, null, cfgSpecials);
+    const owed = deriveSpecialOrderSurchargeSen(r.specialOrder, null, await specialsOf(r.customerId));
     if (owed <= 0) continue;
     if (scope === "uninvoiced" && invoicedSoIds.has(r.salesOrderId)) {
       skippedInvoiced.add(r.salesOrderId);
@@ -2079,8 +2079,8 @@ async function planConfigOnlySpecials(c: Parameters<typeof requireSuperAdmin>[0]
   const db = c.var.DB;
   const orgId = getOrgId(c);
   const cfg = {
-    bed: await loadSpecialsConfig(db),
-    sofa: await loadSpecialsConfig(db, "sofaSpecials"),
+    bed: specialsByCustomer(db),
+    sofa: specialsByCustomer(db, "sofaSpecials"),
   };
 
   type Row = {
@@ -2088,12 +2088,13 @@ async function planConfigOnlySpecials(c: Parameters<typeof requireSuperAdmin>[0]
     specialOrder: string | null; customSpecials: unknown;
     specialOrderPriceSen: number | null; unitPriceSen: number | null;
     lineTotalSen: number | null; quantity: number | null; docTotalSen: number | null;
+    customerId: string | null;
   };
   const soRes = await db
     .prepare(
       `SELECT i.id, i.sales_order_id AS doc_id, s.company_so_id AS doc_no, i.item_category,
               i.special_order, i.custom_specials, i.special_order_price_sen,
-              i.unit_price_sen, i.line_total_sen, i.quantity, s.total_sen AS doc_total_sen
+              i.unit_price_sen, i.line_total_sen, i.quantity, s.total_sen AS doc_total_sen, s.customer_id
          FROM sales_order_items i JOIN sales_orders s ON s.id = i.sales_order_id
         WHERE i.special_order IS NOT NULL AND i.special_order <> ''
           AND (s.is_service_order IS NULL OR s.is_service_order = false)
@@ -2107,7 +2108,7 @@ async function planConfigOnlySpecials(c: Parameters<typeof requireSuperAdmin>[0]
     .prepare(
       `SELECT i.id, i.consignment_order_id AS doc_id, o.company_co_id AS doc_no, i.item_category,
               i.special_order, NULL AS custom_specials, i.special_order_price_sen,
-              i.unit_price_sen, i.line_total_sen, i.quantity, o.total_sen AS doc_total_sen
+              i.unit_price_sen, i.line_total_sen, i.quantity, o.total_sen AS doc_total_sen, o.customer_id
          FROM consignment_order_items i JOIN consignment_orders o ON o.id = i.consignment_order_id
         WHERE i.special_order IS NOT NULL AND i.special_order <> ''
           AND o.status <> 'CANCELLED'
@@ -2127,7 +2128,7 @@ async function planConfigOnlySpecials(c: Parameters<typeof requireSuperAdmin>[0]
   );
 
   const plan = (kind: "SO" | "CO", rows: Row[], issued: Set<string>) =>
-    rows.flatMap((r) => {
+    Promise.all(rows.map(async (r) => {
       let customs: CustomSpecialInput[] | null = null;
       try {
         const p = typeof r.customSpecials === "string" ? JSON.parse(r.customSpecials) : r.customSpecials;
@@ -2136,7 +2137,7 @@ async function planConfigOnlySpecials(c: Parameters<typeof requireSuperAdmin>[0]
       const charged = Number(r.specialOrderPriceSen) || 0;
       const fix = repriceSavedSpecialsLine(
         { specialOrder: r.specialOrder, customSpecials: customs, chargedSen: charged },
-        r.itemCategory === "SOFA" ? cfg.sofa : cfg.bed,
+        await (r.itemCategory === "SOFA" ? cfg.sofa : cfg.bed)(r.customerId),
       );
       if (fix.deltaSen <= 0 && fix.text === (r.specialOrder ?? "")) return [];
       const qty = Number(r.quantity) || 1;
@@ -2148,10 +2149,10 @@ async function planConfigOnlySpecials(c: Parameters<typeof requireSuperAdmin>[0]
         unitPriceSen: Number(r.unitPriceSen) || 0, lineTotalSen: Number(r.lineTotalSen) || 0,
         docTotalSen: Number(r.docTotalSen) || 0,
       }];
-    });
+    })).then((x) => x.flat());
   return [
-    ...plan("SO", soRes.results ?? [], issuedSo),
-    ...plan("CO", coRes.results ?? [], issuedCo),
+    ...(await plan("SO", soRes.results ?? [], issuedSo)),
+    ...(await plan("CO", coRes.results ?? [], issuedCo)),
   ];
 }
 

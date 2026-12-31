@@ -117,7 +117,7 @@ Money is integer sen; many product columns are legacy camelCase.
 | `app.get("/:productId")` (costing) | `src/api/routes/product-costing.ts:336` | Costing of the ACTIVE BOM: labour, materials at the supplier price in effect today, fabric tiers; engine `computeCosting` `src/lib/product-costing.ts:265` |
 | `app.put("/:id")` (master) | `src/api/routes/bom-master-templates.ts:127` | Master preset upsert; bulk replace is `app.put("/")` `:217` (clears sibling isDefault) |
 | `resolveMaintenanceConfigAsOf` | `src/api/routes/maintenance-config.ts:66` | Newest-as-of-today config resolver |
-| `app.post("/changes")` | `src/api/routes/maintenance-config.ts:174` | Append effective-dated config row |
+| `app.post("/changes")` | `src/api/routes/maintenance-config.ts:182` | Append effective-dated config row |
 | `resolveRow` | `src/api/routes/mdm.ts:148` | Mark queue row MERGED/DISMISSED (flag only) |
 
 ## Gotchas

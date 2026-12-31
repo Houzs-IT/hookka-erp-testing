@@ -66,3 +66,48 @@ export function mergeVariantsConfig(
   }
   return out;
 }
+
+/** The lists whose entries carry a price ({ value, priceSen }). */
+export const PRICED_OPTION_LISTS = [
+  "divanHeights",
+  "totalHeights",
+  "legHeights",
+  "specials",
+  "sofaLegHeights",
+  "sofaSpecials",
+] as const;
+const PLAIN_OPTION_LISTS = ["gaps", "sofaSizes"] as const;
+
+type Config = Record<string, unknown>;
+const listOf = (cfg: Config | null | undefined, key: string): unknown[] => {
+  const v = cfg?.[key];
+  return Array.isArray(v) ? v : [];
+};
+const nameOf = (it: unknown): string => {
+  const v = it && typeof it === "object" ? (it as CfgItem).value : it;
+  return typeof v === "string" ? v : "";
+};
+
+/**
+ * The customer's own lists plus every option only the company has, at the
+ * company's price. What the customer already has is never touched, so
+ * mergeVariantsConfig prices an order the same before and after.
+ */
+export function addMissingOptions(own: Config | null | undefined, company: Config | null | undefined): Config {
+  const out: Config = { ...own };
+  for (const key of [...PRICED_OPTION_LISTS, ...PLAIN_OPTION_LISTS]) {
+    const mine = listOf(own, key);
+    const has = new Set(mine.map(nameOf));
+    const missing = listOf(company, key).filter((it) => nameOf(it) && !has.has(nameOf(it)));
+    if (missing.length > 0) out[key] = [...mine, ...missing];
+  }
+  return out;
+}
+
+/** Whether an option of `before` has another price in `after`, or is gone from it. */
+export function optionPriceMoves(before: Config | null | undefined, after: Config | null | undefined): boolean {
+  return PRICED_OPTION_LISTS.some((key) => {
+    const now = new Map(listOf(after, key).map((it) => [nameOf(it), (it as CfgItem | null)?.priceSen]));
+    return listOf(before, key).some((it) => nameOf(it) && (!now.has(nameOf(it)) || now.get(nameOf(it)) !== (it as CfgItem).priceSen));
+  });
+}

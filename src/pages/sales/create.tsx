@@ -38,7 +38,7 @@ import {
   specialCodeForName,
   specialNameForCode,
   HB_DIVAN_TOP_COMBO_DISCOUNT_SEN,
-} from "../../lib/special-order-surcharge";import { fetchVariantsConfig, getVariantsConfigSync, subscribeKvConfig, VARIANTS_CONFIG_KEY } from "@/lib/kv-config";
+} from "../../lib/special-order-surcharge";import { fetchVariantsConfig, getVariantsConfigSync, subscribeKvConfig, VARIANTS_CONFIG_KEY, OWN_OPTIONS_UNREAD, readKvConfig } from "@/lib/kv-config";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { SaveBlockers, reportSaveBlockers } from "@/lib/save-blockers";
 import { useNavGuard } from "@/lib/use-nav-guard";
@@ -854,17 +854,17 @@ function CreateSalesOrderPage() {
         .then((r) => r.json() as Promise<{ success?: boolean; data?: unknown }>)
         .then((j) => (j?.success ? (j.data as Record<string, unknown> | null) : null))
         .catch(() => null),
-      fetch(`/api/kv-config/${encodeURIComponent(`variants-config:${customerId}`)}`)
-        .then((r) => r.json() as Promise<{ success?: boolean; data?: unknown }>)
-        .then((j) => (j?.success ? (j.data as Record<string, unknown> | null) : null))
-        .catch(() => null),
+      readKvConfig<Record<string, unknown>>(`variants-config:${customerId}`).catch(() => {
+        if (!cancelled) toast.error(OWN_OPTIONS_UNREAD);
+        return null;
+      }),
     ]).then(([master, customer]) => {
       if (cancelled) return;
       applyCfg(mergeVariantsConfig(master, customer));
     });
 
     return () => { cancelled = true; };
-  }, [customerId, variantsTick]);
+  }, [customerId, variantsTick, toast]);
 
   // Live-refresh hook: subscribe to variants-config writes so dropdowns
   // pick up new entries the moment Maintenance Save fires (in any tab).

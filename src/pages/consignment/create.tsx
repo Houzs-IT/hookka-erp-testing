@@ -27,7 +27,7 @@ import {
   SEAT_HEIGHT_OPTIONS,
 } from "@/lib/pricing-options";
 import { calcSpecialsSurchargeSen, specialNameForCode, HB_DIVAN_TOP_COMBO_DISCOUNT_SEN } from "@/lib/special-order-surcharge";
-import { fetchVariantsConfig, getVariantsConfigSync } from "@/lib/kv-config";
+import { fetchVariantsConfig, getVariantsConfigSync, OWN_OPTIONS_UNREAD, readKvConfig } from "@/lib/kv-config";
 import { mergeVariantsConfig } from "@/lib/variants-config-merge";
 import { tieredLineBasePriceSen } from "@/lib/order-line-tier-price";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -410,18 +410,18 @@ function CreateConsignmentOrderPage() {
       });
       return () => { cancelled = true; };
     }
-    const readKv = (key: string) =>
-      fetch(`/api/kv-config/${encodeURIComponent(key)}`)
-        .then((r) => r.json() as Promise<{ success?: boolean; data?: unknown }>)
-        .then((j) => (j?.success ? (j.data as Record<string, unknown> | null) : null))
-        .catch(() => null);
-    void Promise.all([readKv("variants-config"), readKv(`variants-config:${customerId}`)]).then(
+    const readKv = (key: string) => readKvConfig<Record<string, unknown>>(key);
+    const own = readKv(`variants-config:${customerId}`).catch(() => {
+      if (!cancelled) toast.error(OWN_OPTIONS_UNREAD);
+      return null;
+    });
+    void Promise.all([readKv("variants-config").catch(() => null), own]).then(
       ([master, customer]) => {
         if (!cancelled) applyCfg(mergeVariantsConfig(master, customer));
       },
     );
     return () => { cancelled = true; };
-  }, [customerId]);
+  }, [customerId, toast]);
 
   // Load clone data from localStorage if navigated from Clone button.
   /* eslint-disable react-hooks/set-state-in-effect -- one-shot hydrate from localStorage clone payload on mount */

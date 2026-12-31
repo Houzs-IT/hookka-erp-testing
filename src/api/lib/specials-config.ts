@@ -143,3 +143,13 @@ export async function loadHeightsConfig(
     return empty;
   }
 }
+
+/** Reads each customer's specials once: for a tool that goes through the orders of many. */
+export function specialsByCustomer(db: DbLike, key: "specials" | "sofaSpecials" = "specials") {
+  const read = new Map<string, Promise<CfgSpecial[] | null>>();
+  return (customerId: string | null | undefined): Promise<CfgSpecial[] | null> => {
+    const id = customerId ?? "";
+    if (!read.has(id)) read.set(id, loadSpecialsConfig(db, key, id || null));
+    return read.get(id)!;
+  };
+}

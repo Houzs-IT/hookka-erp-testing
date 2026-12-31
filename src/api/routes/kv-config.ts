@@ -15,6 +15,8 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, hasPermission } from "../lib/rbac";
 import { viaConnector } from "../lib/audit";
+import { keepCustomerOptionPrices } from "../lib/own-option-prices";
+import { optionPriceMoves } from "../../lib/variants-config-merge";
 import { deepMerge, linesDropError } from "../lib/keep-lines";
 import { clearAutoDocksOnOtDays } from "../lib/attendance-deduct";
 import { parsePublicHolidays } from "../../lib/leave-entitlement";
@@ -136,17 +138,25 @@ app.put("/:key", async (c) => {
   // hold fewer fields or entries than now, at any level (keep-lines.ts — the
   // AI connector never deletes; review 2026-12-15). The ERP's own screens send
   // the full blob, as before.
-  if (viaConnector(c)) {
+  let stored: unknown = null;
+  if (viaConnector(c) || key === "variants-config") {
     const cur = await c.var.DB.prepare("SELECT value FROM kv_config WHERE key = ?").bind(key).first<{ value: string }>();
-    let stored: unknown = null;
     try {
       stored = cur ? JSON.parse(cur.value) : null;
     } catch {
       stored = null;
     }
+  }
+  if (viaConnector(c)) {
     if (isPlainObject(stored) && isPlainObject(body)) body = deepMerge(stored, body);
     const lost = stored === null ? null : linesDropError(stored, body, "", { keepKeys: true });
     if (lost) return c.json({ success: false, error: `Not saved: ${lost}` }, 403);
+  }
+
+  // The company's option prices are only a reference: what every customer pays
+  // today becomes the customer's own before one of them changes.
+  if (key === "variants-config" && isPlainObject(stored) && optionPriceMoves(stored, isPlainObject(body) ? body : null)) {
+    await keepCustomerOptionPrices(c.var.DB);
   }
 
   // Stringify deterministically — the client sends the full blob each time.
