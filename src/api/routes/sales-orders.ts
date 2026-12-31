@@ -65,7 +65,7 @@ import {
 } from "../lib/stock-allocations";
 import { ensureStockOrderSchema } from "../lib/stock-orders";
 import { fewTrips, joinedBatch, joinedReads } from "../lib/db-reads";
-import { tuples } from "../lib/sql-values";
+import { marks, tuples } from "../lib/sql-values";
 import { changeLineSpecials, parseSpecialsRequest } from "../lib/so-specials-change";
 import { freshReads } from "../lib/worker-perf";
 import {
@@ -6052,7 +6052,6 @@ async function redateProductionFromSODates(
     const pos = posRes.results ?? [];
     const jcs = jcsRes.results ?? [];
     const anchorByPoId = new Map<string, string>();
-    const updateStmts: D1PreparedStatement[] = [];
 
     for (const po of pos) {
       const category = po.itemCategory || "BEDFRAME";
@@ -6066,18 +6065,12 @@ async function redateProductionFromSODates(
           : "";
       if (!anchor) continue;
       anchorByPoId.set(po.id, anchor);
-      updateStmts.push(
-        db
-          .prepare(
-            `UPDATE production_orders SET targetEndDate = ?, updated_at = ? WHERE id = ?`,
-          )
-          .bind(anchor, now, po.id),
-      );
     }
 
     const poCategoryById = new Map<string, string>();
     for (const po of pos) poCategoryById.set(po.id, po.itemCategory || "BEDFRAME");
 
+    const cardDates: [string, string][] = [];
     // Auto-schedule OFF => leave every JC dueDate untouched (manual entry).
     for (const jc of autoSchedule ? jcs : []) {
       // Skip work that's already done — re-dating completed JCs is wrong.
@@ -6088,30 +6081,45 @@ async function redateProductionFromSODates(
       const deptCode = jc.departmentCode || "";
       if (!deptCode) continue;
       const leadDays = leadDaysFor(leadTimes, category, deptCode);
-      const newDueDate = addDays(anchor, -leadDays);
+      cardDates.push([jc.id, addDays(anchor, -leadDays)]);
+    }
+
+    const poDates = [...anchorByPoId];
+    const updateStmts: D1PreparedStatement[] = [];
+    if (poDates.length > 0) {
+      updateStmts.push(
+        db
+          .prepare(
+            `UPDATE production_orders SET targetEndDate = v.column2, updated_at = ?
+               FROM (VALUES ${tuples(poDates)}) AS v WHERE production_orders.id = v.column1`,
+          )
+          .bind(now, ...poDates.flat()),
+      );
+    }
+    if (cardDates.length > 0) {
       updateStmts.push(
         db
           .prepare(
             // SENT-LOCK (owner 2026-08-03): re-deriving due dates from a
             // changed SO date must not touch cards already sent to the
             // floor — those dates are committed to the departments.
-            `UPDATE job_cards SET dueDate = ?, updated_at = ?
-              WHERE id = ? AND (distributedAt IS NULL OR distributedAt = '')`,
+            `UPDATE job_cards SET dueDate = v.column2, updated_at = ?
+               FROM (VALUES ${tuples(cardDates)}) AS v
+              WHERE job_cards.id = v.column1 AND (distributedAt IS NULL OR distributedAt = '')`,
           )
-          .bind(newDueDate, now, jc.id),
+          .bind(now, ...cardDates.flat()),
       );
     }
 
+    // Rows really moved: a card already sent to the floor keeps its date.
+    const saved = updateStmts.length > 0 ? await db.batch(updateStmts) : [];
+    const [productionOrders = 0, jobCards = 0] = saved.map((r) => r.meta.changes);
     if (updateStmts.length > 0) {
-      await db.batch(updateStmts);
       console.log(
-        `[${tag} ${soId}] header-date re-cascade: ${pos.length} PO targetEndDate + ${updateStmts.length - pos.length} JC dueDate updated (new customerDD=${customerDDAfter} hookkaExpectedDD=${hookkaDDAfter})`,
+        `[${tag} ${soId}] header-date re-cascade: ${productionOrders} PO targetEndDate + ${jobCards} JC dueDate updated (new customerDD=${customerDDAfter} hookkaExpectedDD=${hookkaDDAfter})`,
       );
     }
-    return {
-      productionOrders: anchorByPoId.size,
-      jobCards: updateStmts.length - anchorByPoId.size,
-    };
+    return { productionOrders, jobCards };
   } catch (err) {
     console.warn(
       `[${tag} ${soId}] header-date re-cascade failed:`,
@@ -6404,22 +6412,25 @@ app.patch("/:id/fabric", async (c) => {
     const now = new Date().toISOString();
     const stmts: D1PreparedStatement[] = [
       db.prepare("UPDATE sales_order_items SET fabricCode = ? WHERE salesOrderId = ? AND fabricCode = ?").bind(to, id, from),
-      ...poIds.map((poId) =>
-        db.prepare("UPDATE production_orders SET fabricCode = ?, updated_at = ? WHERE id = ?").bind(to, now, poId),
-      ),
-      ...affected.map((jc) =>
-        db
-          .prepare("UPDATE job_cards SET wipKey = ?, wipCode = ?, wipLabel = ?, updated_at = ? WHERE id = ?")
-          .bind(
-            jc.wipKey == null ? null : swapFabricToken(jc.wipKey, from, to),
-            jc.wipCode == null ? null : swapFabricToken(jc.wipCode, from, to),
-            jc.wipLabel == null ? null : swapFabricToken(jc.wipLabel, from, to),
-            now,
-            jc.id,
-          ),
-      ),
-      db.prepare("UPDATE sales_orders SET updated_at = ? WHERE id = ?").bind(now, id),
     ];
+    if (poIds.length > 0) {
+      stmts.push(
+        db.prepare(`UPDATE production_orders SET fabricCode = ?, updated_at = ? WHERE id IN (${marks(poIds)})`).bind(to, now, ...poIds),
+      );
+    }
+    if (affected.length > 0) {
+      const swap = (text: string | null | undefined) => (text == null ? null : swapFabricToken(text, from, to));
+      const renamed = affected.map((jc) => [jc.id, swap(jc.wipKey), swap(jc.wipCode), swap(jc.wipLabel)]);
+      stmts.push(
+        db
+          .prepare(
+            `UPDATE job_cards SET wipKey = v.column2, wipCode = v.column3, wipLabel = v.column4, updated_at = ?
+               FROM (VALUES ${tuples(renamed)}) AS v WHERE job_cards.id = v.column1`,
+          )
+          .bind(now, ...renamed.flat()),
+      );
+    }
+    stmts.push(db.prepare("UPDATE sales_orders SET updated_at = ? WHERE id = ?").bind(now, id));
     await db.batch(stmts);
 
     try {

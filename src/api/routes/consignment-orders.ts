@@ -19,7 +19,7 @@
 // CO) — see PR 3.
 // ---------------------------------------------------------------------------
 import { fewTrips, joinedBatch } from "../lib/db-reads";
-import { tuples } from "../lib/sql-values";
+import { marks, tuples } from "../lib/sql-values";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
@@ -460,21 +460,22 @@ async function cascadeCOStatusToPOs(
   const pos = posRes.results ?? [];
   if (pos.length === 0) return result;
 
+  const moveAll = (moved: typeof pos, status: "ON_HOLD" | "PENDING" | "CANCELLED") => {
+    const ids = moved.map((p) => p.id);
+    result.statements.push(
+      db
+        .prepare(`UPDATE production_orders SET status = '${status}', updated_at = ? WHERE id IN (${marks(ids)})`)
+        .bind(now, ...ids),
+    );
+    result.poNos.push(...moved.map((p) => p.poNo));
+  };
+
   if (isHold) {
     const affected = pos.filter(
       (p) => p.status !== "COMPLETED" && p.status !== "CANCELLED",
     );
     if (affected.length === 0) return result;
-    for (const p of affected) {
-      result.statements.push(
-        db
-          .prepare(
-            "UPDATE production_orders SET status = 'ON_HOLD', updated_at = ? WHERE id = ?",
-          )
-          .bind(now, p.id),
-      );
-      result.poNos.push(p.poNo);
-    }
+    moveAll(affected, "ON_HOLD");
     result.affectedPoCount = affected.length;
     return result;
   }
@@ -484,16 +485,7 @@ async function cascadeCOStatusToPOs(
     // Already-COMPLETED / CANCELLED POs stay put.
     const affected = pos.filter((p) => p.status === "ON_HOLD");
     if (affected.length === 0) return result;
-    for (const p of affected) {
-      result.statements.push(
-        db
-          .prepare(
-            "UPDATE production_orders SET status = 'PENDING', updated_at = ? WHERE id = ?",
-          )
-          .bind(now, p.id),
-      );
-      result.poNos.push(p.poNo);
-    }
+    moveAll(affected, "PENDING");
     result.affectedPoCount = affected.length;
     return result;
   }
@@ -504,16 +496,7 @@ async function cascadeCOStatusToPOs(
   );
   if (affected.length === 0) return result;
 
-  for (const p of affected) {
-    result.statements.push(
-      db
-        .prepare(
-          "UPDATE production_orders SET status = 'CANCELLED', updated_at = ? WHERE id = ?",
-        )
-        .bind(now, p.id),
-    );
-    result.poNos.push(p.poNo);
-  }
+  moveAll(affected, "CANCELLED");
   result.affectedPoCount = affected.length;
 
   // Also cancel non-terminal job_cards under those POs.
@@ -528,13 +511,11 @@ async function cascadeCOStatusToPOs(
     .bind(...poIds)
     .all<{ id: string }>();
   const jcIds = (jcRes.results ?? []).map((r) => r.id);
-  for (const jcId of jcIds) {
+  if (jcIds.length > 0) {
     result.statements.push(
       db
-        .prepare(
-          "UPDATE job_cards SET status = 'CANCELLED' WHERE id = ?",
-        )
-        .bind(jcId),
+        .prepare(`UPDATE job_cards SET status = 'CANCELLED' WHERE id IN (${marks(jcIds)})`)
+        .bind(...jcIds),
     );
   }
   result.affectedJcCount = jcIds.length;

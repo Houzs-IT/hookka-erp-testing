@@ -73,24 +73,18 @@ export async function loadOrderCover(db: D1Database, salesOrderId: string): Prom
 
 /** Send pieces back to the stock order each was born against: ownership and the
  *  ledger row together. */
-export async function planPiecesBack(
+export function planPiecesBack(
   db: D1Database,
   pieces: AllocatablePO[],
   by: {
     orgId?: string | null; salesOrderId: string; now: string; reason: string | null;
     actor?: AllocationActor; soItemId?: string | null;
   },
-): Promise<D1PreparedStatement[]> {
-  const origins = [...new Set(pieces.map((p) => p.stockOriginSoId))];
-  if (origins.length === 0) return [];
-  const res = await db
-    .prepare(`SELECT id, companySOId FROM sales_orders WHERE id IN (${marks(origins)})`)
-    .bind(...origins)
-    .all<{ id: string; companySOId: string | null }>();
-  const noOf = new Map((res.results ?? []).map((r) => [r.id, r.companySOId ?? null]));
-  return pieces.flatMap((po) => [
-    ...buildOwnershipReleaseStatements(db, [po], noOf.get(po.stockOriginSoId) ?? null, by.now),
-    buildAllocationStatement(db, "RELEASE", {
+): D1PreparedStatement[] {
+  if (pieces.length === 0) return [];
+  return [
+    ...buildOwnershipReleaseStatements(db, pieces.map((po) => po.id), by.now),
+    buildAllocationStatement(db, "RELEASE", ...pieces.map((po) => ({
       productCode: po.productCode,
       quantity: po.quantity,
       salesOrderId: by.salesOrderId,
@@ -100,8 +94,8 @@ export async function planPiecesBack(
       occurredAt: by.now,
       reason: by.reason,
       ...(by.orgId ? { orgId: by.orgId } : {}),
-    }),
-  ]);
+    }))),
+  ];
 }
 
 /** The order-line fields these plans read. Any order-line row has them. */
@@ -265,6 +259,6 @@ export async function planHeldBack(
   return {
     held,
     ordinary: held.filter((p) => !dead.has(p.id)).map((p) => p.id),
-    statements: await planPiecesBack(db, held, by),
+    statements: planPiecesBack(db, held, by),
   };
 }

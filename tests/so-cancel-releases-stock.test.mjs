@@ -34,7 +34,6 @@ function fakeDb() {
       return [{ id: HELD.id, poNo: HELD.poNo, product_code: "1007-(Q)", quantity: 1,
         stock_origin_so_id: "so-stock", status: "PENDING", current_department: "FAB_CUT" }];
     }
-    if (q.includes("SELECT companySOId FROM sales_orders")) return [{ companySOId: "SOH-2612-001" }];
     return [];
   };
   return {
@@ -63,7 +62,7 @@ test("SO cancel returns its stock piece to stock and cancels only its own PO", a
 
   const home = s.find((x) => x.sql.startsWith("UPDATE production_orders SET salesOrderId"));
   assert.ok(home, "ownership goes back to the stock order");
-  assert.equal(home.args[0], "so-stock");
+  assert.match(home.sql, /SET salesOrderId = stock_origin_so_id/);
   assert.equal(home.args.at(-1), HELD.id);
 
   const release = s.find((x) => x.sql.startsWith("INSERT INTO stock_allocations"));

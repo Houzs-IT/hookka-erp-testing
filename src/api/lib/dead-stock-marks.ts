@@ -10,6 +10,7 @@
 //
 // No imports from the routes: production, costing and delivery all read this.
 // ---------------------------------------------------------------------------
+import { marks } from "./sql-values";
 import { mytYmd } from "./on-time-delivery";
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
 
@@ -99,9 +100,9 @@ export async function loadDeadStockDays(db: D1Database): Promise<Map<string, str
 export const takeDeadStockStatement = (db: D1Database, poId: string): D1PreparedStatement =>
   db.prepare("UPDATE dead_stock_orders SET in_use = in_use + 1 WHERE po_id = ?").bind(poId);
 
-/** Rides the batch that gives the piece back. Safe to repeat. */
-export const returnDeadStockStatement = (db: D1Database, poId: string): D1PreparedStatement =>
-  db.prepare("UPDATE dead_stock_orders SET in_use = 0 WHERE po_id = ? AND out_adjustment_id IS NULL").bind(poId);
+/** Rides the batch that gives the pieces back. Safe to repeat. */
+export const returnDeadStockStatement = (db: D1Database, poIds: string[]): D1PreparedStatement =>
+  db.prepare(`UPDATE dead_stock_orders SET in_use = 0 WHERE po_id IN (${marks(poIds)}) AND out_adjustment_id IS NULL`).bind(...poIds);
 
 /** True when a save failed because another save took the piece first. */
 export const isDeadStockRace = (e: unknown): boolean =>
