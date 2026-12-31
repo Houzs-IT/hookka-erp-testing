@@ -9,25 +9,24 @@ import { repriceSoItems, type PriceChange, type StoredPriceItem } from "./so-pri
 import { ensureInvoiceSoItemLinkColumn, resolveSoItemIdsForPoIds } from "./invoice-so-item-link";
 import { genOverrideId } from "../routes/sales-orders/_helpers";
 
-/** A non-cancelled invoice billing this SO (direct, by SO number, or via its DOs). */
-export async function soHasLiveInvoice(
-  db: D1Database,
-  so: { id: string; companySOId?: string | null },
-): Promise<boolean> {
-  const row = await db
-    .prepare(
-      `SELECT id FROM invoices
+/** A non-cancelled invoice billing one SO (direct, by SO number, or via its DOs). Values: `liveInvoiceBinds`. */
+export const LIVE_INVOICE_SQL = `SELECT id FROM invoices
         WHERE (salesOrderId = ? OR companySOId = ?
                OR deliveryOrderId IN (SELECT id FROM delivery_orders WHERE salesOrderId = ?)
                -- a DO shared with another order: the bill is headed by that one
                OR deliveryOrderId IN (SELECT di.deliveryOrderId FROM delivery_order_items di
                                         JOIN production_orders po ON po.id = di.productionOrderId
                                        WHERE po.salesOrderId = ?))
-          AND status <> 'CANCELLED'
-        LIMIT 1`,
-    )
-    .bind(so.id, so.companySOId ?? "", so.id, so.id)
-    .first<{ id: string }>();
+          AND status <> 'CANCELLED'`;
+
+export const liveInvoiceBinds = (so: { id: string; companySOId?: string | null }): string[] =>
+  [so.id, so.companySOId ?? "", so.id, so.id];
+
+export async function soHasLiveInvoice(
+  db: D1Database,
+  so: { id: string; companySOId?: string | null },
+): Promise<boolean> {
+  const row = await db.prepare(`${LIVE_INVOICE_SQL} LIMIT 1`).bind(...liveInvoiceBinds(so)).first<{ id: string }>();
   return !!row;
 }
 
