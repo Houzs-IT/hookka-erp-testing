@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { initFeRum, reportApiCall, reportApiStart, routeAt, _stopFeRumForTests } from "../src/lib/fe-rum.ts";
 
 // A browser small enough to read: an address, a history, one observer per type.
-function browser(t, path, document) {
+function browser(t, path, document, boxes) {
   const sent = [];
   const observers = {};
   const listeners = {};
@@ -11,7 +11,7 @@ function browser(t, path, document) {
   const go = (_s, _t, url) => { location.pathname = String(url).split("?")[0]; };
   const keep = {};
   const put = (k, v) => { keep[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); };
-  put("window", { location, addEventListener: (type, fn) => { (listeners[type] ??= []).push(fn); } });
+  put("window", { ...boxes, location, addEventListener: (type, fn) => { (listeners[type] ??= []).push(fn); } });
   put("history", { pushState: go, replaceState: go });
   if (document) put("document", document);
   put("requestAnimationFrame", () => 0);
@@ -183,4 +183,22 @@ test("an open print window is not a freeze; a real one before or after it is", a
   b.observers.longtask([{ startTime: at, duration: 1 }, { startTime: during, duration: 24_000 }, { startTime: performance.now(), duration: 300 }]);
   await b.tick(10_000);
   assert.deepEqual(kinds(b.sent, "perf").map((e) => e.value), [1, 300]);
+});
+
+test("the wait at a message box is not a freeze; the work around it still is", async (t) => {
+  let clock = 1_000;
+  t.mock.method(performance, "now", () => clock);
+  const wait = (ms, answer) => () => { clock += ms; return answer; };
+  const b = browser(t, "/purchase-returns", undefined, { alert: wait(1_400), confirm: wait(2_000, true), prompt: wait(900, "x") });
+  window.alert("saved");
+  assert.equal(window.confirm("sure?"), true, "the answer still reaches the caller");
+  clock += 300; // real work after the answer
+  assert.equal(window.prompt("why?"), "x");
+  b.observers.longtask([
+    { startTime: 995, duration: 1_410 }, // the alert and 10 ms around it
+    { startTime: 2_400, duration: 2_300 }, // the confirm, then 300 ms of work
+    { startTime: 6_000, duration: 120 }, // nothing to do with a box
+  ]);
+  await b.tick(10_000);
+  assert.deepEqual(kinds(b.sent, "perf").map((e) => e.value), [300, 120]);
 });

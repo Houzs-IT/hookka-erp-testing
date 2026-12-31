@@ -534,16 +534,40 @@ export function initFeRum(): void {
   window.addEventListener("beforeprint", () => { printFrom = performance.now(); printTo = Infinity; });
   window.addEventListener("afterprint", () => { printTo = performance.now(); });
 
+  // A message box (alert, confirm, prompt) also stops the page until it is answered, and the
+  // browser counts that wait as a long task. Only the wait is taken off, not the work around it.
+  let boxes: Array<[from: number, to: number]> = [];
+  for (const name of ["alert", "confirm", "prompt"] as const) {
+    const ask = window[name] as ((...args: string[]) => unknown) | undefined;
+    if (typeof ask !== "function") continue;
+    (window as unknown as Record<string, unknown>)[name] = (...args: string[]) => {
+      const from = performance.now();
+      try {
+        return ask.apply(window, args);
+      } finally {
+        boxes = [...boxes, [from, performance.now()] as [number, number]].slice(-20);
+      }
+    };
+  }
+  const boxWait = (start: number, end: number) =>
+    boxes.reduce((sum, [from, to]) => sum + Math.max(0, Math.min(to, end) - Math.max(from, start)), 0);
+
   // longtask: any task that blocked the main thread for >= 50ms. This
   // is the FE equivalent of "the API was slow" — the user sees a frozen
   // page. We capture duration so the dashboard can show "this route
   // froze N times for an average of X ms".
-  observeMetric("longtask", (entry) => printFrom >= 0 && entry.startTime <= printTo && entry.startTime + entry.duration >= printFrom ? null : {
-    kind: "perf",
-    route: routeAt(routeLog, entry.startTime) ?? currentRoute(),
-    metric: "longtask",
-    value: Math.round(entry.duration),
-    ts: Date.now(),
+  observeMetric("longtask", (entry) => {
+    const end = entry.startTime + entry.duration;
+    if (printFrom >= 0 && entry.startTime <= printTo && end >= printFrom) return null;
+    const waited = boxWait(entry.startTime, end);
+    if (waited > 0 && entry.duration - waited < 50) return null;
+    return {
+      kind: "perf",
+      route: routeAt(routeLog, entry.startTime) ?? currentRoute(),
+      metric: "longtask",
+      value: Math.round(entry.duration - waited),
+      ts: Date.now(),
+    };
   });
 
   // LCP — Largest Contentful Paint. The classic Core Web Vital. The
