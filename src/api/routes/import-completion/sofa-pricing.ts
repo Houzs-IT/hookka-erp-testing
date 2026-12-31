@@ -8,6 +8,7 @@ import {
 } from "../../../lib/pricing";
 import { PRICE_BASELINE_DATE, type BaselineCandidate, MODEL_MAP_HOUZS, priceFor, HEIGHTS_TO_FILL, SOFA_TARGET_BASES, type SoiRow, type SoRow } from "./_shared";
 import { todayYmdMY } from "../../../lib/utils";
+import { freezeCustomerPrices } from "../../lib/freeze-customer-prices";
 
 
 // A row's effectiveFrom alone does not identify the winner: a same-day
@@ -236,6 +237,9 @@ app.post("/derive-historical-price-baselines", async (c) => {
       sample,
     });
   }
+
+  // Customers keep the price they have; the product price is only a reference.
+  await freezeCustomerPrices(db, candidates.flatMap((x) => (x.scope === "master" ? [x.productId] : [])));
 
   let inserted = 0;
   const errors: Array<{ key: string; message: string }> = [];
@@ -470,6 +474,9 @@ app.post("/queen-price-correction-rm5", async (c) => {
     });
   }
 
+  // Customers keep the price they have; the product price is only a reference.
+  await freezeCustomerPrices(db, masterRows.map((r) => r.productId));
+
   // 5. Apply. Batched to keep round-trip count down.
   const masterStmts = masterRows.map((r) =>
     db
@@ -592,6 +599,10 @@ app.post("/apply-houzs-sofa-pricesheet", async (c) => {
   //   - if scope includes master: upsert product_prices @ 4/01
   //   - if scope includes houzs:  upsert customer_product_prices @ 4/01
   //     (lookup customer_products row by (customerId='cust-1', productId))
+  if (scope === "master" || scope === "both") {
+    // Customers keep the price they have; the product price is only a reference.
+    await freezeCustomerPrices(db, plans.filter((p) => !p.skipped).map((p) => p.id));
+  }
   let masterRowsWritten = 0, houzsRowsWritten = 0, houzsSkipped = 0;
   for (const plan of plans) {
     if (plan.skipped) continue;

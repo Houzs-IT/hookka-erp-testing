@@ -48,7 +48,7 @@
 Owns the **product master** (SKU catalog) and its satellites: per-SKU BOM components + per-department
 working times, **master price history** (effective-dated), a **3-way view** page (SKU Master / Catalog /
 Maintenance) that shares one `ProductsPage` via a `viewMode` state flag. On top of the master sit
-**per-customer SKUs** (`customer_products`) whose prices *shadow* (inherit-or-override) the global master,
+**per-customer SKUs** (`customer_products`) whose prices are their own: the master price is only a reference (owner 2026-12-31),
 **Master BOM Templates** (reusable component recipes) and their **master template** presets, effective-dated
 **maintenance config** (product-defaults config that resolves newest-as-of-today), and a **detection-only
 MDM review queue** that flags likely-duplicate customer/supplier records for a human to merge elsewhere.
@@ -87,12 +87,12 @@ Money is integer sen; many product columns are legacy camelCase.
 - `bom_master_templates` — category-scoped preset templates (one `isDefault` per category).
 - `maintenance_config_history` — full-config JSON per scope per effective date; **append-only** (edits = new rows).
 - `mdm_review_queue` (+ `kv_config`) — detected duplicate flags; resolving only sets `status`/`resolvedAt`, never rewrites the underlying rows.
-- Relationships: `customer_products` inherit `products` pricing unless overridden; `bom_components` feed BOM-explosion minutes (shared with production).
+- Relationships: `customer_products` get the `products` price once, when assigned or just before it changes (`freezeCustomerPrices`), and never follow it after; `bom_components` feed BOM-explosion minutes (shared with production).
 
 ## Core flows
 1. **Create/edit product** — `app.post("/")` `products.ts:589`, `app.put("/:id")` `products.ts:943`. Both replace-in-full the nested `bomComponents` and `deptWorkingTimes` sets when provided; `rowToProduct` (`:166`) re-nests children + parses JSON columns on read. Column self-apply via `ensureProductCreatedAtColumn` (`:33`). Bulk import: `app.post("/bulk-import")` `:726` upserts by `code` in one D1 transaction (rows + audit row together); shaping/validation is `shapeProductBulkRow` in `src/api/lib/product-bulk-import.ts` — a blank sheet cell never overwrites an existing value.
 2. **Master price change** — `app.post("/:productId/prices")` `products.ts:1300` appends an effective-dated row (`seatHeightPricesMode: "merge"` merges the sent seat-height cells over the price in force on `effectiveFrom` and keeps a base / price-1 left out of the body, as the customer price route does; the AI connector may send seat-height cells only in this mode, `mergeLists` in the write catalog); `resolveProductPriceAsOf` (`:1211`) picks the newest `<= asOf`; history read at `app.get("/:productId/price-history")` `:1274`. Surfaced in `MasterPriceHistoryDialog`.
-3. **Per-customer price (inherit-or-override)** — `customer-products.ts` `resolvePrices` (`:95`) returns master price when the override column is NULL, override value when non-null. List GET (`:113`) also surfaces a future master change to inherited customers as `masterPendingEffectiveFrom` (built into `masterPendingByProduct` at `:184-206`, emitted at `:262`). Append price via `app.post("/:customerProductId/prices")` `:434`.
+3. **Per-customer price (never follows the product)** — `freezeCustomerPrices` (`src/api/lib/freeze-customer-prices.ts`) copies the price in force to the customer on assign and BEFORE every product price write; a new way to write a product price must call it first. Until then an old empty assignment still reads the master price: `customer-products.ts` `resolvePrices` (`:95`) returns master price when the customer column is NULL, the customer's value when non-null. List GET (`:113`) also surfaces a future master change to inherited customers as `masterPendingEffectiveFrom` (built into `masterPendingByProduct` at `:184-206`, emitted at `:262`). Append price via `app.post("/:customerProductId/prices")` `:434`.
 4. **BOM templates (bulk replace)** — `app.put("/templates")` `bom.ts:419` does DELETE-ALL + INSERT-ALL in one D1 batch; single-row upsert at `app.put("/templates/:id")` `:484`. Master presets: `bom-master-templates.ts` upsert `app.put("/:id")` `:127`, bulk replace `app.put("/")` `:217` (clears sibling `isDefault` per category).
 5. **Maintenance config (effective-dated)** — `app.post("/changes")` `maintenance-config.ts:174` appends a new full-config row; `resolveMaintenanceConfigAsOf` (`:66`) resolves newest `<= today` and reports the next pending effective date. `GET /resolved` `:120`, `GET /history` `:141`.
 6. **MDM detection + resolve** — `app.post("/detection/run")` `mdm.ts:232` (admin-gated) runs `runMdmDetectionPass` (`src/api/lib/mdm-detect.ts`) to insert flags; `resolveRow` (`:148`) marks MERGED/DISMISSED — **closes the flag only**, does not merge records.
@@ -109,9 +109,9 @@ Money is integer sen; many product columns are legacy camelCase.
 | `rowToProduct` | `src/api/routes/products.ts:166` | Re-nests children + parses JSON columns on read |
 | `app.post("/")` / `app.put("/:id")` | `src/api/routes/products.ts:751 / 1109` | Product create / edit (full-replace children) |
 | `app.post("/bulk-import")` | `src/api/routes/products.ts:889` | Batch create/update by `code`, one D1 transaction, blank-safe merge |
-| `resolveProductPriceAsOf` | `src/api/routes/products.ts:1386` | Master price effective-dated resolver |
-| `app.post("/:productId/prices")` | `src/api/routes/products.ts:1475` | Append master price history row |
-| `resolvePrices` | `src/api/routes/customer-products.ts:95` | Inherit-or-override price resolution |
+| `resolveProductPriceAsOf` | `src/api/routes/products.ts:1407` | Master price effective-dated resolver |
+| `app.post("/:productId/prices")` | `src/api/routes/products.ts:1496` | Append master price history row |
+| `resolvePrices` | `src/api/routes/customer-products.ts:103` | Inherit-or-override price resolution |
 | `app.put("/templates")` | `src/api/routes/bom.ts:499` | Bulk-replace `bom_templates` (DELETE-ALL + INSERT-ALL) |
 | `app.put("/templates/:id")` | `src/api/routes/bom.ts:617` | Single-template upsert |
 | `app.get("/:productId")` (costing) | `src/api/routes/product-costing.ts:336` | Costing of the ACTIVE BOM: labour, materials at the supplier price in effect today, fabric tiers; engine `computeCosting` `src/lib/product-costing.ts:265` |
@@ -122,7 +122,7 @@ Money is integer sen; many product columns are legacy camelCase.
 
 ## Gotchas
 - **Read/write shape must stay symmetric.** `products.ts` returns DENORMALIZED nested arrays (`bomComponents` + `deptWorkingTimes` JOINed from child tables) and parses `subAssemblies`/`pieces`/`seatHeightPrices` JSON back to objects on read — POST/PUT replace those children in full, so keep the two sides in lockstep.
-- **`customer_products` NULL means INHERIT, not zero.** In `basePriceSen`/`price1Sen`/`seatHeightPrices`, NULL inherits the global master price and a non-null value WINS. Never write `0` when you mean "inherit". This mirrors the Products bulk-edit `dirtyEdits` pattern in `customers.tsx CustomerProductsPanel` — keep in sync, don't fork.
+- **`customer_products` NULL means "no price of its own yet", not zero.** In `basePriceSen`/`price1Sen`/`seatHeightPrices`, NULL reads the master price until `freezeCustomerPrices` fills it, and a non-null value WINS. Never write `0` for "no price". This mirrors the Products bulk-edit `dirtyEdits` pattern in `customers.tsx CustomerProductsPanel` — keep in sync, don't fork.
 - **Two separate price tables.** Master price lives in `product_prices` (`MasterPriceHistoryDialog`); per-customer overrides in `customer_product_prices`. Reconcile BOTH when changing pricing; a future master change is surfaced to inherited customers as `masterPending`.
 - **maintenance-config & master price are APPEND-ONLY effective-dated.** Edits create NEW rows; the resolver picks newest `WHERE effective_from <= today`. Never UPDATE-in-place. The POST endpoint is `/changes` (not `/history` despite older header comments).
 - **`/api/bom/templates` MUST stay declared before `/:id`** or Hono's first-match router swallows `"templates"` as an `:id` param (`bom.ts:9`). The templates LIST response is ~1.95 MB — `rowToTemplateListItem` (`:87`) trims it; don't send full rows.

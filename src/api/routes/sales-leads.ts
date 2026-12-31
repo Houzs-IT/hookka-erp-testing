@@ -13,6 +13,7 @@ import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { ensureCustomerStageColumns } from "../lib/customer-stage";
+import { freezeCustomerPrices } from "../lib/freeze-customer-prices";
 import { planImport, makeBatchLabel, type RawLeadRow } from "../../lib/lead-import";
 
 const app = new Hono<Env>();
@@ -693,14 +694,17 @@ app.post("/:id/convert", async (c) => {
     )
       .bind(leadId, org)
       .all<{ productId: string; priceSen: number | null }>();
+    const newIds: string[] = [];
     for (const lp of lps.results ?? []) {
+      const cpId = `cp-${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      newIds.push(cpId);
       await c.var.DB.prepare(
         `INSERT OR IGNORE INTO customer_products
            (id, customerId, productId, basePriceSen, price1Sen, seatHeightPrices, notes)
          VALUES (?, ?, ?, ?, NULL, NULL, ?)`,
       )
         .bind(
-          `cp-${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`,
+          cpId,
           customerId,
           lp.productId,
           lp.priceSen ?? null,
@@ -708,6 +712,8 @@ app.post("/:id/convert", async (c) => {
         )
         .run();
     }
+    // What the lead had no price for: today's product price, kept as the customer's.
+    await freezeCustomerPrices(c.var.DB, (lps.results ?? []).map((lp) => lp.productId), newIds);
   } catch {
     // customer_products absent / nothing to copy — safe to skip
   }
