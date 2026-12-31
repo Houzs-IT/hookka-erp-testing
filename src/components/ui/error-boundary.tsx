@@ -1,9 +1,10 @@
 import React from "react";
-import { Link } from "react-router-dom";
+import { useLocation, useNavigationType } from "react-router-dom";
+import { MissingPage, WayOut } from "@/components/missing-page";
 import { reportPageBroken } from "@/lib/fe-rum";
 import { humanizeError } from "@/lib/humanize-error";
 import { dropCopiesAfterCrash } from "@/lib/local-store";
-import { purgeServiceWorkerAndCaches } from "@/lib/stale-chunk-recovery";
+import { isMissingFile } from "@/lib/missing-file";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -33,10 +34,11 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     this.setState({ errorInfo });
     console.error("[ErrorBoundary] Caught error:", error, errorInfo);
-    reportPageBroken("Something went wrong", error);
+    // A missing file is reported where it fails (main.tsx), with its name.
+    if (!isMissingFile(error)) reportPageBroken("Something went wrong", error);
     // Saved lists outlive a release, so the screen may have been given one it
     // cannot draw. Once without them, before anyone sees an error.
-    if (!isStaleChunkError(error) && dropCopiesAfterCrash()) this.handleReset();
+    if (!isMissingFile(error) && dropCopiesAfterCrash()) this.handleReset();
   }
 
   handleReset = () => {
@@ -69,77 +71,23 @@ interface ErrorFallbackProps {
   reset?: () => void;
 }
 
-// Detect crashes caused by stale JS chunks — a common symptom after a new
-// deploy replaces the chunk hashes the user's browser is still holding
-// references to. Hard-reload once (guarded via sessionStorage) so the
-// browser picks up the fresh index.html + bundle map.
-function isStaleChunkError(err: Error | null): boolean {
-  if (!err) return false;
-  const msg = `${err.name || ""} ${err.message || ""}`;
-  return (
-    /ChunkLoadError/i.test(msg) ||
-    /Failed to fetch dynamically imported module/i.test(msg) ||
-    /Loading chunk \d+ failed/i.test(msg) ||
-    /Importing a module script failed/i.test(msg)
-  );
-}
-
 export function ErrorFallback({ error, errorInfo, onReset, reset }: ErrorFallbackProps) {
   const [showDetails, setShowDetails] = React.useState(false);
   const isDev = import.meta.env.DEV;
 
-  // Auto-recover from stale chunks by hard-reloading. The previous
-  // implementation set a once-per-session guard that NEVER cleared, so
-  // any user who hit a stale chunk on day 1 still couldn't auto-reload
-  // after a fix-deploy on day 2 — their tab stayed visually blank
-  // (Suspense stuck on dim "Loading…" text) until they manually
-  // cleared sessionStorage. Use a 60s cooldown instead: blocks tight
-  // reload loops but lets a fresh stale-chunk hit (e.g., next deploy
-  // a few hours later) auto-recover normally.
-  React.useEffect(() => {
-    if (!isStaleChunkError(error)) return;
-    const KEY = "hookka-stale-chunk-reloaded-at";
-    const ATTEMPT_KEY = "hookka-stale-chunk-attempts";
-    const COOLDOWN_MS = 30_000;
-    const MAX_ATTEMPTS = 2;
-    const lastTs = Number(sessionStorage.getItem(KEY) || 0);
-    const attempts = Number(sessionStorage.getItem(ATTEMPT_KEY) || 0);
-
-    // Two-phase recovery:
-    //   1st hit  → plain reload (the SPA boot pulls the freshest HTML +
-    //              chunk hash map; usually enough)
-    //   2nd hit within cooldown → cache-busted reload via ?_v=<ts>
-    //              forces CDN edges + browser disk cache to drop the
-    //              stale entry that's still being served.
-    //   3rd+ hit → give up; user can use Try Again / Go Home buttons.
-    // Cooldown is a tight 30s so users genuinely hitting a stale deploy
-    // recover quickly on next page load, but tight reload loops still
-    // bottom out.
-    if (attempts >= MAX_ATTEMPTS) return;
-    if (lastTs && Date.now() - lastTs < COOLDOWN_MS && attempts > 0) {
-      // Second attempt — escalate to cache-buster AND nuke the SW + caches so a
-      // stale cached shell can't keep serving the dead chunk (white-screen).
-      sessionStorage.setItem(ATTEMPT_KEY, String(attempts + 1));
-      sessionStorage.setItem(KEY, String(Date.now()));
-      const url = new URL(window.location.href);
-      url.searchParams.set("_v", String(Date.now()));
-      void purgeServiceWorkerAndCaches().finally(() =>
-        window.location.replace(url.toString()),
-      );
-      return;
-    }
-    if (lastTs && Date.now() - lastTs < COOLDOWN_MS) return;
-    sessionStorage.setItem(KEY, String(Date.now()));
-    sessionStorage.setItem(ATTEMPT_KEY, String(attempts + 1));
-    void purgeServiceWorkerAndCaches(true).finally(() => window.location.reload());
-  }, [error]);
-
-  // NOTE: the reset of the attempt counter deliberately does NOT live here.
-  // This component is only mounted BY a crash, so `error` is never null and a
-  // `if (!error) clear()` effect here never fires — which is exactly how the
-  // budget came to leak (see main.tsx, where a successful 10s run clears it).
-
+  // The worker app and the phone app keep one boundary for all pages, so another page
+  // gets its own try. Before it is painted: a page that is loaded opens at once.
   const handleReset = reset ?? onReset;
+  const { pathname, search } = useLocation();
+  const how = useNavigationType();
+  const failedAt = React.useRef({ pathname, search });
+  React.useLayoutEffect(() => {
+    // The phone's home keeps its views in the query. A query that is only replaced is a page
+    // rewriting its own address: opening it again for that could go round and round.
+    if (pathname !== failedAt.current.pathname || (search !== failedAt.current.search && how !== "REPLACE")) handleReset?.();
+  }, [pathname, search, how, handleReset]);
+
+  if (isMissingFile(error)) return <MissingPage error={error} />;
 
   return (
     <div className="min-h-[60vh] flex items-center justify-center p-6 bg-[#FAF9F7]">
@@ -198,25 +146,7 @@ export function ErrorFallback({ error, errorInfo, onReset, reset }: ErrorFallbac
               Try Again
             </button>
           )}
-          <Link
-            to="/dashboard"
-            className="inline-flex items-center justify-center gap-2 h-10 px-5 rounded-md text-sm font-medium border border-[#E2DDD8] bg-white text-[#1F1D1B] hover:bg-[#F0ECE9] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]"
-          >
-            <svg
-              className="h-4 w-4"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={2}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M2.25 12l8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25"
-              />
-            </svg>
-            Go Home
-          </Link>
+          <WayOut />
         </div>
 
         {/* Error details — collapsed by default in prod so the screen

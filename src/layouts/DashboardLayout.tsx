@@ -1,7 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { MissedTargetAlert } from "@/pages/dashboards/MissedTargetAlert";
 import { Navigate, Routes, ScrollRestoration, useLocation } from "react-router-dom";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { lazyPage as lazy, quietly } from "@/lib/missing-file";
 import { prefetchRoutesWhenIdle } from "@/lib/prefetch-routes";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
@@ -148,7 +149,7 @@ export default function DashboardLayout() {
       if (!needsMasterHydration) return;
 
       // Lazy-load BOM hydration only when idle to reduce startup jank.
-      void import("@/pages/bom").then((mod) => {
+      void quietly(import("@/pages/bom")).then((mod) => {
         if (!cancelled) {
           void mod.hydrateMasterTemplates();
         }

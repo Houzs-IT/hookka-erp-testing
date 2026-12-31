@@ -7,8 +7,9 @@
 // <Routes location={path}> consumes inside TabbedOutlet.
 // ---------------------------------------------------------------------------
 import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
 import { Navigate, Route, type RouteObject } from 'react-router-dom'
+import { lazyPage as lazy, quietly } from './lib/missing-file'
 import { onPrefetchRoute } from './lib/route-prefetch'
 import { ErrorBoundary } from './components/ui/error-boundary'
 import RequirePermission from './components/auth/RequirePermission'
@@ -769,7 +770,7 @@ function prefetchRoute(href: string): void {
   const loader = ROUTE_CHUNK_LOADERS[href]
   if (!loader) return
   prefetched.add(href)
-  loader().catch(() => {
+  quietly(loader()).catch(() => {
     // Network error / chunk 404 — drop the dedupe mark so a later
     // navigation can retry via lazy()'s own import.
     prefetched.delete(href)

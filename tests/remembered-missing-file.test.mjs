@@ -5,7 +5,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { readFileSync } from "node:fs";
-import { refetchMissingFiles } from "../src/lib/stale-chunk-recovery.ts";
 
 const O = "https://erp.test";
 const page = () => new Response("<!DOCTYPE html>Not found", { status: 404, headers: { "content-type": "text/html" } });
@@ -25,25 +24,6 @@ function browser(bad) {
     },
   };
 }
-
-test("a file remembered as missing is fetched anew before the reload; the others are left alone", async (t) => {
-  const b = browser(`${O}/assets/input-a.js`);
-  const old = { fetch: globalThis.fetch, document: globalThis.document, location: globalThis.location, get: performance.getEntriesByType };
-  t.after(() => {
-    globalThis.fetch = old.fetch;
-    globalThis.document = old.document;
-    globalThis.location = old.location;
-    performance.getEntriesByType = old.get;
-  });
-  globalThis.fetch = b.fetch;
-  globalThis.location = { origin: O };
-  globalThis.document = { querySelectorAll: () => [{ src: `${O}/assets/index-a.js` }, { href: `${O}/assets/sales-a.js` }, { href: "https://fonts.test/x.css" }] };
-  performance.getEntriesByType = () => [{ name: `${O}/assets/input-a.js` }, { name: `${O}/api/health` }];
-  await refetchMissingFiles();
-  assert.deepEqual(b.asked.filter((a) => a[1] === "reload"), [[`${O}/assets/input-a.js`, "reload"]]);
-  assert.equal(b.asked.some(([u]) => !u.startsWith(`${O}/assets/`)), false, "only build files");
-  assert.equal((await b.fetch(`${O}/assets/input-a.js`)).status, 200);
-});
 
 test("the service worker never hands a page a remembered 'not found', and never stores one", async () => {
   const url = `${O}/assets/input-a.js`;
@@ -87,6 +67,14 @@ test("Cloudflare itself remembers a file as missing: the service worker gets it 
   assert.deepEqual([res.status, res.headers.get("content-type"), await res.text()], [200, "application/javascript", "export{}"]);
   assert.deepEqual(asked, [url, url, `${url}?again=N`]);
   assert.deepEqual(stored, [[url, 200, ""]]);
+});
+
+test("a look at which release is live leaves no copy in the service worker's cache", () => {
+  const on = {};
+  vm.runInNewContext(readFileSync("public/sw.js", "utf8"), {
+    self: { location: { href: `${O}/sw.js?v=1`, origin: O }, addEventListener: (n, f) => (on[n] = f) }, caches: {}, URL, Response, Set, Promise,
+  });
+  on.fetch({ request: { method: "GET", url: `${O}/?v=5`, mode: "cors", cache: "no-store" }, respondWith: () => assert.fail("answered from the cache rule") });
 });
 
 test("a first visit that meets such a file starts the service worker before it reloads", async () => {

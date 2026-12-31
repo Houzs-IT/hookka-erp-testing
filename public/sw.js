@@ -325,6 +325,9 @@ self.addEventListener('fetch', (event) => {
   // network, so a replaced form is never served stale from this cache.
   if (url.pathname.startsWith('/forms/')) return;
 
+  // Asked for past every cache (/?v=…, which release is live now): no copy is kept either.
+  if (req.cache === 'no-store') return;
+
   // Everything else (icons, manifest, favicon): stale-while-revalidate.
   event.respondWith(
     caches.match(req).then((hit) => {

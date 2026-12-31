@@ -19,6 +19,8 @@
 // for.
 // ---------------------------------------------------------------------------
 
+import { quietly } from "./missing-file";
+
 /** The pages the office actually lives in, in rough order of use. */
 const ROUTES: Array<() => Promise<unknown>> = [
   () => import("../pages/sales"),
@@ -84,7 +86,7 @@ export function prefetchWorkerShell(): void {
   let i = 0;
   const step = (): void => {
     if (i >= chunks.length) return;
-    void chunks[i++]()
+    void quietly(chunks[i++]())
       .catch(() => {
         /* a stale/removed chunk must never surface to the user */
       })
@@ -108,7 +110,7 @@ export function prefetchRoutesWhenIdle(): void {
     const load = ROUTES[i++];
     // Re-check between chunks: the operator may have moved onto mobile data.
     if (linkTooWeak()) return;
-    void load()
+    void quietly(load())
       .catch(() => {
         /* a stale/removed chunk must never surface to the user */
       })

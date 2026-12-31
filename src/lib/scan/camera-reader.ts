@@ -2,6 +2,7 @@
 // gives up on creased plastic and on some phones it is missing or broken
 // (Huawei). The own readers (reader.ts) take over there, and on every iPhone.
 
+import { quietly } from "../missing-file";
 import { retryingLoad } from "../retrying-load";
 import { pickAimed, type Seen } from "./aim";
 import { createOwnReader, searchIn, type Helpers, type Look, type Source } from "./reader";
@@ -16,10 +17,10 @@ const NATIVE_MS = 2500;
 // jsQR for flat stickers, ZXing as the spare. Both are only fetched where needed.
 const helpers: Helpers = { readQr: null, spare: null };
 export const loadReadQr = retryingLoad(async () => {
-  helpers.readQr = (await import("jsqr")).default;
+  helpers.readQr = (await quietly(import("jsqr"))).default;
 });
 export const loadSpare = retryingLoad(async () => {
-  const zx = await import("@zxing/library");
+  const zx = await quietly(import("@zxing/library"));
   const reader = new zx.MultiFormatReader();
   reader.setHints(
     new Map<number, unknown>([

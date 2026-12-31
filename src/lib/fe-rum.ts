@@ -479,12 +479,12 @@ const translated = (): boolean => typeof document !== "undefined" && /\btranslat
 
 /**
  * A page that broke without the browser saying so: React catches the crash behind "Something went wrong",
- * and a missing build file ends in a reload. Neither reaches the listeners below. Sent at once, since a
+ * and a missing build file may end in a reload. Neither reaches the listeners below. Sent at once, since a
  * reload may follow.
  */
-export function reportPageBroken(what: string, err?: unknown): void {
+export function reportPageBroken(what: string, err?: unknown, place = ""): void {
   const e = err instanceof Error ? err : null;
-  pushEvent(errorEvent(`${translated() ? "[page translated] " : ""}${e ? `${what}: ${e.message}` : what}`, e?.stack ?? ""));
+  pushEvent(errorEvent(`${translated() ? "[page translated] " : ""}${e ? `${what}: ${e.message}` : what}`, e?.stack ?? place));
   void flush();
 }
 

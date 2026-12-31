@@ -21,7 +21,8 @@
 // a Not Found screen (with a way back to the list) unless the module has a detail.
 // ===========================================================================
 import { MissedTargetAlert } from "../dashboards/MissedTargetAlert";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { lazyPage as lazy } from "@/lib/missing-file";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { BottomTabBar, LeftRail, NavDrawer } from "./components";
 import { NavDrawerProvider } from "./lib/nav-drawer";
