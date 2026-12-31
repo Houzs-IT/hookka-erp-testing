@@ -26,7 +26,7 @@ const SHARED = [
   // what the WIP list reads of a finished order behind negative stock
   "wip-list-reads",
   // the lists of New stock production order, the change log of a day
-  "stock-item-history", "audit-window",
+  "stock-item-history", "audit-window", "history-follows-field-rules",
   // one supplier delivery order number on two receipts
   "grn-supplier-do",
   // the worker's phone

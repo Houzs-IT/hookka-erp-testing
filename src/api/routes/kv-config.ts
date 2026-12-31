@@ -30,7 +30,7 @@ type Row = {
 
 // GET /api/kv-config/:key
 /** Recursively zero any surcharge amount, leaving the option itself intact. */
-const PRICE_KEYS = new Set(["priceSen", "surchargeSen", "amountSen", "price", "surcharge"]);
+export const PRICE_KEYS: ReadonlySet<string> = new Set(["priceSen", "surchargeSen", "amountSen", "price", "surcharge"]);
 
 export function blankSurcharges(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(blankSurcharges);

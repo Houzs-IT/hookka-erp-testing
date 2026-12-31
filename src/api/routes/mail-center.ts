@@ -962,7 +962,7 @@ function rowToLabel(r: LabelRow) {
 const MAIL_SCOPE_LEVELS = ["personal", "department", "company"] as const;
 type MailScopeLevel = (typeof MAIL_SCOPE_LEVELS)[number];
 
-async function getMailScope(
+export async function getMailScope(
   c: Context<Env>,
   orgId: string,
 ): Promise<{

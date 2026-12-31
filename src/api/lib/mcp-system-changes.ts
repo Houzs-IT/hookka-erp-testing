@@ -187,6 +187,10 @@ export async function runSystemChanges(deps: SystemChangesDeps, args: Obj): Prom
     out.hasMore = body.hasMore === true;
     if (dropped) out.notShown = `${out.notShown ? `${String(out.notShown)} ` : ""}${dropped} more row(s) were outside your modules and are not shown.`;
     out.entries = entries;
+    if (body.searchStoppedAt) {
+      const at = malaysiaTime(body.searchStoppedAt);
+      out.searchStopped = `This search stopped early: it only looked at changes back to ${at}, so older ones may be missing. To see older changes, search again with "to" set to ${at.slice(0, 10)}. To search less at once, choose one module, person or action, or a shorter period.`;
+    }
     if (out.hasMore) out.next = `More: system_changes {mode: "feed", page: ${out.page as number + 1}} with the same filters.`;
   }
   const head = hidden.size ? `Fields hidden for this person: ${[...hidden].join(", ")}.\n` : "";
