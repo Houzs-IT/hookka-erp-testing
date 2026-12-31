@@ -252,6 +252,10 @@ async function getPunchLocation(
   });
 }
 
+// The 15 s above does not run while the phone's permission question is open, so the whole wait has its own limit:
+// a punch counts as a save, and a new version waits for it.
+const LOCATION_WAIT_MS = 60_000;
+
 // ---------- announcements "seen" tracking (localStorage, v1) ----------
 // We don't keep a per-worker read table server-side; the unread dot is purely
 // a phone-local memory of which announcement ids this device has opened.
@@ -772,7 +776,11 @@ export default function WorkerHomePage() {
       // friendly early stop, not the only guard. Pass the state probed on mount
       // so a known-'denied' worker is not re-prompted.
       const locationAsked = performance.now();
-      const loc = await getPunchLocation(locState);
+      const loc = await Promise.race([
+        getPunchLocation(locState),
+        // eslint-disable-next-line no-restricted-syntax -- one bounded wait inside a tap
+        new Promise<null>((r) => setTimeout(r, LOCATION_WAIT_MS, null)),
+      ]);
       // Measured only: how long the worker waits for the phone's position.
       reportPerf(loc ? "punch_location_ms" : "punch_location_none_ms", performance.now() - locationAsked);
       if (!loc) {

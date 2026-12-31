@@ -24,8 +24,11 @@ function refreshNow(): void {
   else window.setTimeout(refreshNow, 300);
 }
 
-/** `inline` = the bar takes its own room in the page: the phone app, whose action buttons float above the tabs. */
-export function NewVersionBar({ words = ENGLISH, inline = false }: { words?: typeof ENGLISH; inline?: boolean }) {
+/**
+ * `inline` = the bar takes its own room in the page: the phone screens, whose action buttons float above the tabs.
+ * `underHeader` = the page already clears the phone's status bar and has its own padding (the worker portal).
+ */
+export function NewVersionBar({ words = ENGLISH, inline = false, underHeader = false }: { words?: typeof ENGLISH; inline?: boolean; underHeader?: boolean }) {
   const { confirm } = useConfirm();
   const [hidden, setHidden] = useState(false);
   useTimeout(() => setHidden(false), hidden ? LATER_MS : null);
@@ -36,10 +39,12 @@ export function NewVersionBar({ words = ENGLISH, inline = false }: { words?: typ
     refreshNow();
   };
 
+  const inPage = underHeader ? "mb-3" : "mx-3 mb-2 mt-[calc(0.5rem+env(safe-area-inset-top))]";
+
   return (
     <div
       role="status"
-      className={`${inline ? "mx-3 mb-2 mt-[calc(0.5rem+env(safe-area-inset-top))]" : "fixed inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-md shadow-lg md:bottom-4"} flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md border border-[#D8D2CC] bg-white px-3 py-2 text-sm text-[#1F1D1B] print:hidden`}
+      className={`${inline ? inPage : "fixed inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-md shadow-lg md:bottom-4"} flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md border border-[#D8D2CC] bg-white px-3 py-2 text-sm text-[#1F1D1B] print:hidden`}
       data-new-version-bar
     >
       <span className="min-w-0 flex-1 basis-48">{words.message}</span>

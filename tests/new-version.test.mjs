@@ -252,10 +252,13 @@ test("where the tab cannot remember, it never reloads by itself", async (t) => {
 const tapOn = (tagName, inside = "") => ({ tagName, closest: (q) => (inside && q.includes(inside) ? {} : null) });
 
 /** The worker page's own clock-in, run with a camera that answers at once and a phone that is slow to say where it is. */
-function clockIn(sent) {
+function clockIn(sent, more = {}) {
   const page = read("src/pages/worker/index.tsx");
   const from = page.indexOf("async function handleClock(");
-  const source = page.slice(from, page.indexOf("\n  }\n", from) + 4);
+  const source =
+    (page.match(/^const LOCATION_WAIT_MS = .*$/m)?.[0] ?? "") +
+    "\n" +
+    page.slice(from, page.indexOf("\n  }\n", from) + 4);
   let located;
   const deps = {
     ...saves,
@@ -265,6 +268,7 @@ function clockIn(sent) {
     getPunchLocation: () => new Promise((r) => { located = r; }),
     workerFetch: async (url) => { sent.push(url); return { ok: true, json: async () => ({ success: true }) }; },
     refreshToday: async () => {}, refreshHistory: async () => {},
+    ...more,
   };
   const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const run = new Function(...Object.keys(deps), `${js}; return handleClock;`)(...Object.values(deps));
@@ -285,6 +289,22 @@ test("a clock-in waiting for the phone's location is not cut by a page change", 
   assert.deepEqual(sent, ["/api/worker/clock"]);
   await page.pass(1_000);
   assert.equal(reloads, 1, "sent: now the new version may load");
+});
+
+test("a location question nobody answers does not hold the save open for ever", async (t) => {
+  const page = await shell(t);
+  const sent = [];
+  let popup = false;
+  const punch = clockIn(sent, { getPunchLocation: () => new Promise(() => {}), setLocPopup: (v) => { popup = v; } });
+  const done = punch.run("CLOCK_IN");
+  await settle();
+  await page.pass(59_000);
+  assert.equal(saves.savesInFlight(), 1, "a slow answer is still waited for");
+  await page.pass(2_000);
+  assert.equal(saves.savesInFlight(), 0);
+  await done;
+  assert.equal(popup, true, "the worker is told to turn on location");
+  assert.deepEqual(sent, [], "no punch without a location");
 });
 
 test("a file field that stays in the frame does not hold the tab for ever", async (t) => {
@@ -361,6 +381,18 @@ test("on the phone app the bar takes its own room, so it covers no button", asyn
   assert.doesNotMatch(draw({ inline: true }), /class="[^"]*(fixed|absolute|sticky)[^"]*"[^>]*data-new-version-bar/);
   assert.match(draw({}), /class="[^"]*fixed[^"]*"/);
   assert.match(read("src/pages/m/MobileLayout.tsx"), /data-mobile-content[\s\S]{0,900}<NewVersionBar inline \/>/);
+});
+
+test("in the worker portal the bar is at the top of the page, under the header", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { NewVersionBar } = await import("../src/components/new-version-bar.tsx");
+  const { ConfirmProvider } = await import("../src/components/ui/confirm-dialog.tsx");
+  const html = renderToStaticMarkup(
+    React.createElement(ConfirmProvider, null, React.createElement(NewVersionBar, { inline: true, underHeader: true })),
+  );
+  assert.doesNotMatch(html, /class="[^"]*(fixed|absolute|sticky|safe-area)[^"]*"[^>]*data-new-version-bar/);
+  // The first thing in <main>, so it lies over no button of any worker screen.
+  assert.match(read("src/layouts/WorkerLayout.tsx"), /<main data-load-frame[^>]*>\s*\{newVersion && \(\s*<NewVersionBar\s+inline\s+underHeader/);
 });
 
 test("the pages that keep a draft only in memory declare it", () => {

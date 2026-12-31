@@ -208,6 +208,20 @@ export default function WorkerLayout() {
 
       {/* ----- Page body ----- */}
       <main data-load-frame className="flex-1 max-w-md w-full mx-auto px-4 py-4 pb-28">
+        {newVersion && (
+          <NewVersionBar
+            inline
+            underHeader
+            words={{
+              message: t("update.ready"),
+              refresh: t("update.refresh"),
+              later: t("update.later"),
+              title: t("update.title"),
+              ask: t("update.ask"),
+              stay: t("common.cancel"),
+            }}
+          />
+        )}
         {/* PWA install card — Android one-tap install / iOS Add-to-Home hint.
             Self-hides when already installed or once dismissed. Skipped on the
             login screen (nothing to anchor an install decision to yet). */}
@@ -270,18 +284,6 @@ export default function WorkerLayout() {
             />
           </div>
         </nav>
-      )}
-      {newVersion && (
-        <NewVersionBar
-          words={{
-            message: t("update.ready"),
-            refresh: t("update.refresh"),
-            later: t("update.later"),
-            title: t("update.title"),
-            ask: t("update.ask"),
-            stay: t("common.cancel"),
-          }}
-        />
       )}
     </div>
   );
