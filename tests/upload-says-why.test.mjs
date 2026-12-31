@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { pathToFileURL } from "node:url";
+import { Hono } from "hono";
 
 try {
   register("tsx/esm", pathToFileURL("./"));
@@ -11,6 +12,8 @@ try {
   // Native type-stripping handles the .ts import without a loader.
 }
 const { storeUploadedFile } = await import("../src/api/routes/files.ts");
+const { default: cncTemplates } = await import("../src/api/routes/cnc-templates.ts");
+const { timingMiddleware } = await import("../src/api/lib/observability.ts");
 
 // supabase/storage src/storage/limits.ts, isValidKey.
 const STORE_TAKES = /^[A-Za-z0-9_/!.*'() &$=@;:+,?-]*$/;
@@ -95,4 +98,69 @@ test("each failure says what to do and leaves its real reason for the error log"
   assert.equal(out.status, 500);
   assert.match(out.error, /could not be saved to the record/);
   assert.equal(logged, "upload failed: database: zz db away");
+});
+
+// The object keys one CNC upload writes to the store.
+async function cncKeys(path, fields) {
+  const keys = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === "POST") keys.push(decodeURIComponent(String(url).split("/object/hookka-files/")[1] ?? ""));
+    return new Response("{}", { status: 200 });
+  };
+  const stmt = {
+    bind: () => stmt,
+    first: async () => null,
+    all: async () => ({ results: [] }),
+    run: async () => ({ success: true, meta: {} }),
+  };
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    c.set("userRole", "ADMIN");
+    c.set("orgId", "org-test");
+    c.set("DB", { prepare: () => stmt, batch: async () => [] });
+    await next();
+  });
+  app.route("/", cncTemplates);
+  const body = new FormData();
+  for (const [name, value] of fields) body.append(name, value);
+  try {
+    await app.request(path, { method: "POST", body }, { SUPABASE_PROJECT_REF: "zztest", SUPABASE_SERVICE_KEY: "zztest" });
+    return keys;
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+const cut = (name) => new File(["zz"], name);
+const create = (code) => cncKeys("/", [["productCode", code], ["displayName", "ZZ PART"], ["dgt", cut("zz.dgt")]]);
+const bulk = (code) => cncKeys("/import", [["productCode", code], ["files", cut("ZZ PART.dgt")]]);
+
+test("two product codes that differ only before a slash do not share a CNC key", async () => {
+  for (const send of [create, bulk]) {
+    const [one] = await send("ZZA/1");
+    const [two] = await send("ZZB/1");
+    assert.equal(one, "cnc-templates/ZZA=2f=1/ZZ PART.dgt");
+    assert.equal(two, "cnc-templates/ZZB=2f=1/ZZ PART.dgt");
+    assert.deepEqual(await send("ZZ-100(A)"), ["cnc-templates/ZZ-100(A)/ZZ PART.dgt"]);
+  }
+});
+
+test("an import with no product code keeps its key", async () => {
+  assert.deepEqual(await cncKeys("/import", [["files", cut("ZZ PART.dgt")]]), ["cnc-templates//ZZ PART.dgt"]);
+});
+
+test("the store's too-large refusal reaches the error log", async () => {
+  const written = [];
+  const c = {
+    req: { url: "https://zz/zz", method: "POST", header: () => undefined },
+    res: new Response("{}", { status: 413 }),
+    env: { ENVIRONMENT: "production", ERP_METRICS: { writeDataPoint: (d) => written.push(d) } },
+    error: new Error("upload failed: file store 413 Payload too large"),
+    var: {},
+    set() {},
+    get() {},
+  };
+  await timingMiddleware(c, async () => {});
+  assert.equal(written.find((d) => d.blobs[0] === "req").blobs[5], "upload failed: file store 413 Payload too large");
 });
