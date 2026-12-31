@@ -18,6 +18,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useCachedJson, invalidateCache } from "@/lib/cached-fetch";
+import { useUsersList } from "@/lib/use-users-list";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -288,7 +289,7 @@ export default function MailCenterDetailPage({
 
   // Users for the Assign dropdown. Envelope is { success, data:[] } (see
   // routes/users.ts). Loaded lazily; the select degrades to disabled if empty.
-  const { data: usersResp } = useCachedJson<UsersEnvelope>("/api/users", 300);
+  const { data: usersResp } = useUsersList<UsersEnvelope>(true, 300);
   const users = usersResp?.data ?? [];
   // Label catalogue (name → colour) for the chip colours + the add-label menu.
   const { data: labelCatalog } = useCachedJson<MailLabel[]>(

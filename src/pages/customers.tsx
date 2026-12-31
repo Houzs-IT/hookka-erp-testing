@@ -13,6 +13,7 @@ import { bedframePrice3Sen, formatCurrency, formatRM, todayYmdMY } from "@/lib/u
 import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { parseDebtorCode } from "@/lib/debtor";
 import { useCachedJson, invalidateCache, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { useUsersList } from "@/lib/use-users-list";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
@@ -3599,7 +3600,7 @@ export default function CustomersPage() {
   // /api/users returns publicUser(): { id, email, displayName, isActive, … }.
   // displayName is optional, so fall back to the email before the raw id —
   // an id in a dropdown is unreadable.
-  const { data: usersResp } = useCachedJson<{ success?: boolean; data?: Array<{ id?: string; displayName?: string; email?: string; isActive?: boolean }> }>("/api/users");
+  const { data: usersResp } = useUsersList<{ success?: boolean; data?: Array<{ id?: string; displayName?: string; email?: string; isActive?: boolean }> }>();
   const salespeople = useMemo(
     () =>
       (usersResp?.data ?? [])

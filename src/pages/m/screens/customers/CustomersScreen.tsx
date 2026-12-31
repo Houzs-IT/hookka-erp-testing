@@ -11,6 +11,7 @@ import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { BadgeCheck, Building2, ChevronRight, Clock, Info, Landmark, MapPin, ScanLine, Search, SlidersHorizontal, User, Wallet, Warehouse, X } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { useUsersList } from "@/lib/use-users-list";
 import { MobileHeader, FormSheet, ScanSheet } from "../../components";
 import { FilterSheet } from "../../components/FilterSheet";
 import { M } from "../../theme";
@@ -68,7 +69,7 @@ export function CustomersScreen() {
   }
 
   const resp = useCachedJson<unknown>(customersConfig.sources[0].url);
-  const users = useCachedJson<UsersResp>("/api/users");
+  const users = useUsersList<UsersResp>();
 
   const all = useMemo(() => selectData(resp.data), [resp.data]);
   const salesperson = useMemo(() => {

@@ -16,6 +16,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { BadgeCheck, Building2, ChevronDown, ChevronRight, FileText, MapPin, Pencil, Tags, Warehouse, Mail, Phone, User, type LucideIcon } from "lucide-react";
 import { sofaSeatLabel } from "@/lib/sofa-seat-heights";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { useUsersList } from "@/lib/use-users-list";
 import { usePermissions } from "@/lib/use-permission";
 import { MobileHeader, FormSheet, Sheet } from "../../components";
 import { M } from "../../theme";
@@ -63,7 +64,7 @@ function CustomerDetail({ id }: { id: string }) {
   const doc = resp.data ? selectDocData(resp.data, id) : null;
   const so = useCachedJson<{ data?: RawRow[] }>(doc ? "/api/sales-orders?fields=customer-mini" : null);
   const inv = useCachedJson<{ data?: RawRow[] }>(doc ? `/api/invoices?customerId=${encodeURIComponent(str(doc, "id"))}` : null);
-  const users = useCachedJson<{ data?: Array<{ id?: string; displayName?: string; email?: string }> }>(doc ? "/api/users" : null);
+  const users = useUsersList<{ data?: Array<{ id?: string; displayName?: string; email?: string }> }>(!!doc);
 
   const [docTab, setDocTab] = useState<"orders" | "invoices">("orders");
   const [infoOpen, setInfoOpen] = useState(false);

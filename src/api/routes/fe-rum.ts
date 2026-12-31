@@ -69,21 +69,26 @@ const app = new Hono<Env>();
 // regardless of bundle age — and it keeps the error feed honest so a REAL
 // scanner regression is not buried under this steady background hiss.
 //
-// The last one comes from a phone's own in-app browser, which adds a script of
-// its own to every page. Nothing in this app has that name.
-//
 // Deliberately narrow: exact substrings of documented-benign messages, so a
 // new/different camera error still surfaces.
 const BENIGN_FE_ERROR_PATTERNS = [
   "the associated track is in an invalid state",
   "unsupported focusmode",
   "setphotooptions failed",
-  "webviewjavascriptbridge is not defined",
 ];
 
-function isBenignFeError(msg: string): boolean {
+// Not from our code: a script a phone's own in-app browser adds to every page,
+// and the browser's note that a resize watcher will finish on the next frame.
+// Counted all the same when the stack names one of our built files.
+const OUTSIDE_FE_ERROR_PATTERNS = [
+  "webviewjavascriptbridge is not defined",
+  "resizeobserver loop",
+];
+
+export function isBenignFeError(msg: string, stack: string): boolean {
   const m = msg.toLowerCase();
-  return BENIGN_FE_ERROR_PATTERNS.some((p) => m.includes(p));
+  if (BENIGN_FE_ERROR_PATTERNS.some((p) => m.includes(p))) return true;
+  return !stack.includes("/assets/") && OUTSIDE_FE_ERROR_PATTERNS.some((p) => m.includes(p));
 }
 
 type ErrorEv = {
@@ -185,7 +190,7 @@ app.post("/event", async (c) => {
         const e = ev as ErrorEv;
         // Drop known-benign camera noise from stale scanner clients before it
         // reaches the feed (see BENIGN_FE_ERROR_PATTERNS).
-        if (isBenignFeError(String(e.msg ?? ""))) continue;
+        if (isBenignFeError(String(e.msg ?? ""), String(e.stack ?? ""))) continue;
         ae?.writeDataPoint?.({
           indexes: ["fe_error"],
           blobs: [
