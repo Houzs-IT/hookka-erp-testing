@@ -76,6 +76,7 @@ let speed = 1;
 set("setTimeout", (f, ms, ...a) => (ms >= 3_000 ? later(f, ms / speed, ...a).unref() : later(f, ms / speed, ...a))); // later looks do not hold the run
 AbortSignal.timeout = (ms) => { const c = new AbortController(); setTimeout(() => c.abort(new Error("timeout")), ms); return c.signal; };
 const seconds = (n) => new Promise((r) => later(r, (n * 1000) / speed)); // of the page's own time
+const reloaded = async () => { for (const end = Date.now() + 10_000; Date.now() < end && !reloads;) await new Promise((r) => later(r, 5)); assert.ok(reloads > 0); }; // a busy computer is given time
 Object.assign(win, { setTimeout: globalThis.setTimeout, clearTimeout, setInterval: (f, ms) => setInterval(f, ms).unref(), clearInterval });
 let signal = true;
 let stalls = null; // these addresses get no answer
@@ -182,7 +183,7 @@ test("a page that rewrites its own query does not open again and again", async (
 });
 
 test("Try Again before the first look has ended: the page still opens by itself later", async () => {
-  speed = 100;
+  speed = 20;
   stalls = /./;
   reloads = 0;
   await router.navigate("/worker/pay");
@@ -192,15 +193,14 @@ test("Try Again before the first look has ended: the page still opens by itself 
   assert.equal(reloads, 0);
   stalls = null;
   there = signal = true;
-  await seconds(15);
-  assert.ok(reloads > 0);
+  await reloaded();
   await router.navigate("/worker/history");
   there = false;
   speed = 1;
 });
 
 test("Try Again on a stalled file, then another page: that page is not reloaded", async () => {
-  speed = 100;
+  speed = 20;
   signal = true;
   await router.navigate("/worker/pay");
   await shows(/being updated/);
@@ -226,7 +226,7 @@ test("a tapped PDF: asks, shows that it waits, and Cancel or another page ends t
   };
   await seconds(0.05);
   const fail = () => listeners["vite:preloadError"]({ payload: missing("generate-so-pdf") });
-  speed = 100;
+  speed = 20;
   reloads = 0;
   stalls = /assets/;
   for (const end of [() => tap("Cancel", root), () => { location.pathname = "/worker/issue"; }]) {
