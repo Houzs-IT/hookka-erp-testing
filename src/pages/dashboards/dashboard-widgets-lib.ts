@@ -514,8 +514,11 @@ export function toQuarterly(
     .reverse();
 }
 
+/** Fabrics a card lists before "Show more". */
+export const FABRIC_ROWS_SHOWN = 10;
+
 /**
- * One category's Fabric Usage block: top 10 fabrics (by next-30-day demand in
+ * One category's Fabric Usage block: every fabric, biggest first (by next-30-day demand in
  * "next" mode, by metres used otherwise) and the trend, newest first.
  */
 export function fabricView(
@@ -526,8 +529,8 @@ export function fabricView(
   const list = blk?.list ?? [];
   const rows =
     mode === "next"
-      ? list.filter((f) => f.next30Meters > 0).sort((a, b) => b.next30Meters - a.next30Meters).slice(0, 10)
-      : list.filter((f) => f.meters > 0).sort((a, b) => b.meters - a.meters).slice(0, 10);
+      ? list.filter((f) => f.next30Meters > 0).sort((a, b) => b.next30Meters - a.next30Meters)
+      : list.filter((f) => f.meters > 0).sort((a, b) => b.meters - a.meters);
   const trend =
     gran === "quarter"
       ? toQuarterly(blk?.monthly ?? [])

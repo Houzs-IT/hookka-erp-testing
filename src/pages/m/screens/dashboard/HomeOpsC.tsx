@@ -13,7 +13,7 @@ import { pill as tonePill } from "../delivery/ui-tokens";
 import { SheetFrame } from "./home-ui";
 import { TNUM } from "./home-style";
 import type { OpsData } from "./ops-data";
-import { axisRm, fabricRows, fabricTrend, n0, pct1, purchasingCalc, shortageSummary, stockTake, type FabGran, type FabMode } from "./ops-lib";
+import { axisRm, FABRIC_ROWS_SHOWN, fabricRows, fabricTrend, n0, pct1, purchasingCalc, shortageSummary, stockTake, type FabGran, type FabMode } from "./ops-lib";
 import { C, CAT } from "./ops-style";
 import { StatusBlock } from "./ops-ui";
 import { OGCard, LiveTag, ONote, PillButton } from "./ops-glass";
@@ -281,7 +281,9 @@ export function FabricCard({ d, period }: { d: OpsData; period: Period }) {
   const fab = data?.fabric?.[cat];
   const fc = data?.fabricCostPerMeterSen;
   const next = mode === "next";
-  const rows = fabricRows(fab, mode);
+  const allRows = fabricRows(fab, mode);
+  const [showAll, setShowAll] = useState(false);
+  const rows = showAll ? allRows : allRows.slice(0, FABRIC_ROWS_SHOWN);
   const trend = fabricTrend(fab, gran);
   const maxRowM = Math.max(1, ...rows.map((r) => (next ? r.next30Meters : r.meters)));
   const maxM = Math.max(1, ...trend.map((t) => t.meters));
@@ -342,7 +344,7 @@ export function FabricCard({ d, period }: { d: OpsData; period: Period }) {
             <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "14px 0 8px" }}>
               <span style={{ flex: "none", fontSize: 11, fontWeight: 700, letterSpacing: 1, color: M.taupe }}>{next ? "NEXT 30 DAYS · LIVE" : "USED"}</span>
               <span aria-hidden="true" style={{ flex: 1, height: 1, background: "rgba(31,29,27,.08)" }} />
-              <span style={{ flex: "none", fontSize: 11, color: M.ink, whiteSpace: "nowrap" }}>Top 10 · most first</span>
+              <span style={{ flex: "none", fontSize: 11, color: M.ink, whiteSpace: "nowrap" }}>{allRows.length > rows.length ? `Top ${rows.length} of ${allRows.length}` : `All ${rows.length}`} · most first</span>
             </div>
             {rows.length === 0 ? <div role="status" style={{ padding: "18px 0", textAlign: "center", fontSize: 13, color: M.ink }}>{next ? "No upcoming fabric demand." : "No fabric issued."}</div> : null}
             <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr)", gap: 8 }}>
@@ -370,6 +372,7 @@ export function FabricCard({ d, period }: { d: OpsData; period: Period }) {
                 );
               })}
             </div>
+            {allRows.length > FABRIC_ROWS_SHOWN ? <PillButton label={showAll ? "Show fewer" : `Show more · all ${allRows.length} fabrics`} expanded={showAll} chevron="none" onClick={() => setShowAll((v) => !v)} /> : null}
             <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "16px 0 4px" }}>
               <span style={{ flex: "none", fontSize: 11, fontWeight: 700, letterSpacing: 1, color: M.taupe }}>{gran === "monthly" ? `MONTHLY METERS USED · LAST ${trend.length || 12}` : `QUARTERLY METERS USED · LAST ${trend.length || 0} QUARTER${trend.length === 1 ? "" : "S"}`}</span>
               <span aria-hidden="true" style={{ flex: 1, height: 1, background: "rgba(31,29,27,.08)" }} />
