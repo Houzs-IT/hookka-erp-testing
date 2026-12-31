@@ -39,6 +39,7 @@ import {
   signedDownloadUrl,
   withDownloadName,
   deleteFile,
+  storageNamePart,
 } from "../lib/supabase-storage";
 
 const app = new Hono<Env>();
@@ -896,7 +897,7 @@ app.post("/", async (c) => {
   const now = new Date().toISOString();
   // Key scheme: cnc-templates/<productCode>/<displayName>.<ext>. Strip any
   // path traversal from displayName so it can't escape the prefix.
-  const keyBase = `cnc-templates/${productCode}/${safeBasename(displayName)}`;
+  const keyBase = `cnc-templates/${storageNamePart(safeBasename(productCode))}/${storageNamePart(safeBasename(displayName))}`;
 
   const keys: Record<FileKind, string> = { dgt: "", prj: "", emf: "", plt: "" };
   let totalBytes = 0;
@@ -1089,7 +1090,7 @@ app.post("/import", async (c) => {
 
       // Upload each provided kind under the existing key scheme:
       // cnc-templates/<productCode>/<displayName>.<ext>
-      const keyBase = `cnc-templates/${productCode}/${safeBasename(displayName)}`;
+      const keyBase = `cnc-templates/${storageNamePart(safeBasename(productCode))}/${storageNamePart(safeBasename(displayName))}`;
       const newKeys: Partial<Record<FileKind, string>> = {};
       let batchBytes = 0;
       for (const kind of FILE_KINDS) {

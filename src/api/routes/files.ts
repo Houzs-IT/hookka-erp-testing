@@ -46,6 +46,8 @@ import {
   signedDownloadUrl,
   withDownloadName,
   deleteFile,
+  StorageRefusedError,
+  storageNamePart,
 } from "../lib/supabase-storage";
 import { requirePermission, requireAnyRead, hasAnyRead } from "../lib/rbac";
 import { fileAreas, isAccountingFile } from "../lib/file-areas";
@@ -278,7 +280,8 @@ function buildKey(parts: {
 }): string {
   // Strip any path traversal hijinks from filename — only keep basename.
   const basename = parts.filename.split(/[\\/]/).pop() || "file";
-  return `${parts.orgId}/${parts.resourceType}/${parts.resourceId}/${parts.id}-${basename}`;
+  // The id keeps the key unique; the tail keeps a long name's extension.
+  return `${parts.orgId}/${parts.resourceType}/${parts.resourceId}/${parts.id}-${storageNamePart(basename).slice(-200)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -294,6 +297,25 @@ export type StoredFile = {
   sizeBytes: number; r2Key: string; uploadedBy: string | null; uploadedAt: string; orgId: string;
 };
 type FileCtx = Parameters<typeof emitAudit>[0];
+
+// What the person is told, and what the error log keeps (no file name in it).
+function uploadFailure(err: unknown, stored: boolean): { status: 413 | 500 | 503; error: string; reason: string } {
+  const detail = err instanceof Error ? err.message : String(err);
+  if (stored) {
+    return { status: 500, error: "The file could not be saved to the record. Please try again.", reason: `upload failed: database: ${detail}` };
+  }
+  if (err instanceof StorageRefusedError) {
+    const reason = `upload failed: file store ${err.code} ${err.reason}`;
+    if (err.code === 413) {
+      return { status: 413, error: "This file is larger than the file store accepts. Make it smaller and upload it again.", reason };
+    }
+    if (err.code === 429 || err.code >= 500) {
+      return { status: 503, error: "The file store is busy. Wait a moment and upload it again.", reason };
+    }
+    return { status: 500, error: "The file store would not take this file. Please tell IT the time this happened.", reason };
+  }
+  return { status: 503, error: "The file store did not answer. Wait a moment and upload it again.", reason: `upload failed: ${detail}` };
+}
 
 export async function storeUploadedFile(
   c: FileCtx,
@@ -346,11 +368,13 @@ export async function storeUploadedFile(
   )("userId") ?? null;
   const uploadedAt = new Date().toISOString();
 
+  let stored = false;
   try {
     // Upload first, DB second — if the DB write fails we have an
     // orphan object in storage (cleanable by a sweeper job; cheaper than
     // an orphan DB row pointing at nothing).
     await putFile(c.env, r2Key, await file.arrayBuffer(), contentType);
+    stored = true;
 
     await c.var.DB.prepare(
       `INSERT INTO file_assets
@@ -394,7 +418,10 @@ export async function storeUploadedFile(
     } catch {
       // Already gone, or storage is transient — sweeper will catch it.
     }
-    return { ok: false, status: 500, error: "upload failed" };
+    const failure = uploadFailure(err, stored);
+    // The request timer writes this into the error log beside the status.
+    c.error = new Error(failure.reason);
+    return { ok: false, status: failure.status, error: failure.error };
   }
 }
 
