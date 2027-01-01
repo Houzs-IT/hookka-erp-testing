@@ -22,7 +22,7 @@ test("helper lookup reads an aliased id (a stub that ignores WHERE can't make ev
 
 test("Department Performance route: efficiency = Overall, helper rows flagged", () => {
   const s = read("src/api/routes/department-performance.ts");
-  assert.match(s, /const helperIds = await helperWorkerIds\(c\.var\.DB\);/);
+  assert.match(s, /const helperIds = await helperWorkerIds\(db\);/);
   assert.match(s, /efficiencyPct: work > 0 \? Math\.round\(\(prod \/ work\) \* 1000\) \/ 10 : 0,/);
   assert.match(s, /\.\.\.\(helperIds\.has\(w\.workerId\) && !scanDays\.has\(.+\) \? \{ isHelper: true \} : \{\}\),/);
   assert.match(s, /avgEfficiencyPct: totalPair\.efficiencyPct,/);
@@ -56,7 +56,7 @@ test("daily email + daily report + production brief never list a helper as low e
 test("leader Team app + worker history + AI tool", () => {
   const w = read("src/api/routes/worker.ts");
   assert.match(w, /helperWorkerIds\(db\)[\s\S]*const teamHelpers = await helpersRead;/);
-  assert.match(w, /helperWorkerIds\(db\)[\s\S]*const leaderHelpers = await helpersRead;/);
+  assert.match(w, /await computeDepartmentPerformance\(/, "the Team page has the office's helper rule");
   const t = read("src/pages/worker/team.tsx");
   assert.match(t, /const hasHours = w\.workingMinutes > 0;/);
   assert.match(t, /· incl\. helpers \$\{fmtHoursOrZero/);

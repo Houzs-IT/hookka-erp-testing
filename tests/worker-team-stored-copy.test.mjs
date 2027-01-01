@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { hasSqlite } from "./_spare-wip-db.mjs";
 import { all, ARM, arms, order } from "./_work-order-db.mjs";
+import { computeDepartmentPerformance } from "../src/api/routes/department-performance.ts";
 import { openPackDb, packApp, today } from "./_worker-pack-db.mjs";
 
 const BED = { code: "1003-(K)", divan: 8, gap: 12, leg: 2, size: "K", label: "6FT" };
@@ -53,7 +54,8 @@ t("the stored answer is the live answer, field for field", async (db, open) => {
     }
   }
   const d = await open("department-performance");
-  assert.deepEqual([d.totals.workingMinutes, d.totals.productionMinutes, d.daily.length], [120, 10, 1]);
+  // Half of the 10-minute card: the other half is w3's, who has no hours that day.
+  assert.deepEqual([d.totals.workingMinutes, d.totals.productionMinutes, d.daily.length], [120, 5, 1]);
   assert.deepEqual(d.daily[0].jobs[0].workers.map((w) => w.id).sort(), ["w1", "w3"]);
 });
 
@@ -126,4 +128,28 @@ t("the role and the sign-in are checked before the stored answer", async (db, op
 t("without the table the screen still opens", async (db, open) => {
   db.raw.exec("DROP TABLE worker_team_snapshot");
   for (const page of PAGES) assert.equal(minutesOf(page, await open(page)), 120);
+});
+
+// 30 Dec 2026: the office said 105.5%, the phone 125%. The phone left out hours without a
+// category (Foam Cutting, Fibre) and counted outsource work, which has no hours.
+t("the phone shows the office's figures for the same departments", async (db, open) => {
+  const [sofa] = await order(db, "b", "2027-01-02", [ARM]);
+  finish(db, arms(db, sofa, "WEBBING").id, today(), "w8", null); // nobody clocked these hours
+  worked(db, "w3", today(), "WEBBING", null, 4);
+  leader(db, "w1", ["WEBBING", "FAB_CUT"], ["SOFA", "BEDFRAME"]);
+  const range = `?from=${dayBefore(20)}&to=${today()}`;
+  const phone = await open("department-performance", "w1", range);
+  const c = { var: { DB: db }, env: {}, get: () => undefined };
+  const { _snap_payload: { data: office } } = await computeDepartmentPerformance(c, dayBefore(20), today(), null, null);
+  assert.deepEqual(phone.daily, office.daily);
+  for (const k of ["workingMinutes", "productionMinutes", "efficiencyPct"]) assert.equal(phone.totals[k], office.totals[k], k);
+  const day = phone.daily.at(-1);
+  assert.equal(day.workingMinutes, 9 * 60, "hours without a category are in");
+  const withHours = day.workers.filter((w) => w.workingMinutes > 0).reduce((s, w) => s + w.productionMinutes, 0);
+  assert.equal(day.productionMinutes, withHours);
+  assert.ok(day.workers.some((w) => w.workerId === "w8" && w.productionMinutes > 0), "outsource is listed, not counted");
+  // One department: only that one, on both sides.
+  const cut = await open("department-performance", "w1", `${range}&departmentCode=FAB_CUT`);
+  assert.equal(cut.totals.workingMinutes, 60);
+  assert.ok(cut.daily.every((d) => d.jobs.every((j) => j.departmentCode === "FAB_CUT")));
 });

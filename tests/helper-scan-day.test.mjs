@@ -63,7 +63,7 @@ test("the day rule is used by every per-day view", () => {
   for (const [f, re] of [
     ["src/api/lib/efficiency-report.ts", /helpers\.has\(w\.id\) && productionMinutes <= 0/],
     ["src/api/routes/department-performance.ts", /helperIds\.has\(w\.workerId\) && !scanDays\.has\(/],
-    ["src/api/routes/worker.ts", /leaderHelpers\.has\(w\.workerId\) && w\.productionMinutes <= 0/],
+    ["src/api/routes/worker.ts", /await computeDepartmentPerformance\(/], // the leader's Team app: the route above
     ["src/api/routes/worker.ts", /if \(!helperScanDays\.has\(h\.key\)\) h\.cell\.helperWorkingMinutes \+= h\.m;/],
     ["src/pages/dashboards/EmployeesDashboard.tsx", /if \(!x\.isHelper\) \{ r\.ew \+= x\.workingMinutes; r\.ep \+= earnedMinutes; \}/],
   ]) assert.match(readFileSync(f, "utf8"), re, f);

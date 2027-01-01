@@ -385,7 +385,10 @@ export async function computeDepartmentPerformance(
   toStr: string,
   departmentCode: string | null,
   category: "SOFA" | "BEDFRAME" | null,
+  /** The phone's Team screen: only the leader's departments, read through its own db. */
+  team?: { departments: string[]; db: D1Database },
 ) {
+  const db = team?.db ?? c.var.DB;
   // ---- Per-date accumulators.
   type WorkerJobCell = {
     jobCardId: string;
@@ -474,14 +477,16 @@ export async function computeDepartmentPerformance(
   // (they land in a non-prod WHE row), so they fall out naturally here too.
   const productionDeptCodes = new Set<string>();
   {
-    const deptRes = await c.var.DB.prepare(
+    const deptRes = await db.prepare(
       "SELECT code, isProduction FROM departments",
     )
       .bind()
       .all<{ code: string; isProduction: number | boolean | null }>();
     for (const d of deptRes.results ?? []) {
-      if (d.isProduction) productionDeptCodes.add(d.code);
+      if (d.isProduction && (!team || team.departments.includes(d.code))) productionDeptCodes.add(d.code);
     }
+    // A leader of support departments only: their own hours.
+    if (team && productionDeptCodes.size === 0) for (const code of team.departments) productionDeptCodes.add(code);
   }
 
   // ---- Working minutes: SUM(hours * 60) from working_hour_entries.
@@ -506,7 +511,7 @@ export async function computeDepartmentPerformance(
     const sql = `SELECT workerId, date, departmentCode, category, hours
                    FROM working_hour_entries
                   WHERE ${where.join(" AND ")}`;
-    const wheRes = await c.var.DB.prepare(sql)
+    const wheRes = await db.prepare(sql)
       .bind(...binds)
       .all<WheRow>();
     for (const r of wheRes.results ?? []) {
@@ -544,13 +549,16 @@ export async function computeDepartmentPerformance(
     if (departmentCode) {
       where.push("departmentCode = ?");
       binds.push(departmentCode);
+    } else if (team) {
+      where.push(`departmentCode IN (${team.departments.map(() => "?").join(",")})`);
+      binds.push(...team.departments);
     }
     const jcSql = `SELECT id, productionOrderId, departmentCode, pic1Id, pic2Id,
                           completedDate, estMinutes, actualMinutes, wipLabel,
                           wipQty
                      FROM job_cards
                     WHERE ${where.join(" AND ")}`;
-    const jcRes = await c.var.DB.prepare(jcSql)
+    const jcRes = await db.prepare(jcSql)
       .bind(...binds)
       .all<JobCardRow>();
     const candidateJcs = jcRes.results ?? [];
@@ -568,7 +576,7 @@ export async function computeDepartmentPerformance(
     const poMetaById = new Map<string, PoMetaRow>();
     if (poIds.length > 0) {
       const ph = poIds.map(() => "?").join(",");
-      const r = await c.var.DB.prepare(
+      const r = await db.prepare(
         `SELECT id, poNo, productCode, productName, sizeLabel, itemCategory
            FROM production_orders WHERE id IN (${ph})`,
       )
@@ -593,7 +601,7 @@ export async function computeDepartmentPerformance(
     if (keptJcs.length > 0) {
       const ids = keptJcs.map((j) => j.id);
       const ph = ids.map(() => "?").join(",");
-      const r = await c.var.DB.prepare(
+      const r = await db.prepare(
         `SELECT jobCardId, pic1Id, pic2Id FROM piece_pics WHERE jobCardId IN (${ph})`,
       )
         .bind(...ids)
@@ -720,8 +728,11 @@ export async function computeDepartmentPerformance(
       if (departmentCode) {
         apWhere.push("department_code = ?");
         apBinds.push(departmentCode);
+      } else if (team) {
+        apWhere.push(`department_code IN (${team.departments.map(() => "?").join(",")})`);
+        apBinds.push(...team.departments);
       }
-      const apRes = await c.var.DB.prepare(
+      const apRes = await db.prepare(
         `SELECT worker_id AS workerId, date, COALESCE(approved_hours, hours) AS hours
            FROM worker_nonprod_requests
           WHERE ${apWhere.join(" AND ")}`,
@@ -770,10 +781,10 @@ export async function computeDepartmentPerformance(
   // 4/40 while 11 had punched in, because a worker who has not punched out has no working-hour rows yet).
   // Whole-company view only: a department / category filter cannot be answered from a punch. They join
   // workerIds, which feeds only the name lookup and the employed-people set below (hours are unchanged).
-  if (!departmentCode && !category) {
+  if (!departmentCode && !category && !team) {
     try {
       const { getOrgId } = await import("../lib/tenant");
-      const att = await c.var.DB.prepare(
+      const att = await db.prepare(
         `SELECT DISTINCT employeeId AS "employeeId" FROM attendance_records WHERE date >= ? AND date <= ? AND clockIn IS NOT NULL AND orgId = ?`,
       )
         .bind(fromStr, toStr, getOrgId(c))
@@ -793,7 +804,7 @@ export async function computeDepartmentPerformance(
   if (workerIds.size > 0) {
     const ids = Array.from(workerIds);
     const ph = ids.map(() => "?").join(",");
-    const r = await c.var.DB.prepare(
+    const r = await db.prepare(
       `SELECT id AS "id", name AS "name", empNo AS "empNo", status AS "status", joinDate AS "joinDate", resignedAt AS "resignedAt" FROM workers WHERE id IN (${ph})`,
     )
       .bind(...ids)
@@ -806,10 +817,10 @@ export async function computeDepartmentPerformance(
 
   // Helpers / 杂工 (owner 2026-11-11): kept in the hours, left out of production
   // efficiency, no personal efficiency. Before is_helper exists: nobody.
-  const helperIds = await helperWorkerIds(c.var.DB);
+  const helperIds = await helperWorkerIds(db);
   // Unreadable extra time: card scans alone, so the KPI page still loads.
-  const extraTime = await loadApprovedExtraTime(c.var.DB, fromStr, toStr).catch(() => []);
-  const scanDays = await helperScanDays(c.var.DB, helperIds, fromStr, toStr, extraTime);
+  const extraTime = await loadApprovedExtraTime(db, fromStr, toStr).catch(() => []);
+  const scanDays = await helperScanDays(db, helperIds, fromStr, toStr, extraTime);
   // Production efficiency (helpers out) and Overall (everyone), % to one decimal.
 // Owner 2026-12-09 「全场都show overall helper 也要有output的」: Overall everywhere — helpers count on both sides and have their own efficiency.
   // efficiencyPct is therefore the Overall figure; the helper minutes stay as data.

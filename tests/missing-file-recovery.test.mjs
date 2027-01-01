@@ -171,12 +171,27 @@ test("the site does not answer: no reload, also not on a tap", async () => {
   assert.deepEqual(page.did, []);
 });
 
-test("an iPhone names no file: one reload when the site answers, then a tap, and the saved copy stays", async () => {
+const PAGE_KEY = "hookka-reloaded-for:/worker/pay /assets/index-old12345.js";
+const ago = (...seconds) => seconds.map((n) => Date.now() - n * 1000).join(" ");
+
+test("an iPhone names no file: three reloads, 20 s apart, then a tap, and the saved copy stays", async () => {
   open();
   assert.equal(await m.lookForPage(nameless, here), "reloading");
-  assert.equal(await m.lookForPage(nameless, here), "stuck");
+  assert.equal(await m.lookForPage(nameless, here), "weak", "it says it opens by itself, and it will");
   assert.deepEqual(page.did, ["reload"]);
+  page.store[PAGE_KEY] = ago(21);
+  assert.equal(await m.lookForPage(nameless, here), "reloading");
+  page.store[PAGE_KEY] = ago(65, 43, 21);
+  assert.equal(await m.lookForPage(nameless, here), "stuck");
+  assert.deepEqual(page.did, ["reload", "reload"]);
   assert.deepEqual(page.asked, []);
+});
+
+test("a reload from earlier in the day does not use up the one for now", async () => {
+  open({}, { store: { [PAGE_KEY]: ago(3605, 3603, 3601), [`hookka-reloaded-for:${PAY}`]: ago(3600) } });
+  assert.equal(await m.lookForPage(nameless, here), "reloading");
+  assert.equal(await m.lookForPage(failed(PAY), here), "reloading");
+  assert.equal(await m.lookForPage(failed(PAY), here), "stuck");
 });
 
 test("a browser that cannot remember the reload never reloads by itself", async () => {
