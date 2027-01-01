@@ -316,6 +316,32 @@ test("a job that fails is tried again, three times, then a person sees it", asyn
   assert.deepEqual((await failedItems(env, "HK")).map((f) => [f.kind, f.job, f.why]), [["job", "/api/internal/auto-clockout", "busy"]]);
 });
 
+test("a job put back just as the next maintenance starts is not taken for done", async () => {
+  hub = closed(5 * MIN);
+  await gate(post("/api/internal/auto-clockout", {}, { "x-cron-secret": SECRET }));
+  hub = { ...OPEN, changedAt: 5000 };
+  // The server that gets the call is closed again and answers as it does to the timer.
+  onSelf = async () => Response.json({ ok: true, held: true });
+  await later();
+  await tick();
+  assert.equal(selfCalls.length, 1);
+  assert.deepEqual(await heldCounts(env, "HK"), { held: 1, failed: 0 });
+  onSelf = async () => Response.json({ ok: true });
+  await later();
+  await tick();
+  assert.equal(selfCalls.length, 2);
+  assert.deepEqual(await heldCounts(env, "HK"), { held: 0, failed: 0 });
+});
+
+test("a key store that does not answer: not ready, and the counts are unknown", async () => {
+  env.SESSION_CACHE.list = async () => { throw new Error("KV 500"); };
+  await later(60 * MIN); // past the counts an earlier test left in memory
+  const said = await (await gate(req("/api/system-upgrade?detail=1"))).json();
+  assert.equal(said.ready, false);
+  assert.match(said.missing.join(" "), /does not answer/);
+  assert.deepEqual([said.held, said.failed], [null, null]);
+});
+
 test("jobs stop from the announced start, before the server refuses anybody", async () => {
   hub = closed(10_000);
   const res = await gate(post("/api/internal/auto-clockout", {}, { "x-cron-secret": SECRET }));

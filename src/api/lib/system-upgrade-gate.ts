@@ -76,16 +76,17 @@ function answer(request: Request, env: UpgradeEnv, status: number, body: unknown
 const iso = (at: number | null | undefined): string | null => (at == null ? null : new Date(at).toISOString());
 
 async function detail(env: UpgradeEnv, code: string | null): Promise<Record<string, unknown>> {
-  const missing = [
-    ...(code ? [] : ["The server does not know which system it is (SYSTEM_UPGRADE_CODE)."]),
-    ...(canKeep(env) ? [] : ["The key that protects kept mail and answers is not set (SYSTEM_UPGRADE_HOLD_KEYS)."]),
-  ];
   const counts = code
     ? await heldCounts(env, code).catch((e: unknown) => {
         console.error("[system-upgrade] the kept items could not be counted:", why(e));
         return { held: null, failed: null };
       })
     : { held: null, failed: null };
+  const missing = [
+    ...(code ? [] : ["The server does not know which system it is (SYSTEM_UPGRADE_CODE)."]),
+    ...(canKeep(env) ? [] : ["The key that protects kept mail and answers is not set (SYSTEM_UPGRADE_HOLD_KEYS)."]),
+    ...(code && counts.held === null ? ["The store for kept mail and answers does not answer (SESSION_CACHE)."] : []),
+  ];
   return { ready: missing.length === 0, missing, ...counts };
 }
 
@@ -201,13 +202,15 @@ async function putBackOne(env: UpgradeEnv, origin: string, askApp: AskApp, item:
   // A job gets a run of its own, as it has from the timer: some work out a whole month of pay.
   const res = item.kind === "job" ? await fetch(request, { signal: AbortSignal.timeout(10 * 60_000) }) : await askApp(request);
   const text = await res.text().catch(() => "");
-  if (res.ok) return { finished: true };
-  let said: { error?: unknown; state?: unknown } = {};
+  let said: { error?: unknown; state?: unknown; held?: unknown } = {};
   try {
-    said = JSON.parse(text) as typeof said;
+    said = (JSON.parse(text) as typeof said | null) ?? {};
   } catch {
     // Not one of our own answers: the number decides.
   }
+  // The next maintenance began just now: the door wrote the job down again instead of running it.
+  if (item.kind === "job" && said.held === true) return { finished: false, why: "The system closed again before it ran.", retry: true };
+  if (res.ok) return { finished: true };
   // Nobody made this link, or its one reply is already in.
   if (item.kind === "survey" && (res.status === 404 || said.state === "USED")) return { finished: true };
   const reason = typeof said.error === "string" ? said.error : `The answer was ${res.status}.`;

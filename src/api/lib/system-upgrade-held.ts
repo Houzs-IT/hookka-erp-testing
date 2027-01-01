@@ -180,7 +180,8 @@ export async function putBackHeld(
     }
   } finally {
     counted.delete(code);
-    await kv.delete(leaseKey(code));
+    // Refused when the lease was written less than a second ago: it then runs out by itself.
+    await kv.delete(leaseKey(code)).catch((e: unknown) => console.warn("[system-upgrade] the lease was not given back:", why(e)));
   }
   return done;
 }

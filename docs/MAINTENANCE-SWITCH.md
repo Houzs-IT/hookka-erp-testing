@@ -28,6 +28,7 @@ The hub cannot be reached: the system stays as it is. A new server that has neve
 | `/api/health`, `/api/pg-ping`, `/api/system-upgrade` | stay open |
 | Clock in / out | refused; one line with the time for HR: Attendance, "Pressed during maintenance" |
 | Scans (job card, rack, driver and sticker pages), saves, the AI connector, Google Sheets, sign-in checks of Houzs Connect | refused in plain words |
+| Edits in the production Google Sheet | refused; the sheet's script neither sends them again nor tells anybody: do not edit the sheet during maintenance |
 
 Kept items go back one by one, oldest first, then the jobs. After three failed tries an item goes to the list "Arrived during maintenance, not saved yet" in Mail Center (Super Admin).
 
@@ -42,7 +43,7 @@ The timer and the workflows get 200 with `paused` or `held`. The catch-up rides 
 | Name | Where | What |
 |---|---|---|
 | `SYSTEM_UPGRADE_CODE` | `wrangler.toml` `[vars]` | `HK`. The test site and a developer's computer become `HK-TEST` by themselves; `canary-*` counts as live |
-| `SYSTEM_UPGRADE_HOLD_KEYS` | Pages secret, Production **and** Preview | `1:<32 random bytes, base64>`. Without it nothing can be kept and `?detail=1` answers `ready: false`. New key: add `,2:<...>` behind the old one, keep the old one until nothing waits |
+| `SYSTEM_UPGRADE_HOLD_KEYS` | Pages secret, Production **and** Preview | `1:<32 random bytes, base64>`. Without it nothing can be kept and `?detail=1` answers `ready: false`. The same when the key store does not answer. New key: add `,2:<...>` behind the old one, keep the old one until nothing waits |
 | `SYSTEM_UPGRADE_FORCE_OPEN_UNTIL` | by hand, emergency only | a time at most 24 hours ahead. Opens this system whatever the hub says |
 
 Everything is stored in the key store `SESSION_CACHE` under `system-upgrade/<code>/` (behind the prefix of the site, `src/api/lib/site-scope.ts`), because the database may be what is being worked on.

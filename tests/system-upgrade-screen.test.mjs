@@ -106,6 +106,35 @@ test("a read refused under maintenance waits for the opening and then has its an
   assert.deepEqual(got, { data: [1] });
 });
 
+test("an old \"open\" from a server that has not heard yet does not lift the cover", async () => {
+  let now = { state: "closed", changedAt: 5 };
+  server = async () => Response.json({ ...now, now: iso(Date.now()) });
+  const screen = async () => { await state.askUpgrade(true); return state.upgradeScreen(state.upgradeAnswer(), Date.now()); };
+  assert.equal(await screen(), "covered");
+  now = { state: "open", changedAt: 4 };
+  assert.equal(await screen(), "covered");
+  now = { state: "open", changedAt: null };
+  assert.equal(await screen(), "reopened", "forced open counts at once");
+  now = { state: "closed", changedAt: 6 };
+  assert.equal(await screen(), "covered");
+  now = { state: "open", changedAt: 7 };
+  assert.equal(await screen(), "reopened");
+});
+
+test("while servers still disagree about an opening, a refused read is not asked again at once", async () => {
+  let refusing = true;
+  server = async (url) => (url === "/api/system-upgrade" ? Response.json({ state: "open", changedAt: 9, now: iso(Date.now()) }) : refusing ? refusal() : Response.json({ data: [1] }));
+  state.upgradeScreen(said({ state: "closed", changedAt: 8 }, Date.now()), Date.now());
+  const stop = state.watchUpgrade(() => queueMicrotask(() => state.upgradeScreen(state.upgradeAnswer(), Date.now())));
+  const asking = fetch("/api/x");
+  await wait(300);
+  const asked = sent.filter((u) => u === "/api/x").length;
+  refusing = false;
+  assert.deepEqual(await (await asking).json(), { data: [1] });
+  stop();
+  assert.ok(asked <= 2, `asked ${asked} times in 300 ms`);
+});
+
 test("a page that leaves stops waiting for its answer", async () => {
   server = async (url) => (url === "/api/system-upgrade" ? Response.json({ state: "closed", changedAt: 1, now: iso(Date.now()) }) : refusal());
   const gone = new AbortController();

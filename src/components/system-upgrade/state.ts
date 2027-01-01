@@ -9,6 +9,8 @@ const SERVERS_AGREE_AFTER_MS = 20_000;
 /** A save that ended less than this ago may be one step of a longer one. */
 const SAVE_CHAIN_MS = 3_000;
 const REOPENED_SHOWN_MS = 30_000;
+/** Between two tries of a read that is refused although another server already said "open". */
+const ASK_AGAIN_MS = 1_000;
 
 export type PlannedTimes = { startsAt: number; endsAt: number | null };
 
@@ -61,6 +63,8 @@ export function readAnswer(raw: Record<string, unknown>, askedAt: number): Upgra
 }
 
 let answer: UpgradeAnswer | undefined;
+/** When this page first heard of the change it goes by. */
+let heardAt = 0;
 let refusedAt: number | null = null;
 let closedAs: number | null = null;
 let covered = false;
@@ -80,12 +84,20 @@ export function watchUpgrade(listener: () => void): () => void {
   return () => void listeners.delete(listener);
 }
 
+/** "Open" from a server that has not heard of the closing yet must not lift the cover of one that has. */
+const isOldOpen = (said: UpgradeAnswer): boolean =>
+  said.state === "open" && said.changedAt !== null && answer !== undefined && answer.changedAt !== null
+  && said.changedAt < answer.changedAt && said.askedAt - heardAt < SERVERS_AGREE_AFTER_MS;
+
 async function askOnce(): Promise<UpgradeAnswer | undefined> {
   const askedAt = Date.now();
   try {
     const response = await direct("/api/system-upgrade", { cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(ASK_LIMIT_MS) });
     if (!response.ok) return undefined;
-    answer = readAnswer((await response.json()) as Record<string, unknown>, askedAt);
+    const said = readAnswer((await response.json()) as Record<string, unknown>, askedAt);
+    if (isOldOpen(said)) return answer;
+    if (said.changedAt !== answer?.changedAt) heardAt = askedAt;
+    answer = said;
     return answer;
   } catch {
     return undefined; // the last answer stays
@@ -186,7 +198,9 @@ export function saveWasRefused(own: boolean): void {
 
 /** A read was refused: the page gets its answer after the opening, instead of an error it would show. */
 export async function readAfterOpening(ask: () => Promise<Response>, signal: AbortSignal | null): Promise<Response> {
-  for (;;) {
+  for (let first = true; ; first = false) {
+    // eslint-disable-next-line no-restricted-syntax -- plain module, not a component; a single short wait
+    if (!first) await new Promise((go) => setTimeout(go, ASK_AGAIN_MS));
     refusedAt = Date.now();
     for (const tell of listeners) tell();
     void askUpgrade();
@@ -199,6 +213,7 @@ export async function readAfterOpening(ask: () => Promise<Response>, signal: Abo
 /** For tests: forget everything. */
 export function resetUpgradeState(): void {
   answer = undefined;
+  heardAt = 0;
   refusedAt = closedAs = reopenedAt = null;
   covered = saveRefused = false;
   asking = null;
