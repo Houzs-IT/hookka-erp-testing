@@ -42,7 +42,7 @@ export async function readJob(kv: KVNamespace, job: Job, nowIso: string): Promis
 const MAIL_IN_EVERY_MS = 10 * 60_000;
 let mailInNoted = 0;
 
-/** The mail fetch posts every mail of the last three days every few minutes: one note in ten minutes says enough. */
+/** Mail can come in bursts: one note in ten minutes says enough. */
 export async function noteMailIn(kv: KVNamespace | undefined, nowMs = Date.now()): Promise<void> {
   if (nowMs - mailInNoted < MAIL_IN_EVERY_MS) return;
   mailInNoted = nowMs;

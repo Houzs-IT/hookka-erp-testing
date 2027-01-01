@@ -25,10 +25,13 @@ export interface JobSignals {
 }
 
 const HOUR = 3_600_000;
-// mail-sync hands over every mail of the last three days at each run, so a quiet day still
-// leaves a note. GitHub starts its timers up to hours late: 5 to 11 hours between two runs
-// was normal in the last ten days of December 2026.
-const MAIL_IN_LATE_H = 12;
+// Cloudflare hands over each mail as it comes, so a quiet day leaves no note. Silence says
+// something only while people are at work: two full office days, so that a night, a weekend
+// or one public holiday stays quiet.
+const MAIL_IN_QUIET_OFFICE_H = 18;
+const MYT_MS = 8 * HOUR;
+const OFFICE_FROM_H = 9;
+const OFFICE_TO_H = 18;
 // Both run once a night: one missed night and half a day.
 const NIGHTLY_LATE_H = 36;
 // 08:00 and 18:00 in Malaysia: the longest normal gap is 14 hours.
@@ -66,9 +69,22 @@ function lateness(base: Base, note: JobNote, limitH: number, late: string, nowMs
   return note.at ? null : { ...base, value: "Not measured", status: "off", summary: "Not measured yet: it has not run since this check was added." };
 }
 
+/** Hours between two moments that fall on Monday to Friday, 9 am to 6 pm in Malaysia. */
+export function officeHours(fromMs: number, toMs: number): number {
+  const from = fromMs + MYT_MS;
+  const to = toMs + MYT_MS;
+  let total = 0;
+  for (let day = Math.floor(from / (24 * HOUR)) * 24 * HOUR; day < to; day += 24 * HOUR) {
+    const weekday = new Date(day).getUTCDay();
+    if (weekday === 0 || weekday === 6) continue;
+    total += Math.max(0, Math.min(to, day + OFFICE_TO_H * HOUR) - Math.max(from, day + OFFICE_FROM_H * HOUR));
+  }
+  return total / HOUR;
+}
+
 function mailInCheck(s: JobSignals["mailIn"], nowMs: number): HubCheck {
   const base = { key: "mail_in", label: "Incoming email" };
-  if (s === "off") return { ...base, value: "Not set up", status: "off", summary: "The key for incoming email is not set, so no email is brought in from the mailboxes." };
+  if (s === "off") return { ...base, value: "Not set up", status: "off", summary: "The key for incoming email is not set, so no email comes into Mail Center." };
   if (!s) return unread(base.key, base.label);
   if (s.filesNotSaved > 0) {
     return {
@@ -78,8 +94,18 @@ function mailInCheck(s: JobSignals["mailIn"], nowMs: number): HubCheck {
       summary: "A file that came with an email is not in the system. Open the email in Mail Center, get the file from the mailbox or the sender, then archive the email.",
     };
   }
-  return lateness(base, s.note, MAIL_IN_LATE_H, "No email has been brought in from the mailboxes. IT: look at the Mail Sync run on GitHub.", nowMs)
-    ?? { ...base, value: "Coming in", status: "ok", summary: "Email is being brought in, and every file that came with it is saved." };
+  const last = Date.parse(s.note.at ?? s.note.since);
+  const ago = age(Math.round((nowMs - last) / 60_000));
+  if (officeHours(last, nowMs) > MAIL_IN_QUIET_OFFICE_H) {
+    return {
+      ...base,
+      value: s.note.at ? `Last email ${ago} ago` : `None for ${ago}`,
+      status: "warning",
+      summary: "No email has come in for two office days. Over a long holiday this is normal. Otherwise send a test email to a company address; if it does not show in Mail Center, IT looks at Email Routing in Cloudflare.",
+    };
+  }
+  if (!s.note.at) return { ...base, value: "Not measured", status: "off", summary: "No email has come in since this check was added." };
+  return { ...base, value: `Last email ${ago} ago`, status: "ok", summary: "Email comes in, and every file that came with it is saved." };
 }
 
 function noticesCheck(s: JobSignals["chatNotices"]): HubCheck {
