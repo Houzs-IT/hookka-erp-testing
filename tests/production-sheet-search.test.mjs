@@ -85,7 +85,7 @@ test("a search on a department page reads the cards of the found orders only", a
             ran.push({ sql, binds });
             assert.equal((sql.match(/\?/g) ?? []).length, binds.length, sql);
             if (/^SELECT \* FROM production_orders WHERE/.test(sql)) return { results: [{ id: "po-1", poNo: "SOH-2612-020-01", status: "COMPLETED", quantity: 1 }] };
-            if (/^SELECT \* FROM job_cards/.test(sql)) return { results: [{ id: "jc-1", productionOrderId: "po-1", departmentCode: dept, status: "COMPLETED" }] };
+            if (/^SELECT id, productionOrderId, .* FROM job_cards/.test(sql)) return { results: [{ id: "jc-1", productionOrderId: "po-1", departmentCode: dept, status: "COMPLETED" }] };
             return { results: [] };
           },
           async first() { return null; },
@@ -95,7 +95,7 @@ test("a search on a department page reads the cards of the found orders only", a
     };
     const out = await fetchFilteredPOs(db, "hookka", null, true, false, true, dept, null, null, null, false, null, null, "2612-394", 200);
     assert.deepEqual(out.map((o) => [o.id, o.jobCards.map((j) => j.id)]), [["po-1", ["jc-1"]]]);
-    const cards = ran.filter((r) => /^SELECT \* FROM job_cards/.test(r.sql));
+    const cards = ran.filter((r) => /^SELECT id, productionOrderId, .* FROM job_cards/.test(r.sql));
     assert.equal(cards.length, 1);
     // The shape of the binds follows the implementation (the streamed batches
     // of HK-0225 since 25 Dec); what BUG-2026-12-25-945 guards is the

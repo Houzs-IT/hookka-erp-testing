@@ -41,6 +41,7 @@ const SHARED = [
   "t006-r10-idempotency",
   // non-production hours: what Remove gives back
   "nonprod-give-back",
+  "production-card-columns",
   "rack-stock-in-record", "purchase-invoices-slim", "list-read-checks", "voucher-lists", "lists-ask-few-2",
   // a price nobody set, taken from the purchase invoice
   "supplier-invoice-price", "supplier-binding-learn",
