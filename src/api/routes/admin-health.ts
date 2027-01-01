@@ -1066,7 +1066,7 @@ type WorkflowRun = { name?: string; conclusion?: string | null; html_url?: strin
 /**
  * Of the workflows that failed at some time, those whose LAST result is a failure. Each one's own runs are asked: a job
  * that runs once a day is never among the newest runs of the whole repository, so "not seen there" says nothing.
- * An answer is kept for an hour, and asked again at once when a newer failure appears.
+ * "It works again" is kept for an hour, until a newer failure appears. "Still failing" is never kept: it ends at the next good run.
  */
 export async function stillFailing(failures: WorkflowRun[], repo: string, token: string, cache?: Cache): Promise<{ failing: FailingWorkflow[]; unread: string[] }> {
   const newest = new Map<number, WorkflowRun>();
@@ -1078,13 +1078,14 @@ export async function stillFailing(failures: WorkflowRun[], repo: string, token:
     const name = failed.name || "(workflow)";
     try {
       const key = new Request(`https://ghruns.cache.local/last/${encodeURIComponent(repo)}/${id}/${encodeURIComponent(when(failed))}`);
+      let fresh = "";
       let res = await cache?.match(key).catch(() => undefined);
       if (!res) {
         res = await askGithub(`https://api.github.com/repos/${repo}/actions/workflows/${id}/runs?per_page=30&branch=main`, token);
         if (!res.ok) { unread.push(name); return; }
         const text = await res.text();
-        await cache?.put(key, new Response(text, { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=3600" } })).catch(() => undefined);
         res = new Response(text);
+        fresh = text;
       }
       const runs = ((await res.json()) as { workflow_runs?: WorkflowRun[] }).workflow_runs ?? [];
       const said = runs.filter((r) => ["success", "failure", "timed_out", "startup_failure"].includes(r.conclusion ?? ""));
@@ -1092,6 +1093,7 @@ export async function stillFailing(failures: WorkflowRun[], repo: string, token:
       const bad = good < 0 ? said : said.slice(0, good);
       if (bad.length) failing.push({ name, consecutive: bad.length, since: when(bad[bad.length - 1]), url: bad[0].html_url || "" });
       else if (!said.length) unread.push(name);
+      else if (fresh) await cache?.put(key, new Response(fresh, { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=3600" } })).catch(() => undefined);
     } catch {
       unread.push(name);
     }

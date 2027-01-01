@@ -51,6 +51,11 @@ test("a daily job is judged by its own last result, not by whether it is among t
   });
   assert.deepEqual(got.failing.map((w) => [w.name, w.consecutive, w.since.slice(0, 10)]), [["Backup", 2, "2026-12-29"]]);
   assert.deepEqual(got.unread, ["Blocked"], "not read is not the same as working");
+
+  const { backupsSection } = await import("../src/api/lib/health-details.ts");
+  const cancelled = { name: "Blocked", status: "completed", conclusion: "cancelled", at: "2027-01-01T00:00:00Z" };
+  const rows = backupsSection(new Map(), {}, { ...got, runs: [...got.runs, cancelled] }, "2027-01-01T00:00:00Z").rows;
+  assert.deepEqual(rows.filter((r) => r.name === "Blocked").map((r) => r.status), ["not_measured"], "a cancelled run does not turn it green");
 });
 
 test("the failures-only call can never break the main panel", () => {
@@ -98,6 +103,24 @@ test("a key GitHub refuses does not blind the page: the public repository is ask
     globalThis.fetch = async (url) => (String(url).includes("status=failure") ? new Response("{}", { status: 403 }) : Response.json({ workflow_runs: [] }));
     const half = await readGithubRuns({ GITHUB_TOKEN: "not-a-real-key" });
     assert.ok(half.error, "a list of failures that was not read must not look like no failures");
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("a job that works again is kept for an hour; one that still fails is asked again every time", async () => {
+  const { stillFailing } = await import("../src/api/routes/admin-health.ts");
+  const kept = new Map();
+  const cache = { match: async (r) => kept.get(r.url)?.clone(), put: async (r, res) => void kept.set(r.url, res) };
+  const real = globalThis.fetch;
+  let now = "failure", asked = 0;
+  globalThis.fetch = async () => { asked++; return Response.json({ workflow_runs: [made(1, "Nightly", now, 30)] }); };
+  const look = async () => (await stillFailing([made(1, "Nightly", "failure", 20)], "o/r", "k", cache)).failing.length;
+  try {
+    assert.deepEqual([await look(), asked], [1, 1]);
+    now = "success";
+    assert.deepEqual([await look(), asked], [0, 2], "the next good run ends it at once");
+    assert.deepEqual([await look(), asked], [0, 2], "kept");
   } finally {
     globalThis.fetch = real;
   }
