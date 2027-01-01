@@ -86,8 +86,8 @@ import { resolvePayRulesAsOf, toAttendanceRules, payrollHourRateSen } from "../.
 import { computeAttendanceDay, hhmmToMinutes, otMinutesAtLeastMinimum } from "../../lib/attendance-rules";
 import {
   rowToMinimalPO,
-  // Aliased: worker.ts already has its own slimmer local ProductionOrderRow /
-  // JobCardRow (used by /today etc.). These are the FULL row shapes that
+  // Aliased: worker.ts already has its own slimmer local ProductionOrderRow, and
+  // /today and /history read OwnCard (lib/worker-own-cards.ts). These are the FULL row shapes that
   // rowToMinimalPO consumes — a SELECT * returns them at runtime.
   type ProductionOrderRow as PoRowFull,
   type JobCardRow as JcRowFull,
@@ -530,26 +530,6 @@ type AttendanceRow = {
   overtimeMinutes: number;
 };
 
-type JobCardRow = {
-  id: string;
-  productionOrderId: string;
-  departmentCode: string | null;
-  status: string;
-  pic1Id: string | null;
-  pic2Id: string | null;
-  completedDate: string | null;
-  estMinutes: number;
-  actualMinutes: number | null;
-  // Stored TOTAL production minutes for the JC (per-SET total for merged
-  // FAB_CUT cards; per-unit × wipQty for other depts). SELECT * returns it;
-  // used by the FAB_CUT per-piece-base calc in the /history breakdown.
-  productionTimeMinutes: number | null;
-  wipKey: string | null;
-  wipCode: string | null;
-  wipLabel: string | null;
-  wipQty: number | null;
-};
-
 type PiecePicRow = {
   jobCardId: string;
   pieceNo: number;
@@ -669,7 +649,7 @@ app.get("/today", async (c) => {
   const [attendance, allJcs] = await Promise.all([
     attendanceRow<AttendanceRow>(fresh, "WHERE employeeId = ? AND date = ? ORDER BY clockIn IS NULL, clockIn DESC", workerId, today),
     // Only the cards counted below: open ones, and those finished today.
-    loadOwnCards<JobCardRow>(fresh, workerId, openOrFinishedOn(today)),
+    loadOwnCards(fresh, workerId, openOrFinishedOn(today)),
     finishOwnPunches(c.var.DB, workerId, fresh),
   ]);
   // Asked together with the pieces below.
@@ -682,7 +662,7 @@ app.get("/today", async (c) => {
   const allPicsByJc = new Map<string, PiecePicRow[]>();
   if (finishedIds.length > 0) {
     const r = await fresh.prepare(
-      `SELECT * FROM piece_pics WHERE jobCardId IN (${finishedIds.map(() => "?").join(",")})`,
+      `SELECT jobCardId, pieceNo, pic1Id, pic2Id FROM piece_pics WHERE jobCardId IN (${finishedIds.map(() => "?").join(",")})`,
     )
       .bind(...finishedIds)
       .all<PiecePicRow>();
@@ -1402,7 +1382,7 @@ async function buildHistory(reads: D1Database, { workerId, from: fromStr, to: to
     .all<{ hours: number | string | null; jobCardId: string | null; date: string | null }>());
   const payRulesRead = early(loadPayRuleVersions(db));
   // Every card he finished inside [fromStr, toStr], by his PIC slot or by a piece.
-  const cardsRead = early(loadOwnCards<JobCardRow>(db, workerId, finishedBetween(fromStr, toStr)));
+  const cardsRead = early(loadOwnCards(db, workerId, finishedBetween(fromStr, toStr)));
   const effRead = early(computeMonthlyEfficiencyByWorker(db, fromStr, toStr, undefined, workerId));
 
   // ---- attendance ----
@@ -1557,7 +1537,7 @@ async function buildHistory(reads: D1Database, { workerId, from: fromStr, to: to
   const inList = (ids: string[]) => ids.map(() => "?").join(",");
   const [picRows, poRows] = await Promise.all([
     inRangeJcs.length > 0
-      ? db.prepare(`SELECT * FROM piece_pics WHERE jobCardId IN (${inList(inRangeJcs.map((j) => j.id))})`)
+      ? db.prepare(`SELECT jobCardId, pieceNo, pic1Id, pic2Id FROM piece_pics WHERE jobCardId IN (${inList(inRangeJcs.map((j) => j.id))})`)
           .bind(...inRangeJcs.map((j) => j.id))
           .all<PiecePicRow>()
       : null,
