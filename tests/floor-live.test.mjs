@@ -184,7 +184,7 @@ test("snapshots: saved once, never overwritten; nightly job and summary route wi
   assert.match(data, /if \(await readFloorLiveSnapshot\(db, orgId, date\)\)/);
   assert.match(readFileSync("src/api/worker.ts", "utf8"), /app\.post\("\/api\/internal\/floor-live-snapshot"/);
   const wf = readFileSync(".github/workflows/floor-live-snapshot.yml", "utf8");
-  assert.match(wf, /cron: '5 16 \* \* \*'/);
+  assert.match(wf, /cron: '35 18 \* \* \*'/);
   assert.match(readFileSync("src/api/routes/floor-live.ts", "utf8"), /app\.get\("\/summary"/);
   assert.match(readFileSync("src/pages/dashboards/dashboard-prototype.tsx", "utf8"), /tab === "operations" && sub === "floor"/);
 });
