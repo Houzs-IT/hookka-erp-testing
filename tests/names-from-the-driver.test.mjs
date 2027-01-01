@@ -24,7 +24,6 @@ const LOOKED_AT = new Map(Object.entries({
   "lib/hrms-push.ts clock_out": "the same",
   "lib/hrms-push.ts emp_no": "the same",
   "lib/hrms-push.ts hrms_employee_no": "the same",
-  "routes/customer-maintenance.ts effective_from": "a row rebuilt from both spellings",
   "lib/review-stand-ins.ts file_name": "made-up records of the review copy",
   "lib/review-stand-ins.ts updated_at": "made-up records of the review copy",
   "lib/procurement-agent.ts base_uom": "baseUom is asked first, on the same line",

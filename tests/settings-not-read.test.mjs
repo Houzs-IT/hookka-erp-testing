@@ -118,7 +118,7 @@ test("the screens that save a whole setting read it with the reader that can fai
     ["pages/settings/index.tsx", "readKvConfig<"],
     ["pages/employees.tsx", 'readKvConfig<unknown>("public_holidays")'],
     ["pages/daily-report.tsx", "(DAILY_REPORT_CONFIG_KEY)"],
-    ["pages/customers.tsx", "readKvConfig<unknown>(customerKey)"],
+    ["pages/customers.tsx", "readKvConfig<Record<string, unknown>>(customerKey)"],
     ["pages/accounting/index.tsx", 'readKvConfig<{ pct?: number }>("gst_rate_pct")'],
     ["pages/accounting/index.tsx", 'readKvConfig<{ pv?: string }>("finance_print_footer")'],
   ]) assert.ok(page(path).includes(key), `${path} reads ${key}`);

@@ -30,7 +30,7 @@ import {
   specialOrderOptions,
 } from "@/lib/pricing-options";
 import { calcSpecialsSurchargeSen, specialCodeForName, specialNameForCode } from "@/lib/special-order-surcharge";
-import { fetchVariantsConfig, getVariantsConfigSync, subscribeKvConfig, VARIANTS_CONFIG_KEY } from "@/lib/kv-config";
+import { fetchVariantsConfig, getVariantsConfigSync, subscribeKvConfig, VARIANTS_CONFIG_KEY, OWN_OPTIONS_UNREAD, readKvConfig } from "@/lib/kv-config";
 import { useCachedJson, invalidateCache, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
@@ -376,16 +376,16 @@ export default function EditSalesOrderPage() {
         .then((r) => r.json() as Promise<{ success?: boolean; data?: unknown }>)
         .then((j) => (j?.success ? (j.data as Record<string, unknown> | null) : null))
         .catch(() => null),
-      fetch(`/api/kv-config/${encodeURIComponent(`variants-config:${customerId}`)}`)
-        .then((r) => r.json() as Promise<{ success?: boolean; data?: unknown }>)
-        .then((j) => (j?.success ? (j.data as Record<string, unknown> | null) : null))
-        .catch(() => null),
+      readKvConfig<Record<string, unknown>>(`variants-config:${customerId}`).catch(() => {
+        if (!cancelled) toast.error(OWN_OPTIONS_UNREAD);
+        return null;
+      }),
     ]).then(([master, customer]) => {
       if (cancelled) return;
       setMaintenanceConfig(mergeCfg(master, customer));
     });
     return () => { cancelled = true; };
-  }, [customerId, variantsTick]);
+  }, [customerId, variantsTick, toast]);
 
   // Customer price list (Customers → company → Products). The PUT stores the
   // customer price whenever one exists (BUG-35), so the screen seeds from it

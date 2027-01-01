@@ -34,7 +34,7 @@ import { calcSpecialsSurchargeSen, specialCodeForName, specialNameForCode } from
 // number on screen is the number the server would store.
 import { deriveTotalHeightSurchargeSen } from "@/lib/total-height-surcharge";
 import type { CfgHeight } from "@/lib/height-surcharge";
-import { fetchVariantsConfig, getVariantsConfigSync } from "@/lib/kv-config";
+import { fetchVariantsConfig, getVariantsConfigSync, OWN_OPTIONS_UNREAD, readKvConfig } from "@/lib/kv-config";
 import { mergeVariantsConfig } from "@/lib/variants-config-merge";
 import { tieredLineBasePriceSen } from "@/lib/order-line-tier-price";
 import { useCachedJson, invalidateCache, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
@@ -246,18 +246,18 @@ export default function EditSalesOrderPage() {
         .catch(() => { /* ignore */ });
       return () => { cancelled = true; };
     }
-    const readKv = (key: string) =>
-      fetch(`/api/kv-config/${encodeURIComponent(key)}`)
-        .then((r) => r.json() as Promise<{ success?: boolean; data?: unknown }>)
-        .then((j) => (j?.success ? (j.data as Record<string, unknown> | null) : null))
-        .catch(() => null);
-    void Promise.all([readKv("variants-config"), readKv(`variants-config:${customerId}`)]).then(
+    const readKv = (key: string) => readKvConfig<Record<string, unknown>>(key);
+    const own = readKv(`variants-config:${customerId}`).catch(() => {
+      if (!cancelled) toast.error(OWN_OPTIONS_UNREAD);
+      return null;
+    });
+    void Promise.all([readKv("variants-config").catch(() => null), own]).then(
       ([master, customer]) => {
         if (!cancelled) setMaintenanceConfig(mergeVariantsConfig(master, customer) as typeof maintenanceConfig);
       },
     );
     return () => { cancelled = true; };
-  }, [customerId]);
+  }, [customerId, toast]);
 
   // Customer price list (BUG-2026-11-30-641): the CO PUT bills the
   // customer's own price, so the screen seeds from it; master as fallback.

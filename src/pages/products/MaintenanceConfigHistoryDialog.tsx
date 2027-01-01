@@ -35,6 +35,9 @@ import { useDiscardGuard } from "@/lib/use-discard-guard";
 export const OLD_SO_SAFE_BANNER =
   "This change applies to NEW sales orders going forward. Existing SOs already saved keep their original prices and config — they are snapshotted at creation time.";
 
+const COMPANY_LIST_BANNER =
+  "Prices here are for reference. Existing customers keep the prices they have for every option: change those on the Customers page. An option you add is offered to them at the price you set here.";
+
 export type MaintenanceHistoryRow = {
   id: string;
   scope: string;
@@ -151,7 +154,7 @@ export function MaintenanceConfigSaveModal({
         <div className="px-6 py-4 space-y-3">
           <div className="flex items-start gap-2 rounded border border-[#E8D597] bg-[#FAEFCB] px-3 py-2 text-xs text-[#6B5C32]">
             <AlertTriangle className="h-4 w-4 mt-0.5 flex-shrink-0" />
-            <span>{OLD_SO_SAFE_BANNER}</span>
+            <span>{scope === "master" ? COMPANY_LIST_BANNER : OLD_SO_SAFE_BANNER}</span>
           </div>
           <p className="text-xs text-[#6B7280]">
             Choose the day these settings start to be used. Today is the usual

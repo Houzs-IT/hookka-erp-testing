@@ -27,6 +27,7 @@ import { denyForeignCustomerWrite } from "../lib/customer-scope";
 import type { Env } from "../worker";
 import { resolveCustomerPricesAsOfBatch } from "./customer-products";
 import { resolveMaintenanceConfigAsOf } from "./maintenance-config";
+import { addMissingOptions } from "../../lib/variants-config-merge";
 import { todayYmdMY } from "../../lib/utils";
 import { isMasterComboShadowed } from "../lib/sofa-combo";
 import { isFromCompany, ownComboCustomers } from "../lib/own-combo-prices";
@@ -288,7 +289,10 @@ app.get("/", async (c) => {
       maintenanceConfig: {
         master: masterMc.config,
         masterEffectiveFrom: masterMc.effectiveFrom,
-        customer: custMc.config,
+        // As on an order: an option the customer has no price for is at the company's.
+        customer: custMc.config
+          ? addMissingOptions(custMc.config as Record<string, unknown>, masterMc.config as Record<string, unknown> | null)
+          : null,
         customerEffectiveFrom: custMc.effectiveFrom,
       },
     },

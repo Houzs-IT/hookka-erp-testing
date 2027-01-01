@@ -415,6 +415,9 @@ export async function readKvConfig<T>(key: string): Promise<T | null> {
   return (body.data ?? null) as T | null;
 }
 
+export const OWN_OPTIONS_UNREAD =
+  "This customer's own prices for heights and specials did not load. Refresh the page before you save, or the company prices are used.";
+
 export const SETTINGS_NOT_READ = "Not saved. The saved settings did not load, so saving now would replace them. Refresh the page and try again.";
 
 /**
