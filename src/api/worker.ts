@@ -114,7 +114,7 @@ export type Env = {
     // resolveRecipients in src/api/routes/reports.ts.
     DAILY_REPORT_RECIPIENTS?: string;
     // GitHub Actions health — surfaces CI / automation failures on
-    // /admin/health instead of emailing the owner on every failure.
+    // IT Support instead of emailing the owner on every failure.
     // GITHUB_TOKEN: a fine-grained, READ-ONLY PAT (Actions: read-only on this
     // repo) set via `wrangler secret put GITHUB_TOKEN`. When unset, the
     // dashboard panel shows a "not connected" note and nothing is fetched.
@@ -975,15 +975,17 @@ app.post("/api/internal/process-email-outbox", async (c) => {
   let healthAlert: unknown = null;
   try {
     const { runHealthAlertCheck } = await import("./lib/health-alert");
-    const { measureHealthBanner } = await import("./routes/admin-health");
+    const { measureErrorPlaces, measureHealthBanner } = await import("./routes/admin-health");
     const { enqueueEmail } = await import("./lib/email-outbox");
+    const { SYSTEM_HEALTH_URL } = await import("../lib/it-support-link");
     healthAlert = await runHealthAlertCheck({
       db: c.var.DB as unknown as Parameters<typeof runHealthAlertCheck>[0]["db"],
       measure: () => measureHealthBanner(c.env, c.var.DB),
       send: async (to, mail) => {
         await enqueueEmail(c, { to, subject: mail.subject, html: mail.html, text: mail.text });
       },
-      pageUrl: `${new URL(c.req.url).origin}/admin/health`,
+      pageUrl: SYSTEM_HEALTH_URL,
+      readPlaces: () => measureErrorPlaces(c.env),
     });
   } catch (e) {
     console.warn("[process-email-outbox] health alert check failed:", e);
@@ -1686,7 +1688,7 @@ import kvConfig from "./routes/kv-config";
 import maintenanceConfig from "./routes/maintenance-config";
 // Phase 5 — admin maintenance endpoints (archive/run, etc.)
 import admin from "./routes/admin";
-// Phase 6 / P6.4 — health KPI endpoint feeding /admin/health.
+// Phase 6 / P6.4 — health figures, read by the report to the IT Hub, the daily check and Change History.
 import adminHealth from "./routes/admin-health";
 // Phase 6 Phase-4 — Front-End RUM event sink. Logged-in users POST
 // batched JS errors + Core Web Vitals here; worker forwards to AE.
@@ -1971,7 +1973,7 @@ app.route("/api/maintenance-config", maintenanceConfig);
 app.route("/api/admin/health", adminHealth);
 app.route("/api/admin", admin);
 // Phase-4 FE RUM. Logged-in users POST batched events; data flows to AE
-// and surfaces on /admin/health via the fe-* endpoints in admin-health.ts.
+// and is read via the fe-* endpoints in admin-health.ts.
 app.route("/api/fe-rum", feRum);
 // Phase 6 — job_card_events read surface. Only /:id/events for now;
 // future PATCH/DELETE audit screens can mount here.

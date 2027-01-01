@@ -92,7 +92,7 @@ export async function consumeRmForScannedJc(
 /**
  * A step the data itself refuses fails every time: the worker did the work, so the card
  * is finished without that step, as raw material always was. It is kept in audit_dlq,
- * where System Health counts it. What a second try could do is thrown.
+ * where IT Support counts it. What a second try could do is thrown.
  */
 async function orKeepForUs(db: D1Database, po: ProductionOrderRow, card: JobCardRow, step: string, run: () => Promise<unknown>): Promise<void> {
   try {

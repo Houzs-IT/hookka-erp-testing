@@ -193,7 +193,7 @@ function allExcept(excluded: string[]): RolePolicy {
  * every non-admin role is denied today).
  *
  * `settings` here is the personal settings page — NOT User Management,
- * Organisations, System Health or Agent Console, which stay administrative.
+ * Organisations, Change History or Agent Console, which stay administrative.
  */
 const EVERYONE: RolePolicy = {
   announcements: OPEN,

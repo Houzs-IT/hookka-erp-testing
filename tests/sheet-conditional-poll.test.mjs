@@ -88,10 +88,3 @@ test("ifVersion is kept out of every cache key of the route", () => {
   assert.match(src, /buildPoListCacheKey\(orgId, await poListCacheVersion\(c, orgId\), keyUrl\)/);
 });
 
-test("the health page does not show the sheet poll size or count as a time", () => {
-  const page = readFileSync("src/pages/admin/health.tsx", "utf8");
-  assert.match(page, /sheet_poll_kb: "KB",\s*sheet_poll_unchanged: "",/);
-  assert.match(page, /\{r\.p50\}\{unit\}/);
-  assert.match(page, /unit !== "ms" \? 'text-\[#5A5550\]'[^`]*`\}>\{r\.p95\}\{unit\}/);
-  assert.match(page, /sheet_poll_kb: "Size of one full production sheet reply \(KB\)"/);
-});

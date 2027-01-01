@@ -2,7 +2,7 @@ import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
 import { Link, useLocation } from "react-router-dom";
 import { useState, useEffect, useCallback } from "react";
 import {
-  Activity,
+  History,
   Bot,
   LayoutDashboard,
   ShoppingCart,
@@ -347,10 +347,10 @@ const SUPER_ADMIN_REPORTS_LINK: NavItem = {
   href: "/settings/email-reports",
   icon: Mail,
 };
-const SUPER_ADMIN_HEALTH_LINK: NavItem = {
-  name: "System Health",
-  href: "/admin/health",
-  icon: Activity,
+const SUPER_ADMIN_CHANGES_LINK: NavItem = {
+  name: "Change History",
+  href: "/admin/change-history",
+  icon: History,
 };
 // Agent Console. No longer SUPER_ADMIN-only (owner 2026-08-05: "Agent Console
 // 每一个人都会有，但他们只会看到自己相关的 Agent"). Shown to any role holding
@@ -566,16 +566,16 @@ export function Sidebar({
       return item;
     });
     if (group.label === "SYSTEM" && isSuperAdmin) {
-      // Insert "User Management" + "System Health" just before the
+      // Insert "User Management" + "Change History" just before the
       // trailing "Settings" entry. Order matters: admin tasks (manage
-      // users, view health) sit above the catch-all Settings link.
+      // users, see changes) sit above the catch-all Settings link.
       const idx = items.findIndex((i) => i.name === "Settings");
       const insertAt = idx === -1 ? items.length : idx;
       items = [
         ...items.slice(0, insertAt),
         SUPER_ADMIN_LINK,
         SUPER_ADMIN_REPORTS_LINK,
-        SUPER_ADMIN_HEALTH_LINK,
+        SUPER_ADMIN_CHANGES_LINK,
         ...items.slice(insertAt),
       ];
     }

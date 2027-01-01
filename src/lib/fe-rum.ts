@@ -16,7 +16,7 @@
 //
 // Events are batched in-memory and flushed to /api/fe-rum/event every
 // FLUSH_INTERVAL_MS or on `visibilitychange` (page-hide). The worker
-// route forwards to Cloudflare Analytics Engine where the /admin/health
+// route forwards to Cloudflare Analytics Engine where IT Support
 // dashboard reads them.
 //
 // Privacy: we send route pathname (e.g. /sales/edit/0001) — no query
@@ -152,7 +152,7 @@ const RUM_ENDPOINT = "/api/fe-rum/event";
 const MAX_PLAUSIBLE_CALL_MS = 60_000;
 
 /** One measured time of a screen step; p50 / p95 per (route, metric) show on
- *  the health page (/api/admin/health/fe-perf). */
+ *  GET /api/admin/health/fe-perf. */
 export function reportPerf(metric: string, value: number): void {
   if (!Number.isFinite(value) || value < 0 || value > 120_000) return;
   pushEvent({ kind: "perf", route: currentRoute(), metric: metric.slice(0, 32), value: Math.round(value), ts: Date.now() });
@@ -161,7 +161,7 @@ export function reportPerf(metric: string, value: number): void {
 /**
  * Record one /api/* call's timing. Called by src/lib/api-client.ts after
  * each fetch resolves (or aborts/times out). Filters out fast successes
- * — only emits when slow OR failed so the /admin/health "Slow APIs"
+ * — only emits when slow OR failed so the "Slow APIs"
  * panel surfaces actionable rows, not 10k/min noise.
  */
 export function reportApiCall(opts: {
@@ -384,7 +384,7 @@ function observeMetric(
 // routes.
 //
 // Emitted as a regular `fe_perf` event with metric=spa_nav so it
-// shows up in the existing /admin/health "Front-End perf" panel
+// shows up in the existing front-end speed figures
 // alongside longtask / LCP / FCP. Operator scans by P95 to find slow
 // routes ("/payroll spa_nav P95 4800ms? something's wrong").
 let navStartMs: number | null = null;

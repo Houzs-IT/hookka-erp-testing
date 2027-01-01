@@ -6,7 +6,7 @@
 // history — and nobody noticed, because there were no automated backups at all
 // and the only place that would have shown it could not.
 //
-// /admin/health lists the latest ~20 runs. Hookka runs Keep-DB-warm, the scan
+// The list holds the latest ~20 runs. Hookka runs Keep-DB-warm, the scan
 // sweep, mail sync, the audit-DLQ replay and the agent heartbeat on tight
 // schedules, so a once-a-day job's failure is pushed out of that window within
 // MINUTES. The panel was green while the backups were gone.
@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const route = readFileSync("src/api/routes/admin-health.ts", "utf8");
-const page = readFileSync("src/pages/admin/health.tsx", "utf8");
+const details = readFileSync("src/api/lib/health-details.ts", "utf8");
 const deploy = readFileSync(".github/workflows/deploy.yml", "utf8");
 
 test("failures are queried directly, not scavenged from the recent list", () => {
@@ -39,10 +39,9 @@ test("the failures-only call can never break the main panel", () => {
   assert.match(block.slice(0, 2200), /\} catch \{/, "must be best-effort");
 });
 
-test("the health page shows it, with how long it has been failing", () => {
-  assert.match(page, /failing\?\.length \?\? 0\) > 0/);
-  assert.match(page, /consecutive failure/);
-  assert.match(page, /oldest seen/);
+test("IT Support is told of it with the report: how long it has been failing", () => {
+  assert.match(details, /for \(const w of failing\.values\(\)\)/, "on the list even when its last run is long ago");
+  assert.match(details, /Failed \$\{counted\(w\.consecutive, "time"\)\}\$\{w\.since \? ` since /);
 });
 
 test("a manual re-run actually deploys", () => {

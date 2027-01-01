@@ -34,7 +34,7 @@ import './lib/pwa-install'
 // eager Sentry.init here; it would double-initialise the SDK.)
 import { initMonitoring } from './lib/monitoring'
 // FE RUM — captures unhandled JS errors + Core Web Vitals + longtasks
-// and posts them to /api/fe-rum/event for the /admin/health dashboard.
+// and posts them to /api/fe-rum/event for IT Support.
 // Companion to backend observability in src/api/lib/observability.ts.
 import { initFeRum } from './lib/fe-rum'
 import { reportMissingFile } from './lib/missing-file'

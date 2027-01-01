@@ -181,8 +181,9 @@ const SettingsUsers = lazy(() => import('./pages/settings/Users'))
 const SettingsEmailReports = lazy(() => import('./pages/settings/EmailReports'))
 const SettingsAiConnector = lazy(() => import('./pages/settings/AiConnector'))
 
-// Admin (SUPER_ADMIN-only screens — system health, etc.)
+// Admin (SUPER_ADMIN-only screens)
 const AdminHealth = lazy(() => import('./pages/admin/health'))
+const ChangeHistory = lazy(() => import('./pages/admin/change-history'))
 // Agent Console (Production Agent Phase 3) — SUPER_ADMIN-only status +
 // one-click controls for every agent (run-now / pause / kill-all / rollback).
 const AgentConsole = lazy(() => import('./pages/agents'))
@@ -566,9 +567,18 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
     ),
   },
 
-  // Admin — SUPER_ADMIN-only system health dashboard (P6.4). Same gate
-  // pattern as /settings/users; both server-side and client-side checks
-  // enforce the role (defense-in-depth).
+  // Who changed what, company-wide. SUPER_ADMIN only, checked here and by the
+  // server (/api/admin/health/audit-feed and /security-events).
+  {
+    path: '/admin/change-history',
+    element: (
+      <RequireRole role="SUPER_ADMIN">
+        <S><ChangeHistory /></S>
+      </RequireRole>
+    ),
+  },
+
+  // System Health moved to IT Support: this only says where, for old links.
   {
     path: '/admin/health',
     element: (
@@ -752,7 +762,7 @@ const ROUTE_CHUNK_LOADERS: Record<string, () => Promise<unknown>> = {
   '/settings/users': () => import('./pages/settings/Users'),
   '/settings/email-reports': () => import('./pages/settings/EmailReports'),
   '/settings/ai-connector': () => import('./pages/settings/AiConnector'),
-  '/admin/health': () => import('./pages/admin/health'),
+  '/admin/change-history': () => import('./pages/admin/change-history'),
   '/agents': () => import('./pages/agents'),
 }
 

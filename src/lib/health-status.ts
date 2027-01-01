@@ -1,10 +1,9 @@
 // ---------------------------------------------------------------------------
-// health-status.ts — the System Health banner's verdict, in one place.
+// health-status.ts — the verdict on the system's health, in one place.
 //
-// The admin page (src/pages/admin/health.tsx) shows it as the green / amber /
-// red banner; the red-alert email (src/api/lib/health-alert.ts, cross-system
-// review P4) reads the SAME function, so "the page is red" and "management was
-// emailed" can never disagree. P95 is typically 100-500 ms when healthy. Waiting
+// The report to the IT Hub (src/api/lib/health-hub.ts) and the red-alert email
+// (src/api/lib/health-alert.ts, cross-system review P4) read the SAME function, so
+// "the hub is red" and "management was emailed" can never disagree. P95 is typically 100-500 ms when healthy. Waiting
 // is judged by what people felt (waits over 3 s against pages opened), not by a
 // count of requests, which grows with traffic.
 // ---------------------------------------------------------------------------
@@ -81,24 +80,4 @@ export function computeHealthStatus(k: HealthInputs): {
     label: critical ? "Critical — investigate now" : "Investigate",
     detail: [...issues, ...notMeasured].join(" · "),
   };
-}
-
-/**
- * The banner as the admin page draws it. With no live figures (placeholders from
- * the server, flagged `_mock`, or a read that failed) there is no verdict and no
- * number: neutral grey. The alert email and the IT Hub never come through here.
- */
-export function pageBanner(
-  kpis: { p50: number; p95: number; cacheHitRatio: number; requestCount?: number; _mock: boolean } | null | undefined,
-  readFailed: boolean,
-  rest: Omit<HealthInputs, "p50" | "p95" | "cacheHitRatio">,
-  waitsPending: boolean,
-): { tone: HealthTone | "grey" | "loading"; label: string; detail: string } {
-  const loading = { tone: "loading", label: "Loading…", detail: "" } as const;
-  if (kpis ? kpis._mock : readFailed)
-    return { tone: "grey", label: "Not measured: there are no live figures right now", detail: "" };
-  if (!kpis) return loading;
-  const verdict = computeHealthStatus({ ...rest, p50: kpis.p50, p95: kpis.p95, cacheHitRatio: kpis.cacheHitRatio, requests: kpis.requestCount });
-  // Still on its way is not "not measured".
-  return waitsPending && verdict.tone === "green" ? loading : verdict;
 }

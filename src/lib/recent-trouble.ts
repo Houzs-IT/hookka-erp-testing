@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// recent-trouble.ts: the last two hours of requests, for the System Health
+// recent-trouble.ts: the last two hours of requests, for the health
 // verdict (health-status.ts). A day's count says nothing about now, and grows
 // with the number of requests; these figures do neither.
 // ---------------------------------------------------------------------------

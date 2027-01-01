@@ -70,7 +70,7 @@ Status legend: ✅ live · ⚠️ written, not deployed · ⏳ blocked/waiting �
 |---|---|---|---|---|
 | Error tracking | **Observability / error tracking** | You get alerted the moment errors spike — before workers complain | Sentry. Worker DSN is in `wrangler.toml [vars] SENTRY_DSN` and passed to `reportWorkerError` at `src/api/worker.ts:1873`, but neither side sends yet (`docs/OBSERVABILITY.md`) | ⚠️ **not working** |
 | Uptime + alerts | **Monitoring / alerting** | A text/email if the site or DB goes down. The pinger doubles as keep-warm | UptimeRobot (free) on `/api/health` + `/api/pg-ping`; Supabase dashboard alerts | ⬜ not started |
-| Health dashboard | **Observability** | One screen for CPU / memory / connections / error rate | Supabase → Reports → Database; app's own `/admin/health` | ✅ exists (Supabase) |
+| Health dashboard | **Observability** | One screen for CPU / memory / connections / error rate | Supabase → Reports → Database; IT Support, https://support.houzscentury.com/health | ✅ exists (Supabase) |
 
 ### Tier 3 — Safety net & scale (do as you grow)
 | Lever | IT term | What it buys | How | Status |

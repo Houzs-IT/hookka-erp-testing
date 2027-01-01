@@ -41,8 +41,7 @@ test("no lib helper hands a screen an HTTP code", () => {
 test("no stored status or department code is rendered as-is", () => {
   check(
     />\s*\{[A-Za-z_]\w*(?:\??\.\w+)*\??\.(?:status|departmentCode|deptCode)\}\s*</g,
-    // IT-only health page: codes intended.
-    { "src/pages/admin/health.tsx": 2 },
+    {},
     "wrap it in statusLabel() / deptLabel() from @/lib/status-labels",
   );
 });

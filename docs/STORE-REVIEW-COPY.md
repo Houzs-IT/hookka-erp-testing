@@ -42,7 +42,7 @@ A review credential exists only in `review` and a real one only in `public`, so 
 | Meetings | Invented rooms, people and meetings. Booking, changing, starting, ending, cancelling, rooms and guest links are kept in the copy. A repeating booking makes one meeting, no clash is checked, nobody is invited, and a guest link opens no page. |
 | IT Support | Invented tickets. New tickets and replies are kept in the copy and reach no IT desk. |
 | Mail Center | Invented mail in the reviewer's own mailbox. A send or reply is recorded as sent in the copy, with its Bcc and the names of its attachments, and goes nowhere. |
-| System Health | Invented or empty figures, with the page's "No live data" banner. Super Admin only. `/api/admin/health` itself stays closed. |
+| Change History | Invented or empty lists. Super Admin only. `/api/admin/health` itself stays closed. |
 | Document scanning | The file is not read. Every scan gives the same invented order, supplier invoice, bill or petty cash row, labelled "Demo answer". |
 | Assistant | One fixed reply that starts "Demo answer:". |
 | AI approvals | Two invented requests. Approving or rejecting records the choice and changes nothing. |

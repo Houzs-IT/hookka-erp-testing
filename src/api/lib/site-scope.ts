@@ -32,7 +32,7 @@ export function siteScope(requestUrl: string): SiteScope {
  * are copied from live, so with these it reaches real people and shared systems:
  * phones (VAPID), mailboxes (RESEND, BREVO), the company chat (CONNECT), the IT
  * Hub's tickets and meetings, the HR system's clock records, the production
- * Google Sheet and the System Health counters with their alert email. Every
+ * Google Sheet and the health counters with their alert email. Every
  * feature here already answers "not connected" without its key.
  */
 const LIVE_ONLY = [

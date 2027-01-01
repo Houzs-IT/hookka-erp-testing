@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// admin-health.ts — Phase 6 / P6.4 KPI endpoint for /admin/health.
+// admin-health.ts — Phase 6 / P6.4 figures of the system's health.
 //
 // Surface:
 //   GET /api/admin/health/kpis  →  {
@@ -137,10 +137,10 @@ type AeResp = {
 // Posts one SQL statement to the Cloudflare AE SQL endpoint and returns
 // the parsed body. Throws on non-2xx / network errors so the caller can
 // fall through to the mock cleanly.
-// 60-second edge cache for Analytics Engine queries. The System Health page
-// fires ~14 of these per open, each scanning millions of metric rows (~1–2s).
+// 60-second edge cache for Analytics Engine queries. The daily check
+// fires ~14 of these, each scanning millions of metric rows (~1–2s).
 // AE aggregate stats don't need to be real-time, so caching the result for a
-// minute turns every repeat open (any admin, same colo, within 60s) from
+// minute turns every repeat (same colo, within 60s) from
 // seconds into instant. Keyed by a hash of the exact SQL so different queries /
 // ranges never collide. The cold (first) load still runs live.
 const AE_CACHE_TTL_SECONDS = 60;
@@ -1331,7 +1331,7 @@ app.get("/long-tasks", async (c) => {
 
 // ---------------------------------------------------------------------------
 // Phase 7 — Audit feed. Surfaces recent audit_events rows on the
-// /admin/health dashboard so the operator can answer "WHO did WHAT
+// Change History page so the operator can answer "WHO did WHAT
 // WHEN" without leaving the page.
 //
 // Different from /api/audit-events (per-resource feed for AuditHistoryPanel
@@ -1417,7 +1417,7 @@ app.get("/audit-feed", async (c) => {
     rows = res.results ?? [];
   } catch (err) {
     console.warn("[admin-health] audit-feed query failed:", err);
-    return c.json({ success: true, data: [], summary: { byAction: [], byResource: [] } });
+    return c.json({ success: true, data: [], summary: { byAction: [], byResource: [] }, unavailable: true });
   }
 
   // Also compute per-action + per-resource summaries over the same
@@ -1445,7 +1445,7 @@ app.get("/audit-feed", async (c) => {
 
 // ---------------------------------------------------------------------------
 // Security events feed — surfaces auth-related rows from audit_events on
-// the /admin/health dashboard. Different from /audit-feed (which is
+// the Change History page. Different from /audit-feed (which is
 // org-wide business mutations); this view zooms in on actions an attacker
 // would touch: logins, login failures, password changes, password resets,
 // role changes, user create/delete.
@@ -1559,6 +1559,7 @@ app.get("/security-events", async (c) => {
     console.warn("[admin-health] security-events query failed:", err);
     return c.json({
       success: true,
+      unavailable: true,
       data: {
         recentEvents: [],
         failedLoginsByActor: [],
@@ -1650,7 +1651,7 @@ app.get("/security-events", async (c) => {
 // ---------------------------------------------------------------------------
 // Phase 4 — Front-End RUM read endpoints. The /api/fe-rum/event sink
 // (src/api/routes/fe-rum.ts) collects events from the browser; these
-// endpoints surface them on the /admin/health dashboard.
+// endpoints read them back; IT Support shows them (lib/health-details.ts).
 //
 // AE schema (per fe-rum.ts):
 //   Errors: blob1="fe_error", blob2=route, blob3=msg, blob4=stack, blob5=userId
@@ -2525,8 +2526,8 @@ app.post("/db-fix-superking-2038", async (c) => {
 // ---------------------------------------------------------------------------
 // GET /api/admin/health/key-probes — does each outside key still work?
 // (cross-system review pass 2, C2-11). One harmless read per configured key;
-// verdicts ok / refused / no-answer / not-set (src/lib/key-probe.ts). The page
-// feeds them into the same banner verdict the alert email reads. `?fresh=1`
+// verdicts ok / refused / no-answer / not-set (src/lib/key-probe.ts). The
+// verdict the alert email and the IT Hub read counts them too. `?fresh=1`
 // skips the 10-minute cache. SUPER_ADMIN only (the app.use gate above).
 // ---------------------------------------------------------------------------
 app.get("/key-probes", async (c) => {
@@ -2535,11 +2536,10 @@ app.get("/key-probes", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
-// The System Health banner, measured on the server (cross-system review P4).
-// Same inputs as the page's banner over the page's default 24 h window, fed to
-// the same computeHealthStatus — the red-alert email (lib/health-alert.ts)
-// reads this. `live: false` when Analytics Engine is not wired or a query
-// failed: the page shows MOCK numbers then, and nobody is emailed about them.
+// The health verdict over the last 24 hours (cross-system review P4), by
+// computeHealthStatus. The red-alert email (lib/health-alert.ts) and the report
+// to the IT Hub read this. `live: false` when Analytics Engine is not wired or
+// a query failed: nobody is emailed then.
 // ---------------------------------------------------------------------------
 const aeTime = (v: unknown) => `${String(v ?? "").replace(" ", "T")}.000Z`;
 
