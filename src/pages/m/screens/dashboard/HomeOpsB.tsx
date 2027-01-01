@@ -12,7 +12,7 @@ import { SheetFrame } from "./home-ui";
 import { TNUM } from "./home-style";
 import type { OpsData } from "./ops-data";
 import {
-  costOf, costingByDay, costingCols, costToDate, monthSst, materialLines, n0, pct1, pctOf, planBars, planSeries, planTotals, rollUpMonths, stageRows, weekdayDayMonth, ZERO,
+  costOf, costingByDay, costingCols, costToDate, monthNotMaterial, monthSst, materialLines, n0, pct1, pctOf, planBars, planSeries, planTotals, rollUpMonths, stageRows, weekdayDayMonth, ZERO,
   type PlanMetric, type PlanRow,
 } from "./ops-lib";
 import { C, sheetCard } from "./ops-style";
@@ -92,8 +92,9 @@ export function CostingCard({ d, period, today }: { d: OpsData; period: Period; 
   const lines = sheet?.k === "mat" ? materialLines(d.cost.sets, sheet.ym) : [];
   // The total is the card's own figure; what the material accounts do not hold is SST and, on one more line, the rest (other invoice lines, an invoice newer than the P&L).
   const sst = sheet?.k === "mat" ? monthSst(d.pis.rows, sheet.ym, d.to) : 0;
-  const other = Math.round(sheetMonth.material - sst - lines.reduce((a, r) => a + r.purchase, 0));
-  const matRows = [...lines.map((r) => ({ key: r.code, name: r.name || r.code, sen: r.purchase })), ...(sst !== 0 ? [{ key: "sst", name: "SST", sen: sst }] : []), ...(other !== 0 ? [{ key: "other", name: "Other invoice lines and invoices not in the P&L yet", sen: other }] : [])];
+  const notMaterial = sheet?.k === "mat" ? monthNotMaterial(d.pis.rows, sheet.ym, d.to) : 0;
+  const other = Math.round(sheetMonth.material + notMaterial - sst - lines.reduce((a, r) => a + r.purchase, 0));
+  const matRows = [...lines.map((r) => ({ key: r.code, name: r.name || r.code, sen: r.purchase })), ...(sst !== 0 ? [{ key: "sst", name: "SST", sen: sst }] : []), ...(other !== 0 ? [{ key: "other", name: "Other invoice lines and invoices not in the P&L yet", sen: other }] : []), ...(notMaterial !== 0 ? [{ key: "less", name: "Less equipment and maintenance", sen: -notMaterial }] : [])];
   const closeSheet = () => { setSheet(null); setAllDays(false); };
 
   return (
@@ -145,7 +146,7 @@ export function CostingCard({ d, period, today }: { d: OpsData; period: Period; 
             );
           })}
         </div>
-        <ONote>% = share of production revenue (completed Upholstery job cards). Materials = supplier invoices by invoice date, SST included, the same figure as Purchasing: what was bought, not what was used.</ONote>
+        <ONote>% = share of production revenue (completed Upholstery job cards). Materials = supplier invoices by invoice date, SST included, without equipment and maintenance: what was bought, not what was used.</ONote>
       </OGCard>
 
       {sheet?.k === "month" ? (

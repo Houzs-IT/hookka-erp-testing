@@ -1085,6 +1085,22 @@ async function generatePiNo(db: D1Database): Promise<string> {
   return nextSelfNumber(db, "PI");
 }
 
+/**
+ * What each invoice holds of tools and machine parts (stock groups Equipment and
+ * Maintenance), SST included. Owner 2027-01-01: Costing's Materials do not count them.
+ */
+async function equipmentAndMaintenanceByInvoice(db: D1Database): Promise<Map<string, number>> {
+  const res = await db
+    .prepare(
+      `SELECT pi_id AS "piId", SUM(COALESCE(line_total_sen, 0) + COALESCE(tax_sen, 0)) AS "sen"
+         FROM purchase_invoice_items
+        WHERE material_code IN (SELECT item_code FROM raw_materials WHERE item_group IN ('EQUIPMEN', 'MAINTENA'))
+        GROUP BY pi_id`,
+    )
+    .all<{ piId: string; sen: number | string | null }>();
+  return new Map((res.results ?? []).map((r) => [r.piId, Number(r.sen) || 0]));
+}
+
 // ---------------------------------------------------------------------------
 // GET /api/purchase-invoices — list with optional filters.
 //   ?status=DRAFT,CONFIRMED  (CSV)
@@ -1138,6 +1154,7 @@ app.get("/", async (c) => {
   // also has to fit the localStorage fetch cache. Same handler, same filters,
   // same RBAC — only the projection changes.
   if (c.req.query("slim") === "1") {
+    const notMaterial = await equipmentAndMaintenanceByInvoice(db);
     return c.json({
       success: true,
       data: full.map((p) => ({
@@ -1148,6 +1165,8 @@ app.get("/", async (c) => {
         amountSen: p.amountSen,
         // The SST inside amountSen: Costing's popup shows it as its own line.
         taxSen: p.taxSen,
+        // Equipment and maintenance inside amountSen: Costing leaves them out.
+        notMaterialSen: notMaterial.get(p.id) ?? 0,
         paidAmountSen: p.paidAmountSen,
         status: p.status,
         supplierName: p.supplierName,

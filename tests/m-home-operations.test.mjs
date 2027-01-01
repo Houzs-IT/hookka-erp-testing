@@ -14,7 +14,7 @@ import { TAB_SUBS, parseDashboardUrl } from "../src/pages/dashboards/dashboard-u
 import { quarterPeriod, widgetPeriod } from "../src/pages/dashboards/dashboard-shared-lib.ts";
 import {
   slotStatus, sectionStatus, drSummary, drRows, DR_CHECKS, stateTag, plantGauge, capacityWindowLabel, backlogRows, deptRevenueRows, deptBuckets, splitDayIndex,
-  overdueSplit, deptChips, filterOrders, duePill, shortageSummary, materialLines, monthSst, costToDate, costingByDay, costingCols, costOf, rollUpMonths, costingMonths, labourPerDay,
+  overdueSplit, deptChips, filterOrders, duePill, shortageSummary, materialLines, monthNotMaterial, monthSst, costToDate, costingByDay, costingCols, costOf, rollUpMonths, costingMonths, labourPerDay,
   planBars, planCumulative, planTotals, stageRows, fabricRows, fabricTrend, purchasingCalc, purchasingMonths, stockTake, perWorkerMin, completedHead,
   hm as hmFmt, hrs as hrsFmt,
   drFull, drMoreText, drMoreDetail, drCards, DR_SORT, DR_LIST_HEAD, DR_RULE, backlogView, backlogMonthChips, plantFiltered, prodRevenueView, deptWorkDays, deptAvg, hasAccessory,
@@ -483,6 +483,10 @@ test("Costing: materials = supplier invoices by invoice date, never stock or an 
   assert.equal(toDate.get("2026-11-03"), 40, "the last day is the month's own cost %, and a new month starts again");
   const taxed = [{ invoiceDate: "2026-11-02", amountSen: 110, taxSen: 10, status: "PAID" }, { invoiceDate: "2026-11-03", amountSen: 55, taxSen: "5", status: "CONFIRMED" }, { invoiceDate: "2026-11-03", amountSen: 9, taxSen: 9, status: "CANCELLED" }, { invoiceDate: "2026-10-03", amountSen: 9, taxSen: 9, status: "PAID" }, { invoiceDate: "2026-11-04", amountSen: 7, status: "PAID" }];
   assert.equal(monthSst(taxed, "2026-11", "2026-11-05"), 15, "SST is the tax inside the invoices, cancelled ones out");
+  // Equipment and maintenance are bought, but are no material (owner 2027-01-01).
+  const tools = [{ invoiceDate: "2026-11-02", amountSen: 100, notMaterialSen: 30, status: "PAID" }, { invoiceDate: "2026-11-02", amountSen: 9, notMaterialSen: 9, status: "CANCELLED" }];
+  assert.equal(costingByDay({ revByDay, labourByDay: new Map(), pis: tools, from: "2026-11-01", to: "2026-11-05" }).get("2026-11-02").material, 70);
+  assert.equal(monthNotMaterial(tools, "2026-11", "2026-11-05"), 30);
   const cs = { data: { cols: ["2026-11"], groups: [{ group: "A", months: [{ opening: 50, purchase: 20, closing: 9 }] }, { group: "B", months: [{ purchase: 100 }] }, { group: "C", months: [{ opening: 5, purchase: 0, closing: 5 }] }] } };
   assert.deepEqual(materialLines([cs], "2026-11").map((r) => [r.code, r.purchase]), [["B", 100], ["A", 20]]);
 });
@@ -492,9 +496,10 @@ test("Costing and Purchasing read one purchases figure; no stock and no estimate
   for (const src of [desk, read("HomeOpsB.tsx")]) {
     assert.doesNotMatch(src, /materials est\.|\.closing|\.opening|pnlMaterials/);
     assert.match(src, /SST included/);
+    assert.match(src, /Less equipment and maintenance/);
     assert.match(src, /invoices not in the P&L yet/, "the breakdown always adds up to the card");
   }
-  assert.match(desk, /addTo\(m, d, "material", Number\(p\.amountSen\)/);
+  assert.match(desk, /addTo\(m, d, "material", \(Number\(p\.amountSen\) \|\| 0\) - \(p\.notMaterialSen \?\? 0\)\)/);
 });
 
 test("Fabric cards open every fabric: neither the server nor the card cuts the list for good", () => {

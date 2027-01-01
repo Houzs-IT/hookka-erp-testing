@@ -22,8 +22,8 @@ import { CC_AXIS_LINE, CC_TICK, fmtRMAxis, inPeriod, monthLabel, shiftMonth, ymd
 //   Materials — PURCHASES ONLY (owner 2026-12-31: this card is for "up to
 //     date, how much did raw material and labour cost this month"; no stock,
 //     no stock take, no estimate): supplier invoices by invoice date,
-//     cancelled out, the SAME figure as Purchasing's "Invoiced spend". Until
-//     then it was the P&L's opening + purchases − closing, and the running
+//     cancelled out: Purchasing's "Invoiced spend" less equipment and
+//     maintenance (owner 2027-01-01). Until 2026-12-31 it was the P&L's opening + purchases − closing, and the running
 //     month was estimated at the last finished month's rate, so the card, its
 //     own popup and Purchasing showed three different numbers for one month.
 //   Labour — logged working hours at the Labor Cost rate (payroll only).
@@ -36,7 +36,7 @@ import { CC_AXIS_LINE, CC_TICK, fmtRMAxis, inPeriod, monthLabel, shiftMonth, ymd
 // ---------------------------------------------------------------------------
 
 type CostStructure = { data?: { cols?: string[]; groups?: { group?: string; description?: string; months?: ({ opening?: number; purchase?: number; closing?: number } | null)[] }[] } };
-type Pi = { invoiceDate: string | null; amountSen: number | string | null; taxSen?: number | string | null; status: string };
+type Pi = { invoiceDate: string | null; amountSen: number | string | null; taxSen?: number | string | null; notMaterialSen?: number | null; status: string };
 type Bucket = { revenue: number; material: number; labour: number; direct: number; nonProd: number };
 
 const ZERO: Bucket = { revenue: 0, material: 0, labour: 0, direct: 0, nonProd: 0 };
@@ -96,7 +96,7 @@ function CostingPanelImpl({ period, onPeriodChange }: { period: Period; onPeriod
     for (const p of piResp?.data ?? []) {
       const d = String(p.invoiceDate ?? "").slice(0, 10);
       if (p.status === "CANCELLED" || d < from || d > to) continue;
-      addTo(m, d, "material", Number(p.amountSen) || 0);
+      addTo(m, d, "material", (Number(p.amountSen) || 0) - (p.notMaterialSen ?? 0));
     }
     return m;
   }, [revByDay, byWorkerDay, labourMonths, piResp, from, to]);
@@ -196,11 +196,13 @@ function CostingPanelImpl({ period, onPeriodChange }: { period: Period; onPeriod
   // hold is SST, on its own line, and the rest (other invoice lines, an
   // invoice newer than the P&L snapshot) on one more, so the popup always adds up to the card.
   const matTotal = matYm ? (byMonth.get(matYm) ?? ZERO).material : 0;
-  const matSst = matYm ? (piResp?.data ?? []).reduce((a, p) => {
+  const inMatMonth = matYm ? (piResp?.data ?? []).filter((p) => {
     const d = String(p.invoiceDate ?? "").slice(0, 10);
-    return p.status === "CANCELLED" || d.slice(0, 7) !== matYm || d > to ? a : a + (Number(p.taxSen) || 0);
-  }, 0) : 0;
-  const matOther = matTotal - matSst - matLines.reduce((a, r) => a + r.purchase, 0);
+    return p.status !== "CANCELLED" && d.slice(0, 7) === matYm && d <= to;
+  }) : [];
+  const matSst = inMatMonth.reduce((a, p) => a + (Number(p.taxSen) || 0), 0);
+  const notMaterial = inMatMonth.reduce((a, p) => a + (p.notMaterialSen ?? 0), 0);
+  const matOther = matTotal + notMaterial - matSst - matLines.reduce((a, r) => a + r.purchase, 0);
   const monthDays = useMemo(() => {
     if (!drill || drill.kind !== "month") return [];
     return [...byDay.entries()].filter(([d]) => d.startsWith(drill.ym)).sort(([a], [b]) => a.localeCompare(b));
@@ -269,7 +271,7 @@ function CostingPanelImpl({ period, onPeriodChange }: { period: Period; onPeriod
             </table>
           </div>
           <p className="mt-2 text-[11px] text-[#9CA3AF]">
-            Materials = supplier invoices by invoice date, SST included, the same figure as Purchasing. It is what was bought, not what was used: stock and stock takes are not counted. Labour = payroll: gross pay plus employer EPF, SOCSO and EIS, outsource included; a month still running is labour to date.
+            Materials = supplier invoices by invoice date, SST included, without equipment and maintenance. It is what was bought, not what was used: stock and stock takes are not counted. Labour = payroll: gross pay plus employer EPF, SOCSO and EIS, outsource included; a month still running is labour to date.
             {!canLabour && " Labour needs payroll access, so cost here is materials only."}
           </p>
         </CardContent>
@@ -356,6 +358,9 @@ function CostingPanelImpl({ period, onPeriodChange }: { period: Period; onPeriod
                         )}
                         {Math.round(matOther) !== 0 && (
                           <tr className="border-b border-[#F0ECE6] text-[#6B7280]"><td className="py-1.5">Other invoice lines and invoices not in the P&L yet</td><td className="py-1.5 text-right tabular-nums">{rm(matOther)}</td></tr>
+                        )}
+                        {notMaterial !== 0 && (
+                          <tr className="border-b border-[#F0ECE6]"><td className="py-1.5">Less equipment and maintenance</td><td className="py-1.5 text-right tabular-nums">{rm(-notMaterial)}</td></tr>
                         )}
                         <tr className="font-semibold"><td className="py-1.5">Total</td><td className="py-1.5 text-right tabular-nums">{rm(matTotal)}</td></tr>
                       </>

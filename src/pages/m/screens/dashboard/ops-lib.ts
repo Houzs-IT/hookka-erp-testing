@@ -418,7 +418,7 @@ export function shortageSummary(rows: NonNullable<OpsFeed["inventory"]>["materia
 export type Bucket = { revenue: number; material: number; labour: number; direct: number; nonProd: number };
 export const ZERO: Bucket = { revenue: 0, material: 0, labour: 0, direct: 0, nonProd: 0 };
 export type CostStructure = { data?: { cols?: string[]; groups?: { group?: string; description?: string; months?: ({ opening?: number; purchase?: number; closing?: number } | null)[] }[] } };
-export type Pi = { piNo?: string | null; invoiceDate: string | null; dueDate?: string | null; amountSen: number | string | null; taxSen?: number | string | null; paidAmountSen?: number | string | null; status: string; supplierName?: string | null };
+export type Pi = { piNo?: string | null; invoiceDate: string | null; dueDate?: string | null; amountSen: number | string | null; taxSen?: number | string | null; notMaterialSen?: number | null; paidAmountSen?: number | string | null; status: string; supplierName?: string | null };
 
 /** Months the summary needs: the focus month and the three before it, plus every month of the year on a year view; never beyond today. */
 export function costingMonths(focusMonth: string, ytd: boolean, today: string): string[] {
@@ -450,7 +450,15 @@ export function monthSst(pis: Pi[], ym: string, to: string): number {
   }, 0);
 }
 
-/** Everything per day (desktop CostingPanel `byDay`): revenue, labour, and materials = supplier invoices by invoice date, cancelled out (owner 2026-12-31: purchases only, no stock, no estimate). */
+/** The equipment and maintenance inside the month's supplier invoices, which Materials leave out. */
+export function monthNotMaterial(pis: Pi[], ym: string, to: string): number {
+  return pis.reduce((a, p) => {
+    const d = String(p.invoiceDate ?? "").slice(0, 10);
+    return p.status === "CANCELLED" || d.slice(0, 7) !== ym || d > to ? a : a + (p.notMaterialSen ?? 0);
+  }, 0);
+}
+
+/** Everything per day (desktop CostingPanel `byDay`): revenue, labour, and materials = supplier invoices by invoice date, cancelled out (owner 2026-12-31: purchases only, no stock, no estimate), without equipment and maintenance (owner 2027-01-01). */
 export function costingByDay(a: {
   revByDay: Map<string, { total: number }>; labourByDay: Map<string, number>; pis: Pi[]; from: string; to: string;
   /** month → direct share of that month's labour (desktop `directShare`); a month without one is all direct. */
@@ -466,7 +474,7 @@ export function costingByDay(a: {
   for (const p of a.pis) {
     const d = String(p.invoiceDate ?? "").slice(0, 10);
     if (p.status === "CANCELLED" || d < a.from || d > a.to) continue;
-    add(d, "material", Number(p.amountSen) || 0);
+    add(d, "material", (Number(p.amountSen) || 0) - (p.notMaterialSen ?? 0));
   }
   return m;
 }
