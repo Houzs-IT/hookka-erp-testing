@@ -1049,11 +1049,63 @@ type GithubRunOut = {
   url: string;
   at: string;
 };
-type GithubData = { configured: boolean; repo: string; error?: string; runs: GithubRunOut[]; failing?: FailingWorkflow[] };
+type GithubData = { configured: boolean; repo: string; error?: string; runs: GithubRunOut[]; failing?: FailingWorkflow[]; /** Failed before, and its last result could not be read. */ unread?: string[] };
+// The repository is public, so a key GitHub refuses (expired, or made for another owner) does not have to blind the page.
+async function askGithub(url: string, token: string): Promise<Response> {
+  const ask = (key: Record<string, string>) =>
+    fetch(url, {
+      headers: { ...key, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "hookka-erp-health" },
+      signal: AbortSignal.timeout(2500),
+    });
+  const res = await ask({ Authorization: `Bearer ${token}` });
+  return [401, 403, 404].includes(res.status) ? ask({}) : res;
+}
+
+type WorkflowRun = { name?: string; conclusion?: string | null; html_url?: string; created_at?: string; run_started_at?: string; workflow_id?: number };
+
+/**
+ * Of the workflows that failed at some time, those whose LAST result is a failure. Each one's own runs are asked: a job
+ * that runs once a day is never among the newest runs of the whole repository, so "not seen there" says nothing.
+ * "It works again" is kept for an hour, until a newer failure appears. "Still failing" is never kept: it ends at the next good run.
+ */
+export async function stillFailing(failures: WorkflowRun[], repo: string, token: string, cache?: Cache): Promise<{ failing: FailingWorkflow[]; unread: string[] }> {
+  const newest = new Map<number, WorkflowRun>();
+  for (const r of failures) if (r.workflow_id && !newest.has(r.workflow_id)) newest.set(r.workflow_id, r);
+  const failing: FailingWorkflow[] = [];
+  const unread: string[] = [];
+  const when = (r: WorkflowRun) => r.run_started_at || r.created_at || "";
+  await Promise.all([...newest].map(async ([id, failed]) => {
+    const name = failed.name || "(workflow)";
+    try {
+      const key = new Request(`https://ghruns.cache.local/last/${encodeURIComponent(repo)}/${id}/${encodeURIComponent(when(failed))}`);
+      let fresh = "";
+      let res = await cache?.match(key).catch(() => undefined);
+      if (!res) {
+        res = await askGithub(`https://api.github.com/repos/${repo}/actions/workflows/${id}/runs?per_page=30&branch=main`, token);
+        if (!res.ok) { unread.push(name); return; }
+        const text = await res.text();
+        res = new Response(text);
+        fresh = text;
+      }
+      const runs = ((await res.json()) as { workflow_runs?: WorkflowRun[] }).workflow_runs ?? [];
+      const said = runs.filter((r) => ["success", "failure", "timed_out", "startup_failure"].includes(r.conclusion ?? ""));
+      const good = said.findIndex((r) => r.conclusion === "success");
+      const bad = good < 0 ? said : said.slice(0, good);
+      if (bad.length) failing.push({ name, consecutive: bad.length, since: when(bad[bad.length - 1]), url: bad[0].html_url || "" });
+      else if (!said.length) unread.push(name);
+      else if (fresh) await cache?.put(key, new Response(fresh, { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=3600" } })).catch(() => undefined);
+    } catch {
+      unread.push(name);
+    }
+  }));
+  failing.sort((a, b) => b.consecutive - a.consecutive);
+  return { failing, unread: unread.sort() };
+}
+
 /** Shared by /github-runs and the details for the IT Hub (health-details.ts). Never throws. */
 export async function readGithubRuns(envIn: unknown): Promise<GithubData> {
   const env = envIn as { GITHUB_TOKEN?: string; GITHUB_REPO?: string };
-  const repo = (env.GITHUB_REPO || "weisiang329-eng/hookka-erp-testing").trim();
+  const repo = (env.GITHUB_REPO || "Houzs-IT/hookka-erp-testing").trim();
   if (!env.GITHUB_TOKEN) {
     return { configured: false, repo, runs: [] };
   }
@@ -1071,16 +1123,8 @@ export async function readGithubRuns(envIn: unknown): Promise<GithubData> {
     }
   }
   try {
-    const url = `https://api.github.com/repos/${repo}/actions/runs?per_page=20`;
-    const res = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "hookka-erp-health",
-      },
-      signal: AbortSignal.timeout(2500),
-    });
+    const failuresAsked = askGithub(`https://api.github.com/repos/${repo}/actions/runs?status=failure&per_page=50&branch=main`, env.GITHUB_TOKEN).catch(() => null);
+    const res = await askGithub(`https://api.github.com/repos/${repo}/actions/runs?per_page=20&branch=main`, env.GITHUB_TOKEN);
     if (!res.ok) {
       return { configured: true, repo, error: `GitHub API ${res.status}`, runs: [] };
     }
@@ -1110,65 +1154,25 @@ export async function readGithubRuns(envIn: unknown): Promise<GithubData> {
       url: r.html_url || "",
       at: r.run_started_at || r.created_at || r.updated_at || "",
     }));
-    // Second, cheap call: recent FAILURES only, so a daily job's failure cannot
-    // be crowded out by a 5-minute cron's successes. Reduced to the latest
-    // failure per workflow, with a consecutive count so "failing for weeks"
-    // reads differently from "failed once this morning".
+    // Recent FAILURES only, so a daily job's failure cannot be crowded out by a 5-minute cron's successes.
     let failing: FailingWorkflow[] = [];
+    let unread: string[] = [];
+    let failuresRead = false;
     try {
-      const fRes = await fetch(
-        `https://api.github.com/repos/${repo}/actions/runs?status=failure&per_page=50`,
-        {
-          headers: {
-            Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-            Accept: "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "hookka-erp-health",
-          },
-          signal: AbortSignal.timeout(2500),
-        },
-      );
-      if (fRes.ok) {
-        const fBody = (await fRes.json()) as {
-          workflow_runs?: Array<{
-            name?: string;
-            html_url?: string;
-            created_at?: string;
-            run_started_at?: string;
-          }>;
-        };
-        const byName = new Map<string, FailingWorkflow>();
-        for (const r of fBody.workflow_runs ?? []) {
-          const name = r.name || "(workflow)";
-          const at = r.run_started_at || r.created_at || "";
-          const hit = byName.get(name);
-          if (hit) {
-            hit.consecutive += 1;
-            // The list is newest-first, so each later row is an OLDER failure.
-            if (at && (!hit.since || at < hit.since)) hit.since = at;
-          } else {
-            byName.set(name, {
-              name,
-              consecutive: 1,
-              since: at,
-              url: r.html_url || "",
-            });
-          }
-        }
-        // A workflow that has since gone green must not be reported as failing.
-        const latestByName = new Map<string, string>();
-        for (const r of runs) {
-          if (!latestByName.has(r.name)) latestByName.set(r.name, r.conclusion ?? "");
-        }
-        failing = [...byName.values()]
-          .filter((w) => (latestByName.get(w.name) ?? "failure") === "failure")
-          .sort((a, b) => b.consecutive - a.consecutive);
+      const fRes = await failuresAsked;
+      if (fRes?.ok) {
+        const failures = ((await fRes.json()) as { workflow_runs?: WorkflowRun[] }).workflow_runs ?? [];
+        ({ failing, unread } = await stillFailing(failures, repo, env.GITHUB_TOKEN, ghCache));
+        failuresRead = true;
       }
     } catch {
-      // Best-effort — the main run list must still render if this call fails.
+      // Best-effort: the main run list must still render if this call fails.
     }
 
-    const payload = { success: true, data: { configured: true, repo, runs, failing } };
+    // Not read is not the same as nothing failed.
+    if (!failuresRead) return { configured: true, repo, error: "GitHub did not say which jobs failed", runs };
+
+    const payload = { success: true, data: { configured: true, repo, runs, failing, unread } };
     if (ghCache) {
       try {
         await ghCache.put(
