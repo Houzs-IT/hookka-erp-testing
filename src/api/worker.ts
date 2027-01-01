@@ -31,6 +31,7 @@ import { currentTrial } from "./lib/mcp-trial";
 import { isTransientDbError } from "./lib/supabase-compat";
 import { refusedReads } from "./lib/refused-reads";
 import { runNightlyGlPostings } from "./lib/nightly-gl-post";
+import { noteJob, noteMailIn } from "./lib/job-notes";
 import { cors } from "hono/cors";
 
 export type Env = {
@@ -486,9 +487,11 @@ app.get("/api/pg-ping", async (c) => {
 // Same CRON_SECRET pattern as /api/internal/refresh-mvs.
 // Floor Live daily snapshot (owner 2026-11-10: "每天存一份"). Saves each
 // closed day once into floor_live_snapshots; an existing day is never
-// overwritten. Body: {} = yesterday (Malaysia); {"date":"Y-M-D"}; or
+// overwritten. Body: {} = yesterday (Malaysia) and any of the 6 days before it
+// that was missed; {"date":"Y-M-D"}; or
 // {"from":"Y-M-D","to":"Y-M-D"} to back-fill (max 120 days, never today).
-// Nightly at 00:05 MYT via .github/workflows/floor-live-snapshot.yml.
+// Nightly at 02:15 MYT by agent-heartbeat-worker, after the automatic clock-outs;
+// .github/workflows/floor-live-snapshot.yml is the second chance.
 app.post("/api/internal/floor-live-snapshot", async (c) => {
   const expected = c.env.CRON_SECRET;
   if (!expected || expected.length < 16) {
@@ -502,8 +505,8 @@ app.post("/api/internal/floor-live-snapshot", async (c) => {
   const t0 = Date.now();
   const body = (await c.req.json().catch(() => ({}))) as { date?: string; from?: string; to?: string };
   const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-  const yesterday = new Date(Date.parse(today + "T00:00:00Z") - 86400_000).toISOString().slice(0, 10);
   const YMD = /^\d{4}-\d{2}-\d{2}$/;
+  const { floorLiveDaysToSave, saveFloorLiveSnapshots } = await import("./lib/floor-live-data");
   let dates: string[] = [];
   if (body.from || body.to) {
     if (!YMD.test(body.from ?? "") || !YMD.test(body.to ?? "") || body.from! > body.to!) {
@@ -513,13 +516,13 @@ app.post("/api/internal/floor-live-snapshot", async (c) => {
       dates.push(d);
       d = new Date(Date.parse(d + "T00:00:00Z") + 86400_000).toISOString().slice(0, 10);
     }
+  } else if (body.date) {
+    if (!YMD.test(body.date) || body.date >= today) return c.json({ ok: false, error: "date must be a past day" }, 400);
+    dates = [body.date];
   } else {
-    const d = body.date || yesterday;
-    if (!YMD.test(d) || d >= today) return c.json({ ok: false, error: "date must be a past day" }, 400);
-    dates = [d];
+    dates = floorLiveDaysToSave(today);
   }
   try {
-    const { saveFloorLiveSnapshots } = await import("./lib/floor-live-data");
     const r = await saveFloorLiveSnapshots(c.var.DB, dates);
     return c.json({ ok: true, days: dates.length, written: r.written, existing: r.existing, orgs: r.orgs, elapsedMs: Date.now() - t0 });
   } catch (e) {
@@ -1021,7 +1024,10 @@ app.post("/api/internal/process-email-outbox", async (c) => {
     } catch (e) {
       console.warn("[process-email-outbox] delivery refresh failed:", e);
     }
-    return c.json({ ok: true, ...result, ackChased, healthAlert, delivery });
+    // Sign-out notices the company chat has not accepted yet.
+    const { resendNotices } = await import("./lib/connect-notify");
+    const chatNotices = await resendNotices(c.env);
+    return c.json({ ok: true, ...result, ackChased, healthAlert, delivery, chatNotices });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     console.error("[process-email-outbox] error:", e);
@@ -1060,6 +1066,7 @@ app.post("/api/internal/health-hub-report", async (c) => {
       measureErrorPlaces: () => measureErrorPlaces(c.env),
       measureScanTimes: () => measureScanTimes(c.env),
       readBackground: async () => (await import("./lib/background-run")).readRun(c.env.SESSION_CACHE),
+      readJobs: async () => (await import("./lib/health-jobs")).readJobSignals(c.var.DB, c.env, new Date()),
     });
     return c.json({ ok: true, ...result });
   } catch (e) {
@@ -1124,6 +1131,7 @@ app.post("/api/internal/nightly-pi-gl-backfill", async (c) => {
   }
   // Each part runs on its own and says so (lib/nightly-gl-post.ts).
   const r = await runNightlyGlPostings(c.var.DB, "hookka");
+  if (r.ok) await noteJob(c.env.SESSION_CACHE, "ledger");
   return c.json(r, r.ok ? 200 : 500);
 });
 
@@ -1330,6 +1338,11 @@ app.post("/api/internal/backup-prune", async (c) => {
   }
   try {
     const { pruneOldBackups } = await import("./cron/daily-backup");
+    // Called only after every part and the list of parts were uploaded and checked (backup.yml).
+    const said = (await c.req.json().catch(() => null)) as { parts?: unknown; bytes?: unknown } | null;
+    const parts = Number(said?.parts) || 0;
+    const bytes = Number(said?.bytes) || 0;
+    if (parts > 0 && bytes > 0) await noteJob(c.env.SESSION_CACHE, "backup", { parts, bytes });
     await pruneOldBackups(c.env);
     return c.json({ ok: true });
   } catch (err) {
@@ -1370,7 +1383,8 @@ app.post("/api/internal/auto-clockout", async (c) => {
 // authMiddleware like the triggers above. Recomputes the open months' DRAFT
 // payslips (current + previous Malaysia month, skipped once approved) so the
 // admin Payroll screen and the worker's My Pay read the same stored numbers.
-// Workflow: .github/workflows/payroll-draft-refresh.yml
+// Started by agent-heartbeat-worker at 03:00 and 05:00 MYT;
+// .github/workflows/payroll-draft-refresh.yml is the second chance.
 app.post("/api/internal/payroll-draft-refresh", async (c) => {
   const expected = c.env.CRON_SECRET;
   if (!expected || expected.length < 16) {
@@ -1425,6 +1439,7 @@ app.post("/api/mail-center/inbound", async (c) => {
       // and indexed in email_attachments (skipped when creds are absent).
       c.env,
     );
+    if (result.ok) await noteMailIn(c.env.SESSION_CACHE);
     return c.json(result, result.ok ? 200 : 400);
   } catch (err) {
     console.error("[mail-inbound] error:", err);

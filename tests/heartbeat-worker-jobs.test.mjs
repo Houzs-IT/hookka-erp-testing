@@ -35,6 +35,23 @@ test("a day has each job once per slot and nothing on other minutes", () => {
   assert.deepEqual(jobsDueAt(new Date(DAY + 61_000)), []);
 });
 
+test("the floor history and the payroll drafts run at night, after the clock-outs, one payroll month at a time", async (t) => {
+  const times = day();
+  assert.deepEqual(times["floor history"], ["18:15"]);
+  assert.deepEqual(times["payroll drafts, last month"], ["19:00", "21:00"]);
+  assert.deepEqual(times["payroll drafts, this month"], ["19:05", "21:05"]);
+  assert.ok(times["floor history"][0] > times["automatic clock-out"].at(-1));
+  const sent = async (hour, minute, path) => {
+    const { calls, failed } = await tick(t, "*/5 * * * *", DAY + (hour * 60 + minute) * 60_000);
+    t.mock.restoreAll();
+    assert.deepEqual(failed, []);
+    return to(calls, path).map((c) => c.init.body);
+  };
+  assert.deepEqual(await sent(18, 15, "/api/internal/floor-live-snapshot"), ["{}"]);
+  assert.deepEqual(await sent(19, 0, "/api/internal/payroll-draft-refresh"), ['{"which":"previous"}']);
+  assert.deepEqual(await sent(19, 5, "/api/internal/payroll-draft-refresh"), ['{"which":"current"}']);
+});
+
 const ENV = { CRON_SECRET: "c".repeat(32), PUSH_CRON_SECRET: "p".repeat(32), ERP_URL: "https://test.example/" };
 
 /** Run one tick with a fake fetch; returns the calls and what was rejected. */

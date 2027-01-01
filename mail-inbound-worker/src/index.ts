@@ -84,6 +84,8 @@ interface InboundEmailPayload {
   references?: string[];
   date?: string;
   attachments?: InboundAttachmentPayload[];
+  // Left out for their size: the ERP shows the reader their names.
+  missingFiles?: { filename: string; contentType: string; sizeBytes: number }[];
   deliveredTo?: string;
 }
 
@@ -131,37 +133,45 @@ function bytesToBase64(bytes: Uint8Array): string {
 
 // Build the ERP attachments array from postal-mime's parsed.attachments,
 // enforcing the per-file + per-message size caps.
-function toAttachments(
+function toFiles(
   list: ParsedAttachment[] | undefined,
-): InboundAttachmentPayload[] | undefined {
-  if (!Array.isArray(list) || list.length === 0) return undefined;
+): Pick<InboundEmailPayload, "attachments" | "missingFiles"> {
+  if (!Array.isArray(list) || list.length === 0) return {};
   const out: InboundAttachmentPayload[] = [];
+  const missingFiles: NonNullable<InboundEmailPayload["missingFiles"]> = [];
   let total = 0;
   for (const att of list) {
     const bytes = attachmentBytes(att?.content);
     if (!bytes || bytes.length === 0) continue;
     const filename = att?.filename || "attachment";
+    const contentType = att?.mimeType || att?.contentType || "application/octet-stream";
+    const leaveOut = () => missingFiles.push({ filename, contentType, sizeBytes: bytes.length });
     if (bytes.length > MAX_ATTACHMENT_BYTES) {
       console.warn(
         `[hookka-mail-inbound] SKIP attachment "${filename}" — ${bytes.length} bytes > ${MAX_ATTACHMENT_BYTES} cap`,
       );
+      leaveOut();
       continue;
     }
     if (total + bytes.length > MAX_TOTAL_ATTACHMENT_BYTES) {
       console.warn(
         `[hookka-mail-inbound] SKIP attachment "${filename}" — message total would exceed ${MAX_TOTAL_ATTACHMENT_BYTES} cap`,
       );
+      leaveOut();
       continue;
     }
     total += bytes.length;
     out.push({
       filename,
-      contentType: att?.mimeType || att?.contentType || "application/octet-stream",
+      contentType,
       contentId: att?.contentId || undefined,
       contentBase64: bytesToBase64(bytes),
     });
   }
-  return out.length ? out : undefined;
+  return {
+    attachments: out.length ? out : undefined,
+    missingFiles: missingFiles.length ? missingFiles : undefined,
+  };
 }
 
 // Pull bare "user@host" addresses out of postal-mime's address objects,
@@ -220,9 +230,7 @@ export default {
       date: parsed.date || undefined,
       // Attachments — base64-encoded, size-capped. The ERP uploads them to
       // Supabase Storage and indexes them in email_attachments.
-      attachments: toAttachments(
-        parsed.attachments as ParsedAttachment[] | undefined,
-      ),
+      ...toFiles(parsed.attachments as ParsedAttachment[] | undefined),
       // The box Cloudflare delivered THIS copy to (one call per recipient).
       // The ERP files the mail there, so a Bcc'd or Cc'd person gets their own
       // copy (HK-0150).

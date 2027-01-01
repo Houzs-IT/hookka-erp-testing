@@ -12,7 +12,7 @@
 // ---------------------------------------------------------------------------
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { sendMail, type EmailAttachment } from "./email";
+import { keyOfNoAnswer, mailSendKey, sendMail, type EmailAttachment } from "./email";
 import { memoizeSelfApply, runSelfApply, selfApplyForRead } from "./self-apply";
 import { tryGetOrgId } from "./tenant";
 import { DEFAULT_BUCKET, getFile, putFile } from "./supabase-storage";
@@ -141,13 +141,15 @@ export async function loadStoredAttachmentBytes(
 
 /**
  * Resolve stored attachments (either shape) to the provider-neutral base64
- * shape the sender wants. A file that cannot be fetched is skipped with a
- * warning rather than failing the whole send.
+ * shape the sender wants. A file that cannot be fetched is skipped rather than
+ * failing the whole send; its name is added to `missing`, and the row says so.
  */
 export async function resolveStoredAttachments(
   env: OutboxStorageEnv,
   raw: string | null,
+  missing: string[] = [],
 ): Promise<EmailAttachment[] | undefined> {
+  missing.push(...droppedFiles(raw));
   const list = parseStoredAttachments(raw);
   if (!list) return undefined;
   const out: EmailAttachment[] = [];
@@ -160,6 +162,7 @@ export async function resolveStoredAttachments(
       const bytes = await loadStoredAttachmentBytes(env, a);
       if (!bytes) {
         console.warn(`[email-outbox] stored attachment missing: ${a.storagePath}`);
+        missing.push(a.filename);
         continue;
       }
       out.push({ filename: a.filename, contentBase64: bytesToBase64(bytes) });
@@ -168,6 +171,7 @@ export async function resolveStoredAttachments(
         `[email-outbox] stored attachment fetch failed: ${a.storagePath}`,
         e instanceof Error ? e.message : String(e),
       );
+      missing.push(a.filename);
     }
   }
   return out.length > 0 ? out : undefined;
@@ -361,6 +365,9 @@ export async function enqueueEmail<E extends Env>(
         sanitized,
       )
     : null;
+  // Too big to carry: the mail goes out without them, and the row keeps their names.
+  const kept = attachments ?? (args.attachments ?? []).flatMap((a) => (a?.filename ? [{ filename: a.filename, dropped: true }] : []));
+  const attachmentsJson = kept.length ? JSON.stringify(kept) : null;
   // NB: column identifiers are spelled in snake_case to match the migration
   // (0081_email_outbox.sql). The translateSql() identifier rewriter in
   // supabase-compat.ts only rewrites camelCase identifiers that appear in
@@ -392,7 +399,7 @@ export async function enqueueEmail<E extends Env>(
         args.html,
         args.text ?? null,
         payload,
-        attachments ? JSON.stringify(attachments) : null,
+        attachmentsJson,
         orgId,
         new Date().toISOString(),
         (args.firstAttemptError || "unknown").slice(0, 500),
@@ -411,7 +418,7 @@ export async function enqueueEmail<E extends Env>(
       args.html,
       args.text ?? null,
       payload,
-      attachments ? JSON.stringify(attachments) : null,
+      attachmentsJson,
       orgId,
     )
     .run();
@@ -499,7 +506,22 @@ interface OutboxRow {
   status: string;
   attempts: number;
   lastAttemptAt: string | null;
+  lastError: string | null;
 }
+
+/**
+ * After a try that got no answer the same key is used again, so the provider
+ * sends the mail once. After an answer that refused it, a new one: the provider
+ * may have kept the old key, and would then call the mail sent when it is not.
+ */
+export async function outboxSendKey(row: { id: string; attempts: number; lastError: string | null }): Promise<string> {
+  return keyOfNoAnswer(row.lastError) ?? (await mailSendKey(`${row.id}#${row.attempts}`));
+}
+
+/** Written on a mail that went out although a file of it could not be read. */
+export const SENT_WITHOUT_FILE = "Sent without its file: ";
+/** Written in front of the error once a person has dealt with a mail that failed. */
+export const HANDLED_BY = "Dealt with by ";
 
 // Parse the stored attachments_json back into either shape: a Storage
 // reference (R14) or the legacy inline base64. Bad/legacy values (NULL,
@@ -533,6 +555,16 @@ export function parseStoredAttachments(
     return list.length > 0 ? list : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/** Names of files that were too big to go with the mail. */
+export function droppedFiles(raw: string | null): string[] {
+  try {
+    const list = JSON.parse(raw ?? "[]") as { filename?: unknown; dropped?: unknown }[];
+    return Array.isArray(list) ? list.filter((a) => a?.dropped === true).map((a) => String(a.filename)) : [];
+  } catch {
+    return [];
   }
 }
 
@@ -618,7 +650,8 @@ export async function processOutbox(
               subject,
               status,
               attempts,
-              last_attempt_at AS "lastAttemptAt"
+              last_attempt_at AS "lastAttemptAt",
+              last_error      AS "lastError"
          FROM outbox_emails
         WHERE status IN ('PENDING','RETRYING')
            OR (status = 'SENDING' AND last_attempt_at < ?)
@@ -669,6 +702,8 @@ export async function processOutbox(
 
     const newAttempts = row.attempts + 1;
     const nowIso = new Date().toISOString();
+    const sendKey = await outboxSendKey(row);
+    const missingFiles: string[] = [];
 
     // Per-row isolation: a single poison row (oversize body, malformed
     // attachment, a transient DB/provider blip) must NEVER throw out of the
@@ -705,6 +740,8 @@ export async function processOutbox(
             }
           : {}),
         subject: row.subject,
+        sendKey,
+        sendKeyUsed: row.status === "SENDING" || keyOfNoAnswer(row.lastError) !== null,
         html: full?.bodyHtml ?? "",
         text: full?.bodyText ?? undefined,
         // Stored attachments ride along to the provider (Resend `attachments`
@@ -713,6 +750,7 @@ export async function processOutbox(
         attachments: await resolveStoredAttachments(
           env,
           full?.attachmentsJson ?? null,
+          missingFiles,
         ),
       });
 
@@ -720,10 +758,10 @@ export async function processOutbox(
         await db
           .prepare(
             `UPDATE outbox_emails
-                SET status = 'SENT', attempts = ?, last_attempt_at = ?, sent_at = ?, last_error = NULL
+                SET status = 'SENT', attempts = ?, last_attempt_at = ?, sent_at = ?, last_error = ?
               WHERE id = ?`,
           )
-          .bind(newAttempts, nowIso, nowIso, row.id)
+          .bind(newAttempts, nowIso, nowIso, missingFiles.length ? `${SENT_WITHOUT_FILE}${missingFiles.join(", ")}`.slice(0, 500) : null, row.id)
           .run();
         result.sent++;
         // The thread entry learns the provider id, so Delivered / Bounced can
@@ -767,7 +805,8 @@ export async function processOutbox(
     } catch (rowErr) {
       // The poison-row guard. Record the real reason on the row (visible in the
       // Mail Center "Auto-sent" view) and keep draining the rest of the batch.
-      const msg = rowErr instanceof Error ? rowErr.message : String(rowErr);
+      // It may have gone out before this failed: the next try keeps the key.
+      const msg = `${(rowErr instanceof Error ? rowErr.message : String(rowErr)).slice(0, 400)} (key ${sendKey})`;
       console.error("[email-outbox] row", row.id, "failed:", msg);
       try {
         const terminal = newAttempts >= MAX_ATTEMPTS;

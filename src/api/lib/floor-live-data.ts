@@ -6,7 +6,7 @@
 //                   floor_live_snapshots and never overwritten, so a later
 //                   edit to punches or job cards does not move that day.
 //                   Written nightly by POST /api/internal/floor-live-snapshot
-//                   (.github/workflows/floor-live-snapshot.yml).
+//                   (agent-heartbeat-worker, then floor-live-snapshot.yml).
 // ---------------------------------------------------------------------------
 import { isTestWorker } from "../../lib/employment";
 import { buildPerfDays, dayKey } from "./workforce-perf";
@@ -161,6 +161,15 @@ export async function readFloorLiveSnapshots(db: D1Database, orgId: string, from
     }
   }
   return out;
+}
+
+/**
+ * The days the nightly save looks at: yesterday first, then back to 7 days
+ * ago, so a missed night is filled by the next one.
+ */
+export function floorLiveDaysToSave(today: string): string[] {
+  const midnight = Date.parse(today + "T00:00:00Z");
+  return Array.from({ length: 7 }, (_, i) => new Date(midnight - (i + 1) * 86400_000).toISOString().slice(0, 10));
 }
 
 /**

@@ -53,6 +53,7 @@ import { halfSavedCards } from "../lib/half-saved-cards";
 import { givenUpRecords } from "../lib/audit-replay";
 import { readScanTimes } from "../lib/scan-times-read";
 import { dayWaits, type DayWaits, type SlowTimes } from "../../lib/slow-times";
+import { recentTrouble, type RecentTrouble } from "../../lib/recent-trouble";
 
 const app = new Hono<Env>();
 
@@ -1957,7 +1958,14 @@ app.get("/slow-times", async (c) => {
 
 // GET /banner-waits — the waits the banner is judged by: the same day for the page and for the alert email
 // (measureSlowTimes: today, and until 8 in the morning still the day before). `data: null` = not read.
-app.get("/banner-waits", async (c) => c.json({ success: true, data: await measureBannerWaits(c.env, c.var.DB) }));
+// `lately`: the last two hours, which decide about red; null = not read.
+app.get("/banner-waits", async (c) => {
+  const [data, lately] = await Promise.all([
+    measureBannerWaits(c.env, c.var.DB),
+    withAe(c, recentFigures).then((r) => r?.trouble ?? null, () => null),
+  ]);
+  return c.json({ success: true, data, lately });
+});
 
 // GET /scan-times?day=YYYY-MM-DD — how long each step of a scan took on the phones. No `day` = today in Malaysia.
 // `data: null` = the measurements could not be read.
@@ -2543,28 +2551,44 @@ app.get("/key-probes", async (c) => {
 // reads this. `live: false` when Analytics Engine is not wired or a query
 // failed: the page shows MOCK numbers then, and nobody is emailed about them.
 // ---------------------------------------------------------------------------
+const aeTime = (v: unknown) => `${String(v ?? "").replace(" ", "T")}.000Z`;
+
 /** Is the trouble of the last day still going on? null when it could not be read. */
-async function recentFigures(accountId: string, token: string): Promise<RecentFigures | null> {
-  const [{ resp: lately }, errors] = await Promise.all([
-    runPeopleSql(accountId, token, (people) => `SELECT double1 AS ms, blob2 AS path FROM hookka_erp_metrics WHERE blob1 = 'req' AND timestamp > NOW() - INTERVAL '${OVER_AFTER_HOURS}' HOUR${people}`),
+async function recentFigures(accountId: string, token: string): Promise<(RecentFigures & { trouble: RecentTrouble }) | null> {
+  const [{ resp: lately }, errors, screens] = await Promise.all([
+    runPeopleSql(accountId, token, (people) => `SELECT double1 AS ms, blob2 AS path, blob3 AS status, blob5 AS method, timestamp AS at FROM hookka_erp_metrics WHERE blob1 = 'req' AND timestamp > NOW() - INTERVAL '${OVER_AFTER_HOURS}' HOUR${people}`),
     runAeSql(accountId, token, `
       SELECT toStartOfInterval(timestamp, INTERVAL '1' HOUR) AS hour, MAX(timestamp) AS last_at, SUM(_sample_interval) AS errors
       FROM hookka_erp_metrics
       WHERE blob1 = 'req' AND blob3 LIKE '5%' AND timestamp > NOW() - INTERVAL '1' DAY
       GROUP BY hour`),
+    runAeSql(accountId, token, `
+      SELECT blob5 AS who, SUM(_sample_interval) AS errors
+      FROM hookka_erp_metrics
+      WHERE blob1 = 'fe_error' AND timestamp > NOW() - INTERVAL '${OVER_AFTER_HOURS}' HOUR
+      GROUP BY who`).catch(() => null),
   ]);
   // What people waited for: the five-minute jobs take seconds, nobody waits for
   // them, and at night they are a large part of the few requests there are.
   // Filtered here too, for when AE refused the condition.
-  const ms = (lately.data ?? []).map((r) => r as Record<string, unknown>)
-    .filter((r) => !String(r.path ?? "").startsWith(TIMER_JOBS))
+  const rows = (lately.data ?? []).map((r) => r as Record<string, unknown>)
+    .filter((r) => !String(r.path ?? "").startsWith(TIMER_JOBS));
+  const ms = rows
     .map((r) => Number(r.ms)).filter(Number.isFinite).sort((a, b) => a - b);
   const hours = (errors.data ?? []).map((r) => r as Record<string, unknown>)
-    .map((r) => ({ at: `${String(r.last_at ?? "").replace(" ", "T")}.000Z`, errors: Number(r.errors) || 1 }));
+    .map((r) => ({ at: aeTime(r.last_at), errors: Number(r.errors) || 1 }));
   return {
     requests: ms.length,
     p95: Math.round(ms[Math.min(ms.length - 1, Math.floor(ms.length * 0.95))] ?? 0),
     ...errorFigures(hours, Date.now()),
+    // Without a name each error counts as one person.
+    screenPeople: screens
+      ? (screens.data ?? []).map((r) => r as Record<string, unknown>).reduce((n, r) => n + (r.who ? 1 : Number(r.errors) || 1), 0)
+      : null,
+    trouble: recentTrouble(
+      rows.map((r) => ({ path: String(r.path ?? ""), method: String(r.method ?? ""), status: Number(r.status), at: aeTime(r.at) })),
+      Date.now(),
+    ),
   };
 }
 
@@ -2600,6 +2624,8 @@ export async function measureHealthBanner(env: unknown, db: D1Database, readSlow
       p95: kpis.p95,
       waits,
       cacheHitRatio: kpis.cacheHitRatio,
+      requests: kpis.requestCount,
+      lately: recent?.trouble ?? null,
       fiveXX: statuses.filter((s) => s.status.startsWith("5")).reduce((a, b) => a + b.count, 0),
       feErrCount: feErrors.reduce((a, b) => a + b.n, 0),
       keysRefused: keys.refused,

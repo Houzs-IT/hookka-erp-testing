@@ -13,6 +13,7 @@
 // A scan closed half-way is recovered from GET /api/scan-queue/pending: a finished read is reviewed from
 // its stored result (no new OCR); a read still pending or failed is continued only when the user taps.
 // A scan never confirms: Confirm (BOM / purchasing / production cascade) stays on the order page.
+import { unreadScanWords } from "@/api/lib/scan-reuse";
 import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -419,7 +420,7 @@ export function ScanSoSheet({ open, onClose }: { open: boolean; onClose: () => v
                             : `${v.pos.length} purchase order${v.pos.length === 1 ? "" : "s"} ready to review. This is already read, so no new scan is needed.`
                           : v.state === "reading"
                             ? "Still being read."
-                            : `Could not be read${v.error ? ` (${v.error.slice(0, 80)})` : ""}.`}
+                            : unreadScanWords(v.error)}
                       </div>
                       {v.state === "ready" ? (
                         <button type="button" onClick={() => void resumeReady(v)} style={{ ...primary, height: 38, padding: "0 16px", marginTop: 8 }}>{finishOnly ? "Finish saving" : "Review"}</button>

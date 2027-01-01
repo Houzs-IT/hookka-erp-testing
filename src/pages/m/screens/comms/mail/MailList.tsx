@@ -31,6 +31,7 @@ import {
   createDeptMailbox, deleteDraft, deleteLabel, fetchThreadsPage, patchManyAddLabel, patchManyStatus, patchManyTrashed, patchManyUnread, patchThreadStarred,
   patchThreadStatus, patchThreadTrashed, patchThreadUnread, postTestInject, refreshThreads, useDrafts, useMailCtx, usePrefs, createLabel, type MailCtx,
 } from "./mail-api";
+import { autoSentNote } from "@/lib/mail-words";
 import { setList, useListState } from "./mail-store";
 import { ActionSheet, FOLDER_ICON, FoldersSheet, LabelPickSheet, LabelsSheet, SeeSheet, ViewSheet, type FolderTileInfo } from "./MailSheets";
 import { Avatar, MiniPill, RoundBtn, useMailNav } from "./mail-ui";
@@ -276,7 +277,7 @@ export function MailList({ selectedId = "" }: { selectedId?: string }) {
           <div className="c-scroll" style={{ display: "flex", gap: 8, overflowX: "auto", padding: "12px 18px 4px" }}>
             {OUTBOX_FILTERS.map((f) => {
               const on = st.outboxFilter === f.key;
-              const n = !counts ? "" : f.key === "" ? counts.sent + counts.failed + counts.pending : f.key === "SENT" ? counts.sent : f.key === "FAILED" ? counts.failed : counts.pending;
+              const n = !counts ? "" : f.key === "" ? counts.sent + counts.failed + counts.pending : f.key === "OPEN" ? counts.open ?? "" : f.key === "SENT" ? counts.sent : f.key === "FAILED" ? counts.failed : counts.pending;
               const dot = f.key === "SENT" ? "var(--c-green)" : f.key === "FAILED" ? "var(--c-red)" : f.key === "PENDING" ? "var(--c-grey)" : "";
               return (
                 <button key={f.key || "all"} type="button" aria-pressed={on} onClick={() => setList({ outboxFilter: f.key })}
@@ -314,7 +315,7 @@ export function MailList({ selectedId = "" }: { selectedId?: string }) {
               <div style={{ display: "grid", gap: 8, paddingTop: 12 }}>
                 <CountLine label={`${autoRows.length} AUTO-SENT`} style={{ padding: "0 4px" }} />
                 {autoRows.map((a) => <OutboxRow key={a.id} a={a} on={params.get("outbox") === a.id} onOpen={() => nav.openOutbox(a.id)} />)}
-                <InfoNote icon={Info} style={{ padding: "4px 4px 0" }}>Emails the ERP sends by itself. Read-only.</InfoNote>
+                <InfoNote icon={Info} style={{ padding: "4px 4px 0" }}>Emails the ERP sends by itself.</InfoNote>
               </div>
             )
           ) : loading ? (
@@ -611,6 +612,7 @@ function DraftsView({ ctx, onOpen, onDiscard }: { ctx: MailCtx; onOpen: (id: str
 function OutboxRow({ a, on, onOpen }: { a: OutboxItem; on: boolean; onOpen: () => void }) {
   const [fg, bg] = outboxTone(a.status);
   const w = outboxWhen(a);
+  const note = autoSentNote(a);
   return (
     <button type="button" onClick={onOpen} aria-current={on || undefined} className="c-press"
       style={{ ...BTN, position: "relative", overflow: "hidden", width: "100%", textAlign: "left", background: C.card, color: C.ink, borderRadius: 16, padding: "11px 12px 10px 15px", boxShadow: on ? "0 0 0 2px var(--c-gold), var(--c-sh-card)" : "var(--c-sh-card)", display: "block" }}>
@@ -624,7 +626,7 @@ function OutboxRow({ a, on, onOpen }: { a: OutboxItem; on: boolean; onOpen: () =
         <span>{w.label} {fullWhen(w.at)}</span>
         {a.attachmentNames.length ? <span>· {a.attachmentNames.length} {a.attachmentNames.length === 1 ? "attachment" : "attachments"}</span> : null}
       </span>
-      {(a.status || "").toUpperCase() === "FAILED" && a.lastError ? <span style={{ display: "block", marginTop: 6, padding: "6px 8px", borderRadius: 8, background: C.redBg, color: C.red, fontSize: 11.5, lineHeight: 1.4, wordBreak: "break-word" }}>{a.lastError}</span> : null}
+      {note ? <span style={{ display: "block", marginTop: 6, padding: "6px 8px", borderRadius: 8, background: note.open ? C.redBg : C.track, color: note.open ? C.red : C.muted, fontSize: 11.5, lineHeight: 1.4, wordBreak: "break-word" }}>{note.text}</span> : null}
     </button>
   );
 }
