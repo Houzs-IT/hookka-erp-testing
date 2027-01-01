@@ -1,7 +1,9 @@
 # Floor Live daily snapshot (owner 2026-11-10: "每天存一份").
 #
-# 00:05 Malaysia time (16:05 UTC) every day: save YESTERDAY's Floor Live into
-# floor_live_snapshots, once — an existing day is never overwritten, so a later
+# The timer worker (agent-heartbeat-worker, 02:15 Malaysia time) starts this save
+# every night; this schedule is the second chance, because GitHub starts it hours
+# late. Both save yesterday's Floor Live, and any of the 6 days before it that was
+# missed, into floor_live_snapshots, once — an existing day is never overwritten, so a later
 # edit to punches or job cards does not move a closed day. Month / Quarter /
 # Year on the Floor Live tab are summed from these snapshots.
 #
@@ -12,11 +14,11 @@ name: Floor Live snapshot (daily)
 
 on:
   schedule:
-    - cron: '5 16 * * *'
+    - cron: '35 18 * * *'   # 02:35 MYT, after the automatic clock-outs
   workflow_dispatch:
     inputs:
       from:
-        description: 'Back-fill from (YYYY-MM-DD) — leave empty for yesterday'
+        description: 'Back-fill from (YYYY-MM-DD) — leave empty for the last 7 days'
         required: false
         default: ''
       to:
