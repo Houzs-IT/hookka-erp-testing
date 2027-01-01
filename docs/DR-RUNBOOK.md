@@ -1,5 +1,6 @@
 # Disaster Recovery Runbook
 
+> **Last verified: 2027-01-01** against `.github/workflows/backup.yml` (the dump step and the two off-site steps), `.github/workflows/restore-drill.yml`, `scripts/backup-offsite.sh` and `scripts/restore-drill.sh`: only the sections "Off-site copy" and "Monthly restore drill", the 2027-01-01 notes, and items 1, 4 and 6 of "What MUST happen". Nothing else re-checked. **Prod state UNMEASURED:** no off-site copy has been stored and no drill has run yet; both wait for the secrets listed there.
 > **Last verified: 2026-12-25** against `scripts/check-schema-applied.mjs`: only restore step 4. Nothing else re-checked.
 > **Last verified: 2026-10-16** (branch `fix/po-list-cache-main`, to `main`): only the `src/api/worker.ts` / `production-orders.ts` line refs, shifted by the list ETag change and re-read at their new lines. Nothing else re-checked.
 > **Last verified: 2026-08-14** (branch `docs/docs-vs-code-audit`) — corrected against the
@@ -22,6 +23,12 @@
 > absence is the safe state, not an oversight to close.** Recorded here because it
 > was written down nowhere: it looked exactly like a missed step, which is how a
 > deliberate constraint gets "fixed" by the next reader.
+
+> **Added 2027-01-01 — the off-vendor copy now has a safe destination.** `backup.yml`
+> encrypts the dump on the runner to the owner's public key and stores it in a private
+> Cloudflare R2 bucket, read back and compared; it is never an artifact. See
+> "Off-site copy" and "Monthly restore drill" below. Where older paragraphs of this
+> file say there is no off-vendor copy, that is true only until the secrets are set.
 
 **Status:** Phase C #7 quick-win scaffold landed 2026-04-25; rewritten to
 target Supabase Storage (was Cloudflare R2) on 2026-04-29 by the
@@ -193,6 +200,96 @@ described as the "always-on safety net" has never been provisioned
 
 ---
 
+## Off-site copy (encrypted, Cloudflare R2) — added 2027-01-01
+
+The last two steps of `backup.yml` keep a second copy of each night's dump
+outside the project it protects. The in-project copy above is unchanged: same
+bucket path, same 90 days. Shortening or dropping it is the owner's decision
+and nothing here does it.
+
+* **Where:** a private R2 bucket that holds backups only (shared with the
+  other systems, each under its own prefix), at
+  `hookka-erp/<YYYY-MM-DD>/hookka-erp-<stamp>.tgz.enc` and `.key.enc`.
+* **What is in it:** the same `.dump`, plus `manifest.tsv` (the row count of
+  every `public` table, read in the same snapshot as the dump) and
+  `extensions.txt`.
+* **Locked:** `scripts/backup-offsite.sh` packs the three files, encrypts them
+  with a one-time AES-256 key and wraps that key with `BACKUP_PUBKEY`
+  (RSA-OAEP, SHA-256). Only the private key opens a copy. The bucket's
+  credentials read ciphertext.
+* **Proved each night:** both files are downloaded again and compared byte for
+  byte. A copy that does not read back the same fails the run.
+* **Not set up = a red night:** on the schedule, a missing setting fails the
+  run with one line, after the in-project copy and its prune are done.
+* **Retention:** a lifecycle rule on the bucket (delete after 30 days). The
+  workflow deletes nothing there.
+
+Repo secrets, the same names in every system that uses the bucket:
+
+| Secret | Value |
+| --- | --- |
+| `BACKUP_R2_ACCOUNT_ID` | Cloudflare account id of the bucket |
+| `BACKUP_R2_ACCESS_KEY_ID` | R2 API token, Object Read & Write, that bucket only |
+| `BACKUP_R2_SECRET_ACCESS_KEY` | its secret |
+| `BACKUP_R2_BUCKET` | the bucket's name |
+| `BACKUP_PUBKEY` | base64 (one line) of the RSA public key PEM |
+
+Key pair, once, on the owner's machine (the private file never goes to chat,
+email or a commit):
+
+```bash
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out backup-private.pem
+openssl pkey -in backup-private.pem -pubout | base64 | tr -d '\n'   # -> BACKUP_PUBKEY
+```
+
+Open a copy by hand:
+
+```bash
+N=hookka-erp-<stamp>
+openssl pkeyutl -decrypt -inkey backup-private.pem -pkeyopt rsa_padding_mode:oaep \
+  -pkeyopt rsa_oaep_md:sha256 -in "$N.key.enc" -out data.key
+openssl enc -d -aes-256-cbc -pbkdf2 -pass file:data.key -in "$N.tgz.enc" | tar xz
+rm data.key      # offsite/ now holds the .dump, manifest.tsv, extensions.txt
+```
+
+---
+
+## Monthly restore drill — added 2027-01-01
+
+`.github/workflows/restore-drill.yml` runs on the 1st of each month and by
+hand. It fetches the newest off-site copy, unlocks it, restores it into a
+scratch Postgres 17 service container and runs **the restore script**,
+`scripts/restore-drill.sh`, which:
+
+1. refuses a target that is not on the same machine, is not empty, or is a
+   different Postgres major version than the dump came from;
+2. creates the roles and extensions the dump expects, then `pg_restore`s the
+   schemas the manifest names (`public`);
+3. compares every table's row count with `manifest.tsv` and fails on any
+   table that differs or is missing.
+
+The run also fails when the bucket is empty, when the newest copy is more than
+3 days old, or when a setting is missing. The log shows table names and how
+many differ, never a row or a count.
+
+One more repo secret, read by that workflow only: `BACKUP_PRIVKEY`, the base64
+(one line) of `backup-private.pem`. That puts the private key in GitHub, where
+whoever can change a workflow on `main` could read it; it is the price of a
+drill nobody has to remember. Without it the nightly copy still works and only
+the drill fails.
+
+The same script on a Mac, after "Open a copy by hand":
+
+```bash
+DRILL_DATABASE_URL=postgresql://postgres@localhost:5432/drill scripts/restore-drill.sh offsite
+```
+
+What the drill does NOT prove: that the app runs on the restored database
+(the checklist further down), the ledger hash chain, and a restore into a new
+hosted project. It proves the copy opens and every table comes back whole.
+
+---
+
 ## Recovery procedure
 
 ### When to invoke
@@ -315,10 +412,11 @@ support.
 
 ## What MUST happen but isn't done yet
 
-1. **First quarterly drill.** This runbook is theory. The Phase C
-   roadmap is explicit: "Verified by *running the drill*, not just by
-   reading the runbook." Schedule the first drill within 30 days of
-   this scaffold landing.
+1. **First drill.** The automated half exists since 2027-01-01 ("Monthly
+   restore drill"): it proves the newest off-site copy opens and every table
+   comes back with its row count. It has NOT run yet (it waits for the
+   secrets). The manual half, bringing the app up on a restored project
+   and timing it (the checklist below), is still to do.
 
 2. **Hourly cron in production.** Daily cron is the quick-win RPO
    floor. Production target is ≤ 1h. Switch the Workers cron schedule
@@ -327,10 +425,10 @@ support.
 3. **WAL shipping.** True RPO ≤ 1h needs continuous WAL ship to off-
    account storage. Tracked as Phase C #7 finish.
 
-4. **Backup integrity check.** Tracked as Phase C #7 finish: a nightly
-   job that runs `pg_restore --list` against the latest dump and
-   confirms a non-zero row count on a sentinel table (`sales_orders`).
-   Failure → P1 alert.
+4. **Backup integrity check.** Done 2027-01-01, monthly rather than nightly:
+   `restore-drill.yml` restores the newest off-site copy and compares every
+   table's row count with the manifest. Each night the off-site copy is read
+   back and compared byte for byte.
 
 5. **Restore-from-JSON tooling.** Currently the JSON-Lines fallback is
    a backup format, not a restore format. Write
@@ -338,12 +436,10 @@ support.
    primary `.dump.gz` is unavailable. (Moot until item 7 lands — the
    JSON path is not running at all.)
 
-6. **An actual off-vendor copy.** Verified absent 2026-08-13: no
-   `upload-artifact` step in `backup.yml`, so today 100% of backups live
-   in the same Supabase account as the primary database. Cheapest fix is
-   one `actions/upload-artifact@v4` step in `backup.yml` (90-day
-   retention is the GitHub default cap) — that is what the rest of this
-   runbook already assumes exists.
+6. **An actual off-vendor copy.** Built 2027-01-01 ("Off-site copy"), NOT
+   the `upload-artifact` step this item used to suggest (the repository is
+   public). It stores nothing until the five `BACKUP_` secrets and the bucket
+   exist; until then every scheduled run of `backup.yml` ends red.
 
 7. **Provision the Workers cron, or delete `daily-backup.ts`.** The
    scheduled handler has never fired. Either give it a sibling Worker

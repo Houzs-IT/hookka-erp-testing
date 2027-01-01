@@ -36,8 +36,13 @@ import { saveEnded, saveStarted } from "./saves-in-flight";
 import { uploadInvalidationPrefixes } from "./upload-cache-invalidation";
 import { API_TIMEOUT_MS, apiTimeoutMs } from "./api-timeout";
 import { askRead, askSave } from "./unanswered-read";
+import { askThrough, isRefusal, readAfterOpening, saveWasRefused } from "../components/system-upgrade/state";
 
 const originalFetch = window.fetch.bind(window);
+askThrough(originalFetch);
+
+/** Sent by the app on its own: nobody pressed anything. */
+const BACKGROUND = /^\/api\/(fe-rum|presence)\b/;
 
 const CSRF_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -157,6 +162,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const isSave = isApiRequest(url) && CSRF_METHODS.has(methodOf(input, init));
   if (isSave) saveStarted();
   let response: Response;
+  let waited = false;
   try {
     const ask = () => originalFetch(input as RequestInfo, nextInit);
     response =
@@ -165,6 +171,16 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         : isSave && !(input instanceof Request) && !(init?.body instanceof ReadableStream)
           ? await askSave(ask)
           : await ask();
+    // Under maintenance (docs/MAINTENANCE-SWITCH.md): the cover says it, so this is no error of the page.
+    if (isApiRequest(url) && isRefusal(response)) {
+      if (isSave) {
+        saveWasRefused(BACKGROUND.test(pathOf(url)));
+      } else {
+        if (timeoutId) clearTimeout(timeoutId);
+        response = await readAfterOpening(ask, nextInit?.signal ?? null);
+      }
+      waited = true;
+    }
   } catch (err) {
     if (timeoutId) clearTimeout(timeoutId);
     // A page that stopped its own request (left, or asked again) has not lost anything.
@@ -185,11 +201,11 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (isApiRequest(url) && err instanceof TypeError && isNoAnswer(err.message)) throw new TypeError(noAnswerWords(methodOf(input, init), false), { cause: err });
     throw err;
   } finally {
-    if (isSave) saveEnded(/^\/api\/(fe-rum|presence)\b/.test(pathOf(url)));
+    if (isSave) saveEnded(BACKGROUND.test(pathOf(url)));
   }
   if (timeoutId) clearTimeout(timeoutId);
   readEnded(aborted ? 0 : response.status);
-  if (isApiRequest(url)) {
+  if (isApiRequest(url) && !waited) {
     reportApiCall({
       endpoint: pathOf(url),
       method: methodOf(input, init),

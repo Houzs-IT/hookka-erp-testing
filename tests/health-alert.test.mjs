@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import {
+  alertPlaces,
   stepHealthAlert,
   parseRecipientList,
   runHealthAlertCheck,
@@ -165,6 +166,22 @@ test("the alert holds the whole problem, for people who cannot open IT Support",
   assert.equal(reads, 1);
   assert.equal(sent.length, 2);
   assert.match(sent[0].text, /14 server errors/);
+});
+
+test("a red for slowness names the slow addresses, without ids and without the timer jobs", () => {
+  const slow = [{ route: "/api/sales-orders/SO-0001", p95: 4200 }, { route: "/api/sales-orders/SO-0002", p95: 3000 }, { route: "/api/internal/warm-lists", p95: 90000 }, { route: "/api/mrp", p95: 300 }];
+  assert.deepEqual(alertPlaces(null, slow), [{ where: "/api/sales-orders/:id", what: "slow, 1 in 20 takes 4.2 seconds or longer" }]);
+  const many = Array.from({ length: 18 }, (_, i) => ({ what: `${i} server errors` }));
+  assert.equal(alertPlaces(many, slow).length, 10);
+  assert.deepEqual(alertPlaces(null, null), []);
+});
+
+test("places that never answer do not hold the alert back", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const db = fakeDb({ [HEALTH_ALERT_RECIPIENTS_KEY]: "boss@example.com" });
+  const done = run(db, [RED, RED], () => { queueMicrotask(() => t.mock.timers.tick(8_000)); return new Promise(() => {}); });
+  const { sent } = await done;
+  assert.equal(sent.length, 1);
 });
 
 test("email escapes the detail and links the page", () => {

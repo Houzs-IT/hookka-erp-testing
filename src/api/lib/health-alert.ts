@@ -25,6 +25,8 @@
 // whichever isolate measured it.
 // ---------------------------------------------------------------------------
 import { tooManyWaits, type DayWaits } from "../../lib/slow-times";
+import { within } from "./health-details";
+import { maskRoute, TIMER_JOBS } from "./health-hub";
 
 export const HEALTH_ALERT_RECIPIENTS_KEY = "health_alert_recipients";
 export const HEALTH_ALERT_FALLBACK_RECIPIENTS_KEY = "daily_report_recipients";
@@ -89,6 +91,22 @@ export function mytStamp(iso: string): string {
 /** One place where it goes wrong, already without personal data (error-places.ts). */
 export type AlertPlace = { what: string; where?: string | null; error?: string | null };
 const MAX_PLACES = 10;
+const MAX_SLOW = 4;
+/** The mails wait for this check, so the places get no more time than this. */
+const PLACES_MS = 8_000;
+// From here on the verdict names the speed as a problem (health-status.ts).
+const SLOW_MS = 1500;
+
+/** The errors, and the slowest addresses people wait for: a red for slowness has no error to show. */
+export function alertPlaces(errors: AlertPlace[] | null, addresses: { route: string; p95: number }[] | null): AlertPlace[] {
+  const slow = new Map<string, number>();
+  for (const a of [...(addresses ?? [])].sort((x, y) => y.p95 - x.p95)) {
+    const where = maskRoute(a.route);
+    if (a.p95 >= SLOW_MS && !a.route.startsWith(TIMER_JOBS) && !slow.has(where)) slow.set(where, a.p95);
+  }
+  const slowest = [...slow].slice(0, MAX_SLOW).map(([where, p95]) => ({ where, what: `slow, 1 in 20 takes ${(p95 / 1000).toFixed(1)} seconds or longer` }));
+  return [...(errors ?? []).slice(0, MAX_PLACES - slowest.length), ...slowest];
+}
 
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -187,7 +205,7 @@ export async function runHealthAlertCheck(deps: HealthAlertDeps): Promise<{
         recipients = parseRecipientList(await kvGet(deps.db, HEALTH_ALERT_FALLBACK_RECIPIENTS_KEY));
       }
       // An alert without the places is better than none.
-      const places = send === "alert" && recipients.length && deps.readPlaces ? await deps.readPlaces().catch(() => null) : null;
+      const places = send === "alert" && recipients.length && deps.readPlaces ? await within(deps.readPlaces(), PLACES_MS).catch(() => null) : null;
       const mail = healthAlertEmail(send, send === "alert" ? next : (prev as HealthAlertState), nowIso, deps.pageUrl, places ?? []);
       for (const to of recipients) await deps.send(to, mail);
     }

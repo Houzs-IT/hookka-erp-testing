@@ -109,8 +109,8 @@ test("fetchFreshMinimalPO reads DIRECTLY from the DB — no KV, no snapshot", ()
   );
   assert.match(
     helper,
-    /fetchPiecesDoneByJc\(/,
-    "fetchFreshMinimalPO must populate piecesDone via fetchPiecesDoneByJc, like the list.",
+    /fetchPiecesDoneByOrders\(/,
+    "fetchFreshMinimalPO must populate piecesDone via fetchPiecesDoneByOrders, like the list: of this order, not of the whole factory.",
   );
 });
 

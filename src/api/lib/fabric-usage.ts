@@ -313,6 +313,21 @@ export async function fetchSofaSiblingsByGroupKey(
   return { byGroupKey, baseModelByProductCode };
 }
 
+/** The siblings and BOMs the metres of these few orders are made from: of their sofa sets
+ *  and products only, with the figures the whole tables would give. */
+export async function fetchFabricOfOrders(
+  db: D1Database,
+  orgId: string,
+  orders: { itemCategory: string | null; companySOId: string | null; companyCOId: string | null; productCode: string | null }[],
+): Promise<{ siblings: SofaSiblingsIndex; boms: Map<string, unknown> }> {
+  const sofas = orders.filter((o) => o.itemCategory === "SOFA");
+  const siblings = await fetchSofaSiblingsByGroupKey(
+    db, orgId, [...new Set(sofas.map((o) => o.companySOId || o.companyCOId || "").filter(Boolean))],
+  );
+  const products = [...orders, ...[...siblings.byGroupKey.values()].flat()].map((o) => o.productCode ?? "").filter(Boolean);
+  return { siblings, boms: await fetchBomWipComponentsByCode(db, [...new Set(products)]) };
+}
+
 // ---------------------------------------------------------------------------
 // Compute predicted fabric meters for one FAB_CUT JC.
 //
