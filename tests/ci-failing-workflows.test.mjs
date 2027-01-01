@@ -54,3 +54,31 @@ test("a manual re-run actually deploys", () => {
     /if: github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'/,
   );
 });
+
+test("a key GitHub refuses does not blind the page: the public repository is asked without it", async () => {
+  const { register } = await import("node:module");
+  const { pathToFileURL } = await import("node:url");
+  register("./tests/_alias-loader.mjs", pathToFileURL("./"));
+  const { readGithubRuns } = await import("../src/api/routes/admin-health.ts");
+  const real = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url, { headers }) => {
+    asked.push([String(url), "Authorization" in headers]);
+    if (headers.Authorization) return new Response("{}", { status: 401 });
+    return Response.json({ workflow_runs: [{ id: 1, name: "Backup", status: "completed", conclusion: "success", created_at: "2027-01-01T00:00:00Z" }] });
+  };
+  try {
+    const got = await readGithubRuns({ GITHUB_TOKEN: "not-a-real-key" });
+    assert.equal(got.error, undefined);
+    assert.equal(got.runs[0].name, "Backup");
+    assert.deepEqual(got.failing, []);
+    assert.ok(asked.every(([url]) => url.includes("/Houzs-IT/hookka-erp-testing/") && url.includes("branch=main")));
+    assert.deepEqual(asked.map(([, key]) => key), [true, false, true, false]);
+
+    globalThis.fetch = async (url) => (String(url).includes("status=failure") ? new Response("{}", { status: 403 }) : Response.json({ workflow_runs: [] }));
+    const half = await readGithubRuns({ GITHUB_TOKEN: "not-a-real-key" });
+    assert.ok(half.error, "a list of failures that was not read must not look like no failures");
+  } finally {
+    globalThis.fetch = real;
+  }
+});

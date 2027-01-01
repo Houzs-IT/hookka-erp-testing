@@ -1050,10 +1050,21 @@ type GithubRunOut = {
   at: string;
 };
 type GithubData = { configured: boolean; repo: string; error?: string; runs: GithubRunOut[]; failing?: FailingWorkflow[] };
+// The repository is public, so a key GitHub refuses (expired, or made for another owner) does not have to blind the page.
+async function askGithub(url: string, token: string): Promise<Response> {
+  const ask = (key: Record<string, string>) =>
+    fetch(url, {
+      headers: { ...key, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "hookka-erp-health" },
+      signal: AbortSignal.timeout(2500),
+    });
+  const res = await ask({ Authorization: `Bearer ${token}` });
+  return [401, 403, 404].includes(res.status) ? ask({}) : res;
+}
+
 /** Shared by /github-runs and the details for the IT Hub (health-details.ts). Never throws. */
 export async function readGithubRuns(envIn: unknown): Promise<GithubData> {
   const env = envIn as { GITHUB_TOKEN?: string; GITHUB_REPO?: string };
-  const repo = (env.GITHUB_REPO || "weisiang329-eng/hookka-erp-testing").trim();
+  const repo = (env.GITHUB_REPO || "Houzs-IT/hookka-erp-testing").trim();
   if (!env.GITHUB_TOKEN) {
     return { configured: false, repo, runs: [] };
   }
@@ -1071,16 +1082,7 @@ export async function readGithubRuns(envIn: unknown): Promise<GithubData> {
     }
   }
   try {
-    const url = `https://api.github.com/repos/${repo}/actions/runs?per_page=20`;
-    const res = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "hookka-erp-health",
-      },
-      signal: AbortSignal.timeout(2500),
-    });
+    const res = await askGithub(`https://api.github.com/repos/${repo}/actions/runs?per_page=20&branch=main`, env.GITHUB_TOKEN);
     if (!res.ok) {
       return { configured: true, repo, error: `GitHub API ${res.status}`, runs: [] };
     }
@@ -1115,18 +1117,11 @@ export async function readGithubRuns(envIn: unknown): Promise<GithubData> {
     // failure per workflow, with a consecutive count so "failing for weeks"
     // reads differently from "failed once this morning".
     let failing: FailingWorkflow[] = [];
+    let failuresRead = false;
     try {
-      const fRes = await fetch(
-        `https://api.github.com/repos/${repo}/actions/runs?status=failure&per_page=50`,
-        {
-          headers: {
-            Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-            Accept: "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "hookka-erp-health",
-          },
-          signal: AbortSignal.timeout(2500),
-        },
+      const fRes = await askGithub(
+        `https://api.github.com/repos/${repo}/actions/runs?status=failure&per_page=50&branch=main`,
+        env.GITHUB_TOKEN,
       );
       if (fRes.ok) {
         const fBody = (await fRes.json()) as {
@@ -1163,10 +1158,14 @@ export async function readGithubRuns(envIn: unknown): Promise<GithubData> {
         failing = [...byName.values()]
           .filter((w) => (latestByName.get(w.name) ?? "failure") === "failure")
           .sort((a, b) => b.consecutive - a.consecutive);
+        failuresRead = true;
       }
     } catch {
       // Best-effort — the main run list must still render if this call fails.
     }
+
+    // Not read is not the same as nothing failed.
+    if (!failuresRead) return { configured: true, repo, error: "GitHub did not say which jobs failed", runs };
 
     const payload = { success: true, data: { configured: true, repo, runs, failing } };
     if (ghCache) {
