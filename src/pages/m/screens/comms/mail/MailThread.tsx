@@ -404,7 +404,7 @@ function MessageCard({ m, onImage }: { m: MailMessage; onImage: (a: NonNullable<
         </div>
       ) : null}
       {files.length ? (
-        <div style={{ display: "grid", gap: 6, marginTop: 8 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6, marginTop: 8 }}>
           {files.map((a) => {
             const ok = !!a.url;
             const inner = (
@@ -414,12 +414,12 @@ function MessageCard({ m, onImage }: { m: MailMessage; onImage: (a: NonNullable<
                 </span>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: "block", fontSize: 12.5, fontWeight: 700, color: C.ink, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{a.filename}</span>
-                  <span style={{ display: "block", fontSize: 11, color: ok ? C.muted : C.red, marginTop: 1 }}>{ok ? [a.contentType === "application/pdf" ? "PDF" : isImageType(a.contentType) ? "Image" : "File", humanSize(a.sizeBytes)].filter(Boolean).join(" · ") : a.notSaved ? FILE_NOT_SAVED : "Unavailable right now"}</span>
+                  <span style={{ display: "block", fontSize: 11, color: ok ? C.muted : C.red, marginTop: 1, lineHeight: 1.4 }}>{ok ? [a.contentType === "application/pdf" ? "PDF" : isImageType(a.contentType) ? "Image" : "File", humanSize(a.sizeBytes)].filter(Boolean).join(" · ") : a.notSaved ? FILE_NOT_SAVED : "Unavailable right now"}</span>
                 </span>
                 {ok ? <Download size={15} strokeWidth={2} color="var(--c-gold-mid)" /> : null}
               </>
             );
-            const st = { display: "flex", alignItems: "center", gap: 10, minHeight: 46, padding: "6px 10px", borderRadius: 12, background: "var(--mc-file-bg)", boxShadow: "var(--mc-file-ring)", textDecoration: "none", opacity: ok ? 1 : 0.65 } as const;
+            const st = { display: "flex", alignItems: "center", gap: 10, minHeight: 46, padding: "6px 10px", borderRadius: 12, background: "var(--mc-file-bg)", boxShadow: "var(--mc-file-ring)", textDecoration: "none", opacity: ok || a.notSaved ? 1 : 0.65 } as const;
             return ok ? <a key={a.id} href={a.url!} target="_blank" rel="noopener noreferrer" style={st}>{inner}</a> : <div key={a.id} style={st}>{inner}</div>;
           })}
         </div>

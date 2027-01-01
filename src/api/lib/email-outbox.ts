@@ -521,7 +521,7 @@ export async function outboxSendKey(row: { id: string; attempts: number; lastErr
 /** Written on a mail that went out although a file of it could not be read. */
 export const SENT_WITHOUT_FILE = "Sent without its file: ";
 /** Written in front of the error once a person has dealt with a mail that failed. */
-export const HANDLED_BY = "Handled by ";
+export const HANDLED_BY = "Dealt with by ";
 
 // Parse the stored attachments_json back into either shape: a Storage
 // reference (R14) or the legacy inline base64. Bad/legacy values (NULL,

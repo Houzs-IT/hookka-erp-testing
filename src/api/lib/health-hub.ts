@@ -195,7 +195,7 @@ function emailCheck(e: HubSignals["emails"]): HubCheck {
       ...base,
       value: `${e.failedOpen} not sent`,
       status: "warning",
-      summary: `${e.failedOpen} email(s) never went out. Get the document to the person, then open it in Mail Center, Auto-sent, and press Mark as dealt with. A reply that failed shows in its conversation.`,
+      summary: `${e.failedOpen} email(s) never went out. Get the document to the person, then open it in Mail Center, Auto-sent, To deal with, and press Mark as dealt with. A reply that failed shows in its conversation.`,
     };
   }
   if (e.withoutFile > 0) {
@@ -203,7 +203,7 @@ function emailCheck(e: HubSignals["emails"]): HubCheck {
       ...base,
       value: `${e.withoutFile} without their file`,
       status: "warning",
-      summary: `${e.withoutFile} email(s) went out without their file. Send the file another way, then open it in Mail Center, Auto-sent, and press Mark as dealt with.`,
+      summary: `${e.withoutFile} email(s) went out without their file. Send the file another way, then open it in Mail Center, Auto-sent, To deal with, and press Mark as dealt with.`,
     };
   }
   if (e.waiting > 0 && e.oldestMinutes >= EMAIL_LATE_MIN) {

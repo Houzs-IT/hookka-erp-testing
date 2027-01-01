@@ -1465,6 +1465,8 @@ const outboxOpen = (r: { status: string | null; lastError: string | null }): boo
   ((r.status ?? "").toUpperCase() === "FAILED" && !(r.lastError ?? "").startsWith(HANDLED_BY)) ||
   (r.lastError ?? "").startsWith(SENT_WITHOUT_FILE);
 
+const OUTBOX_OPEN = `((status = 'FAILED' AND COALESCE(last_error, '') NOT LIKE '${HANDLED_BY}%') OR COALESCE(last_error, '') LIKE '${SENT_WITHOUT_FILE}%')`;
+
 const OUTBOX_STATUSES = ["PENDING", "RETRYING", "SENDING", "SENT", "FAILED"];
 // A Mail Center reply / compose queued for retry (lib/mail-send.ts) is an
 // outbox row too; its payload_json starts with this kind (envelopePayload).
@@ -1501,7 +1503,7 @@ app.get("/outbox", async (c) => {
   if (denied) return denied;
   const orgId = getOrgId(c);
   const scope = await getMailScope(c, orgId);
-  const empty = { rows: [], counts: { sent: 0, failed: 0, pending: 0 }, hasMore: false };
+  const empty = { rows: [], counts: { sent: 0, failed: 0, pending: 0, open: 0 }, hasMore: false };
   c.header("Cache-Control", "no-store");
   const mine = outboxReader(scope);
 
@@ -1521,6 +1523,8 @@ app.get("/outbox", async (c) => {
     if (status && OUTBOX_STATUSES.includes(status)) {
       where.push("status = ?");
       binds.push(status);
+    } else if (status === "OPEN") {
+      where.push(OUTBOX_OPEN);
     }
     if (q) {
       where.push("(LOWER(to_address) LIKE ? OR LOWER(subject) LIKE ?)");
@@ -1568,15 +1572,16 @@ app.get("/outbox", async (c) => {
 
     // Status roll-up over every row the reader may see (not just this page) so the header
     // can show sent / failed / pending totals and surface any failures.
-    const counts = { sent: 0, failed: 0, pending: 0 };
+    const counts = { sent: 0, failed: 0, pending: 0, open: 0 };
     const countRes = await c.var.DB.prepare(
-      `SELECT status, COUNT(*) AS n FROM outbox_emails WHERE org_id = ? AND ${NOT_MAIL_CENTER_SEND} AND ${mine.sql} GROUP BY status`,
+      `SELECT status, COUNT(*) AS n, SUM(CASE WHEN ${OUTBOX_OPEN} THEN 1 ELSE 0 END) AS waiting FROM outbox_emails WHERE org_id = ? AND ${NOT_MAIL_CENTER_SEND} AND ${mine.sql} GROUP BY status`,
     )
       .bind(orgId, ...mine.binds)
-      .all<{ status: string; n: number | string }>();
+      .all<{ status: string; n: number | string; waiting: number | string | null }>();
     for (const row of countRes.results ?? []) {
       const s = String(row.status || "").toUpperCase();
       const n = Number(row.n ?? 0);
+      counts.open += Number(row.waiting ?? 0);
       if (s === "SENT") counts.sent += n;
       else if (s === "FAILED") counts.failed += n;
       else counts.pending += n; // PENDING / RETRYING / SENDING

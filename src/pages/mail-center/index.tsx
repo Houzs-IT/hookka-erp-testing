@@ -67,7 +67,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useIncrementalList } from "@/components/ui/incremental-list";
 import { cn } from "@/lib/utils";
-import { HANDLED_HINT, MARK_HANDLED } from "@/lib/mail-words";
+import { autoSentNote, HANDLED_HINT, MARK_HANDLED, TO_DEAL_WITH } from "@/lib/mail-words";
 import { ComposeDialog } from "./compose";
 import { pickDefaultFromAddress } from "./mail-from-default";
 import { VisibilityPanel } from "./visibility-panel";
@@ -2046,12 +2046,13 @@ type OutboxItem = {
   status: string;
   attempts: number;
   lastError: string | null;
+  open?: boolean;
   sentAt: string | null;
   createdAt: string;
   snippet: string;
   attachmentNames: string[];
 };
-type OutboxCounts = { sent: number; failed: number; pending: number };
+type OutboxCounts = { sent: number; failed: number; pending: number; open?: number };
 
 function outboxStatusTone(status: string): string {
   switch (status.toUpperCase()) {
@@ -2143,6 +2144,7 @@ function OutboxPanel() {
 
   const filters: { v: string; l: string }[] = [
     { v: "", l: "All" },
+    { v: "OPEN", l: counts.open ? `${TO_DEAL_WITH} (${counts.open})` : TO_DEAL_WITH },
     { v: "SENT", l: "Sent" },
     { v: "FAILED", l: "Failed" },
     { v: "PENDING", l: "Pending" },
@@ -2155,7 +2157,10 @@ function OutboxPanel() {
       <OutboxDetailView
         key={selectedOutboxId}
         id={selectedOutboxId}
-        onBack={() => setSelectedOutboxId(null)}
+        onBack={() => {
+          setSelectedOutboxId(null);
+          setReloadKey((k) => k + 1);
+        }}
       />
     );
   }
@@ -2243,7 +2248,9 @@ function OutboxPanel() {
           </div>
         ) : (
           <ul className="divide-y divide-border">
-            {items.map((it) => (
+            {items.map((it) => {
+              const note = autoSentNote(it);
+              return (
               <li
                 key={it.id}
                 className="group relative flex items-center border-l-2 border-transparent transition hover:bg-muted/50"
@@ -2282,9 +2289,7 @@ function OutboxPanel() {
                         {it.attachmentNames.length === 1 ? "" : "s"}
                       </span>
                     )}
-                    {it.status === "FAILED" && it.lastError && (
-                      <span className="text-red-700"> — {it.lastError}</span>
-                    )}
+                    {note && <span className={note.open ? "text-red-700" : "text-muted-foreground"}> — {note.text}</span>}
                   </span>
                 </button>
                 {/* Date — right-aligned, same treatment as CompactRow. */}
@@ -2292,7 +2297,8 @@ function OutboxPanel() {
                   {fmtMailTime(it.sentAt || it.createdAt)}
                 </span>
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
       </CardContent>
@@ -2397,6 +2403,7 @@ function OutboxDetailView({
     data?.bodyHtml?.trim() ||
     (looksLikeOutboxHtml(data?.bodyText) ? (data?.bodyText || "").trim() : "");
   const plain = rawHtml ? "" : data?.bodyText?.trim() || "";
+  const note = data ? autoSentNote(data) : null;
   // Auto-sent system mail goes out from noreply@ — the "sender" in the card.
   const senderName = "Hookka";
   const initial = "H";
@@ -2472,9 +2479,9 @@ function OutboxDetailView({
                 </span>
               )}
             </div>
-            {(data.status === "FAILED" || data.open) && data.lastError && (
-              <p className="rounded-md border border-red-100 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700">
-                {data.status === "FAILED" ? "Error: " : ""}{data.lastError}
+            {note && (
+              <p className={cn("rounded-md border px-2.5 py-1.5 text-[11px]", note.open ? "border-red-100 bg-red-50 text-red-700" : "border-border bg-muted/30 text-muted-foreground")}>
+                {note.text}
               </p>
             )}
             {data.open && (

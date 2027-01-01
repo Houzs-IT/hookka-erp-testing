@@ -183,7 +183,7 @@ function fakeDb() {
     CREATE TABLE scan_queue (status TEXT, created_at TEXT, completed_at TEXT, error TEXT);
     INSERT INTO outbox_emails VALUES ('PENDING','2026-12-26T03:30:00.000Z',NULL,NULL,NULL);
     INSERT INTO outbox_emails VALUES ('FAILED','2026-12-26T01:00:00.000Z','2026-12-26T01:10:00.000Z','bounced x@y.com',NULL);
-    INSERT INTO outbox_emails VALUES ('FAILED','2026-11-01T01:00:00.000Z','2026-11-01T01:10:00.000Z','Handled by A. old',NULL);
+    INSERT INTO outbox_emails VALUES ('FAILED','2026-11-01T01:00:00.000Z','2026-11-01T01:10:00.000Z','Dealt with by A. old',NULL);
     INSERT INTO audit_dlq VALUES ('2026-12-26T02:00:00.000Z',NULL,0,'audit_events.insert_failed','busy');
     INSERT INTO scan_queue VALUES ('queued','2026-11-01T00:00:00.000Z',NULL,NULL);
     INSERT INTO scan_queue VALUES ('failed','2026-12-26T01:00:00.000Z','2026-12-26T03:00:00.000Z','Not finished: closed');`);

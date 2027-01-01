@@ -46,13 +46,13 @@ export function computeHealthStatus(k: HealthInputs): {
   detail: string;
 } {
   const issues: string[] = [];
-  if (k.p95 >= 1500) issues.push(`P95 latency ${k.p95}ms`);
+  if (k.p95 >= 1500) issues.push(`1 request in 20 takes ${k.p95} ms or longer`);
   // No openings means the browsers reported nothing: that is not "nobody waited".
   const w = k.waits?.opens ? k.waits : null;
   if (w && tooManyWaits(w)) issues.push(`${w.waits} waits over 3 s in ${w.opens} page openings on ${w.day}`);
   const notMeasured = w ? [] : ["waits not measured"];
   if (k.fiveXX > 0) issues.push(`${k.fiveXX} server errors`);
-  if (k.feErrCount > 10) issues.push(`${k.feErrCount} FE errors`);
+  if (k.feErrCount > 10) issues.push(`${k.feErrCount} screen errors`);
   const mainFailing = k.lately?.mainFailing ?? [];
   if (mainFailing.length) issues.push(`Failing now: ${mainFailing.join(", ")}`);
   const refused = k.keysRefused ?? [];
