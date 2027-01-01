@@ -54,6 +54,7 @@ export async function keepCustomerOptionPrices(db: D1Database, onlyCustomerId?: 
   if (!company) return 0;
   const companyDated = parse(hist.get("master"), "The company's dated option list");
 
+  // Written out: the column's own default stops at the second, and the newest list is the one that counts.
   const now = new Date().toISOString();
   const guarded: D1PreparedStatement[] = [];
   const history: D1PreparedStatement[] = [];
@@ -96,8 +97,8 @@ export async function keepCustomerOptionPrices(db: D1Database, onlyCustomerId?: 
       got.add(id);
       history.push(
         db
-          .prepare("INSERT INTO maintenance_config_history (id, scope, config, effective_from, notes, created_by) VALUES (?, ?, ?, ?, ?, NULL)")
-          .bind(`mch-${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`, scope, JSON.stringify(datedFull), today, "Kept from the company list"),
+          .prepare("INSERT INTO maintenance_config_history (id, scope, config, effective_from, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, NULL)")
+          .bind(`mch-${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`, scope, JSON.stringify(datedFull), today, "Kept from the company list", now),
       );
     }
   }
