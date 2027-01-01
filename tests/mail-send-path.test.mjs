@@ -56,7 +56,7 @@ test("Resend and Brevo both forward cc / bcc / reply-to / headers", () => {
   assert.match(brevo, /cc: args\.cc\.map\(\(email\) => \(\{ email \}\)\)/);
   assert.match(brevo, /bcc: args\.bcc\.map\(\(email\) => \(\{ email \}\)\)/);
   assert.match(brevo, /replyTo: \{ email: args\.replyTo \}/);
-  assert.match(brevo, /headers: args\.headers/);
+  assert.match(brevo, /headers: \{ \.\.\.args\.headers/);
 });
 
 test("compose stamps a Message-ID and stores it on the message row", () => {

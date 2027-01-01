@@ -99,8 +99,8 @@ test("the waits reads are on the wire with the banner's other reads", async () =
   try {
     const result = measureHealthBanner(ENV, {});
     await new Promise((r) => setImmediate(r));
-    // percentiles, sparkline, cache ratio, statuses, screen errors, the last two hours, the hours with errors, the day's waits and its openings
-    assert.equal(open.length, 9);
+    // percentiles, sparkline, cache ratio, statuses, screen errors, the last two hours, the hours with errors, the people with screen errors, the day's waits and its openings
+    assert.equal(open.length, 10);
     for (const q of open) q.done(Response.json({ data: [] }));
     assert.equal((await result).live, true);
   } finally {

@@ -93,39 +93,47 @@ function attachmentBuffer(content) {
 // Build the ERP attachments payload from postal-mime's parsed.attachments.
 // Each item: { filename, contentType, contentId, contentBase64 }. Drops files
 // over MAX_ATTACHMENT_BYTES or once the running total exceeds the message cap.
-function toAttachments(parsed, sourceMailbox) {
+function toFiles(parsed, sourceMailbox) {
   const list = Array.isArray(parsed.attachments) ? parsed.attachments : [];
-  if (list.length === 0) return undefined;
   const out = [];
+  // Left out for their size: the ERP shows the reader their names.
+  const missingFiles = [];
   let total = 0;
   for (const att of list) {
     const buf = attachmentBuffer(att && att.content);
     if (!buf || buf.length === 0) continue;
     const filename =
       (att && (att.filename || att.fileName)) || "attachment";
+    const contentType =
+      (att && (att.mimeType || att.contentType)) || "application/octet-stream";
+    const leaveOut = () =>
+      missingFiles.push({ filename, contentType, sizeBytes: buf.length });
     if (buf.length > MAX_ATTACHMENT_BYTES) {
       console.warn(
         `  ${sourceMailbox} SKIP attachment "${filename}" — ${buf.length} bytes > ${MAX_ATTACHMENT_BYTES} cap`,
       );
+      leaveOut();
       continue;
     }
     if (total + buf.length > MAX_TOTAL_ATTACHMENT_BYTES) {
       console.warn(
         `  ${sourceMailbox} SKIP attachment "${filename}" — message total would exceed ${MAX_TOTAL_ATTACHMENT_BYTES} cap`,
       );
+      leaveOut();
       continue;
     }
     total += buf.length;
     out.push({
       filename,
-      contentType:
-        (att && (att.mimeType || att.contentType)) ||
-        "application/octet-stream",
+      contentType,
       contentId: (att && att.contentId) || undefined,
       contentBase64: buf.toString("base64"),
     });
   }
-  return out.length ? out : undefined;
+  return {
+    attachments: out.length ? out : undefined,
+    missingFiles: missingFiles.length ? missingFiles : undefined,
+  };
 }
 
 async function postToErp(payload) {
@@ -177,7 +185,7 @@ function toPayload(parsed, sourceMailbox) {
     inReplyTo: parsed.inReplyTo || undefined,
     references,
     date: parsed.date || undefined,
-    attachments: toAttachments(parsed, sourceMailbox),
+    ...toFiles(parsed, sourceMailbox),
     deliveredTo: sourceMailbox,
   };
 }

@@ -338,6 +338,7 @@ export const ACTION_TITLES: Record<string, Title> = {
   "POST /api/mail-center/addresses": "Add a mailbox address",
   "PATCH /api/mail-center/addresses/:id": "Change mailbox address {who}",
   "POST /api/mail-center/compose": "Send a new email",
+  "POST /api/mail-center/outbox/:id/handled": "Mark as dealt with: an email that did not go out",
   "POST /api/mail-center/labels": "Add an email label",
   "PATCH /api/mail-center/labels/:id": "Change email label {who}",
   "PUT /api/mail-center/scope-level": "Change how much mail a person can see",

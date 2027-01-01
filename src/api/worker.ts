@@ -31,6 +31,7 @@ import { currentTrial } from "./lib/mcp-trial";
 import { isTransientDbError } from "./lib/supabase-compat";
 import { refusedReads } from "./lib/refused-reads";
 import { runNightlyGlPostings } from "./lib/nightly-gl-post";
+import { noteJob, noteMailIn } from "./lib/job-notes";
 import { cors } from "hono/cors";
 
 export type Env = {
@@ -1021,7 +1022,10 @@ app.post("/api/internal/process-email-outbox", async (c) => {
     } catch (e) {
       console.warn("[process-email-outbox] delivery refresh failed:", e);
     }
-    return c.json({ ok: true, ...result, ackChased, healthAlert, delivery });
+    // Sign-out notices the company chat has not accepted yet.
+    const { resendNotices } = await import("./lib/connect-notify");
+    const chatNotices = await resendNotices(c.env);
+    return c.json({ ok: true, ...result, ackChased, healthAlert, delivery, chatNotices });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     console.error("[process-email-outbox] error:", e);
@@ -1060,6 +1064,7 @@ app.post("/api/internal/health-hub-report", async (c) => {
       measureErrorPlaces: () => measureErrorPlaces(c.env),
       measureScanTimes: () => measureScanTimes(c.env),
       readBackground: async () => (await import("./lib/background-run")).readRun(c.env.SESSION_CACHE),
+      readJobs: async () => (await import("./lib/health-jobs")).readJobSignals(c.var.DB, c.env, new Date()),
     });
     return c.json({ ok: true, ...result });
   } catch (e) {
@@ -1124,6 +1129,7 @@ app.post("/api/internal/nightly-pi-gl-backfill", async (c) => {
   }
   // Each part runs on its own and says so (lib/nightly-gl-post.ts).
   const r = await runNightlyGlPostings(c.var.DB, "hookka");
+  if (r.ok) await noteJob(c.env.SESSION_CACHE, "ledger");
   return c.json(r, r.ok ? 200 : 500);
 });
 
@@ -1330,6 +1336,11 @@ app.post("/api/internal/backup-prune", async (c) => {
   }
   try {
     const { pruneOldBackups } = await import("./cron/daily-backup");
+    // Called only after every part and the list of parts were uploaded and checked (backup.yml).
+    const said = (await c.req.json().catch(() => null)) as { parts?: unknown; bytes?: unknown } | null;
+    const parts = Number(said?.parts) || 0;
+    const bytes = Number(said?.bytes) || 0;
+    if (parts > 0 && bytes > 0) await noteJob(c.env.SESSION_CACHE, "backup", { parts, bytes });
     await pruneOldBackups(c.env);
     return c.json({ ok: true });
   } catch (err) {
@@ -1425,6 +1436,7 @@ app.post("/api/mail-center/inbound", async (c) => {
       // and indexed in email_attachments (skipped when creds are absent).
       c.env,
     );
+    if (result.ok) await noteMailIn(c.env.SESSION_CACHE);
     return c.json(result, result.ok ? 200 : 400);
   } catch (err) {
     console.error("[mail-inbound] error:", err);
