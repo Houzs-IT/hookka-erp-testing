@@ -703,7 +703,6 @@ export async function processOutbox(
     const newAttempts = row.attempts + 1;
     const nowIso = new Date().toISOString();
     const sendKey = await outboxSendKey(row);
-    const missingFiles: string[] = [];
 
     // Per-row isolation: a single poison row (oversize body, malformed
     // attachment, a transient DB/provider blip) must NEVER throw out of the
@@ -730,7 +729,18 @@ export async function processOutbox(
       // threading headers; a system email uses the defaults.
       const envelope = parseOutboxEnvelope(full?.payloadJson);
 
-      const send = await sendMail(env, envelope?.from ?? from, {
+      // Storage references are fetched back to bytes here, at send time. A file that
+      // cannot be read right now holds the mail back: it is tried again like any other
+      // failure, and after the last try it stands as not sent, with the file's name. A
+      // file that was too big from the start never comes back: that mail still goes.
+      const unreadable: string[] = [];
+      const attachments = await resolveStoredAttachments(env, full?.attachmentsJson ?? null, unreadable);
+      const tooBig = droppedFiles(full?.attachmentsJson ?? null);
+      const waitsFor = unreadable.slice(tooBig.length);
+
+      const send = waitsFor.length
+        ? { ok: false as const, error: `Not sent: its file could not be read (${waitsFor.join(", ")})${keyOfNoAnswer(row.lastError) ? ` (key ${sendKey})` : ""}` }
+        : await sendMail(env, envelope?.from ?? from, {
         to: envelope?.to ?? row.toAddress,
         ...(envelope
           ? {
@@ -745,12 +755,7 @@ export async function processOutbox(
         text: full?.bodyText ?? undefined,
         // Stored attachments ride along to the provider (Resend `attachments`
         // / Brevo `attachment`); rows without a value behave exactly as before.
-        // Storage references are fetched back to bytes here, at send time.
-        attachments: await resolveStoredAttachments(
-          env,
-          full?.attachmentsJson ?? null,
-          missingFiles,
-        ),
+        attachments,
       });
 
       if (send.ok) {
@@ -760,7 +765,7 @@ export async function processOutbox(
                 SET status = 'SENT', attempts = ?, last_attempt_at = ?, sent_at = ?, last_error = ?
               WHERE id = ?`,
           )
-          .bind(newAttempts, nowIso, nowIso, missingFiles.length ? `${SENT_WITHOUT_FILE}${missingFiles.join(", ")}`.slice(0, 500) : null, row.id)
+          .bind(newAttempts, nowIso, nowIso, tooBig.length ? `${SENT_WITHOUT_FILE}${tooBig.join(", ")}`.slice(0, 500) : null, row.id)
           .run();
         result.sent++;
         // The thread entry learns the provider id, so Delivered / Bounced can
