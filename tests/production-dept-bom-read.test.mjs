@@ -12,7 +12,7 @@ function openDb() {
   const rows = (sql) => {
     if (/^\s*SELECT COUNT\(\*\)/.test(sql)) return [{ n: 1, total: 1, count: 1, c: 1 }];
     if (/FROM bom_templates WHERE/.test(sql)) return [{ productCode: "BED-1", wipComponents: JSON.stringify(BOM) }];
-    if (/^SELECT \* FROM job_cards\b/.test(sql)) {
+    if (/^SELECT id, productionOrderId, .* FROM job_cards\b/.test(sql)) {
       return ["FAB_CUT", ...OTHERS].map((d, i) => ({ id: `c-${d}`, productionOrderId: "po-1", departmentCode: d, sequence: i, status: "WAITING", wipKey: "HB", wipType: "HEADBOARD", wipQty: 1 }));
     }
     if (/^SELECT \* FROM production_orders\b/.test(sql)) return [{ id: "po-1", poNo: "PO-1", status: "IN_PROGRESS", itemCategory: "BEDFRAME", productCode: "BED-1", quantity: 1 }];
