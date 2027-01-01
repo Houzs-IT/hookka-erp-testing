@@ -45,7 +45,7 @@ The timer and the workflows get 200 with `paused` or `held`. The catch-up rides 
 | `SYSTEM_UPGRADE_HOLD_KEYS` | Pages secret, Production **and** Preview | `1:<32 random bytes, base64>`. Without it nothing can be kept and `?detail=1` answers `ready: false`. New key: add `,2:<...>` behind the old one, keep the old one until nothing waits |
 | `SYSTEM_UPGRADE_FORCE_OPEN_UNTIL` | by hand, emergency only | a time at most 24 hours ahead. Opens this system whatever the hub says |
 
-Everything is stored in the key store `SESSION_CACHE` under `system-upgrade/<code>/`, because the database may be what is being worked on.
+Everything is stored in the key store `SESSION_CACHE` under `system-upgrade/<code>/` (behind the prefix of the site, `src/api/lib/site-scope.ts`), because the database may be what is being worked on.
 
 ## Status address
 

@@ -290,8 +290,8 @@ app.get("/refused-clock-ins", async (c) => {
   const tokens = [...new Set(lines.map((l) => l.who))].slice(0, 500);
   const found = await c.var.DB.prepare(
     `SELECT t.token, w.emp_no, w.name FROM worker_tokens t JOIN workers w ON w.id = t.worker_id
-      WHERE w.org_id = ? AND t.token IN (${tokens.map(() => "?").join(",")})`,
-  ).bind(getOrgId(c), ...tokens).all<Record<string, string | undefined>>();
+      WHERE t.token IN (${tokens.map(() => "?").join(",")})`,
+  ).bind(...tokens).all<Record<string, string | undefined>>();
   const people = new Map((found.results ?? []).map((r) => [r.token, { empNo: r.empNo ?? r.emp_no ?? "", name: r.name ?? "" }]));
   const data = lines.map((l) => ({ id: l.id, at: l.at, out: l.out, empNo: people.get(l.who)?.empNo ?? "", name: people.get(l.who)?.name ?? "" }));
   return c.json({ success: true, data });

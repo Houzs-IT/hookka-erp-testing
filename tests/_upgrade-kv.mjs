@@ -4,8 +4,9 @@ const dec = new TextDecoder();
 
 export function listKv() {
   const held = new Map();
-  const as = (entry, type) => {
+  const as = (entry, options) => {
     if (!entry) return null;
+    const type = options?.type ?? options;
     if (type === "arrayBuffer") return entry.bytes.slice().buffer;
     const text = dec.decode(entry.bytes);
     return type === "json" ? JSON.parse(text) : text;
