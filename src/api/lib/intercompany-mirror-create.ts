@@ -76,7 +76,8 @@ export async function findMirrorsMissing(db: D1Database, since: string, until: s
       `SELECT po.id, po.purchase_org_code AS buyer, s.is_group_company AS grp, s.group_org_code AS code, s.name
          FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id
         WHERE po.created_at >= ? AND po.created_at < ? AND po.status <> 'CANCELLED'
-          AND NOT EXISTS (SELECT 1 FROM intercompany_mirror_log l WHERE l.source_type = 'PO' AND l.source_id = po.id)`,
+          AND NOT EXISTS (SELECT 1 FROM intercompany_mirror_log l JOIN sales_orders so ON so.id = l.mirror_id
+                           WHERE l.source_type = 'PO' AND l.source_id = po.id)`,
     )
     .bind(since, until)
     .all<{ id: string; buyer: string | null; grp: unknown; code: string | null; name: string | null }>();

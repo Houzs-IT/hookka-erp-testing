@@ -11,6 +11,7 @@ const { getSql } = await import("../../src/api/lib/db-pg.ts");
 const { SupabaseAdapter } = await import("../../src/api/lib/supabase-compat.ts");
 const { readJobSignals } = await import("../../src/api/lib/health-jobs.ts");
 const { collectSignals } = await import("../../src/api/lib/health-hub.ts");
+const { ensureMirrorLog } = await import("../../src/api/lib/intercompany-mirror-create.ts");
 const { ensureMailSchema, ingestInboundEmail } = await import("../../src/api/routes/mail-center.ts");
 const { sweepStuckScans } = await import("../../src/api/routes/scan-queue.ts");
 const d1 = new SupabaseAdapter(getSql(pgTestUrl(db.database)));
@@ -25,6 +26,10 @@ test("every figure is read, and counts what is missing", async () => {
   assert.equal((await ingestInboundEmail(d1, mail)).deduped, true);
   run("INSERT INTO suppliers (id, code, name, is_group_company, group_org_code) VALUES ('s1', 'S1', 'Sister', 1, 'OHANA')");
   run("INSERT INTO purchase_orders (id, po_no, supplier_id, status, purchase_org_code, created_at) VALUES ('po1', 'PO-1', 's1', 'CONFIRMED', 'HOOKKA', ?)", ago(5));
+  // Claimed, but the sales order was never written: still missing.
+  run("INSERT INTO purchase_orders (id, po_no, supplier_id, status, purchase_org_code, created_at) VALUES ('po2', 'PO-2', 's1', 'CONFIRMED', 'HOOKKA', ?)", ago(5));
+  await ensureMirrorLog(d1);
+  run("INSERT INTO intercompany_mirror_log (id, source_type, source_id, mirror_type, mirror_id, sister_org_code, buyer_org_code) VALUES ('l2', 'PO', 'po2', 'SO', 'so-none', 'OHANA', 'HOOKKA')");
   run("UPDATE inter_company_config SET auto_create_mirror_docs = 1");
   run("INSERT INTO inter_company_config (id, auto_create_mirror_docs) VALUES (1, 1) ON CONFLICT DO NOTHING");
   run("INSERT INTO purchase_invoices (id, pi_no, supplier_id, status, org_id, created_at) VALUES ('pi1', 'PI-1', 's1', 'CONFIRMED', 'hookka', ?)", ago(50));
@@ -32,7 +37,7 @@ test("every figure is read, and counts what is missing", async () => {
   const s = await readJobSignals(d1, { SESSION_CACHE: kv, CONNECT_LOGIN_KEY: "k", VAPID_PUBLIC_KEY: "a", VAPID_PRIVATE_KEY: "b" }, new Date());
   assert.equal(s.mailIn?.filesNotSaved, 1);
   assert.equal(s.ledger?.missing, 1);
-  assert.deepEqual(s.sister, { missing: 1 });
+  assert.deepEqual(s.sister, { missing: 2 });
   assert.deepEqual(s.chatNotices, { waiting: 0, oldestMinutes: 0 });
 });
 

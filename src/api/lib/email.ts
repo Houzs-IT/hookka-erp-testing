@@ -41,6 +41,8 @@ export interface SendEmailArgs {
    * provider then sends it once (Resend keeps a key 24 hours, Brevo 30 minutes).
    */
   sendKey?: string;
+  /** An earlier try with this key may have gone out: only then can "already had this one" mean it was sent. */
+  sendKeyUsed?: boolean;
 }
 
 /** Work after an answer is cut at 30 s; a provider that hangs must fail before that, with its reason. */
@@ -295,7 +297,7 @@ export async function sendEmailViaBrevo(
     });
     const bodyText = await res.text();
     // Brevo already has a mail with this key: the try that got no answer did go out.
-    if (args.sendKey && res.status === 400 && bodyText.includes("duplicate_parameter")) return { ok: true };
+    if (args.sendKeyUsed && res.status === 400 && bodyText.includes("duplicate_parameter")) return { ok: true };
     if (!res.ok) {
       return { ok: false, error: `${res.status}: ${bodyText}` };
     }

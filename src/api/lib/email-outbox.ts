@@ -741,6 +741,7 @@ export async function processOutbox(
           : {}),
         subject: row.subject,
         sendKey,
+        sendKeyUsed: row.status === "SENDING" || keyOfNoAnswer(row.lastError) !== null,
         html: full?.bodyHtml ?? "",
         text: full?.bodyText ?? undefined,
         // Stored attachments ride along to the provider (Resend `attachments`

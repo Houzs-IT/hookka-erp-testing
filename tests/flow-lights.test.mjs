@@ -109,6 +109,15 @@ test("a sign-out notice the chat did not accept is kept, and sent again until it
   assert.deepEqual(sent, Array(3).fill("a@zz.test"));
 });
 
+test("an address the chat cannot know is not asked about for ever", async (t) => {
+  const kv = kvStore();
+  t.mock.method(globalThis, "fetch", async () => new Response("", { status: 400 }));
+  const waits = [];
+  await tellConnectPasswordChanged({ env: { CONNECT_LOGIN_KEY: "k", SESSION_CACHE: kv }, req: { url: "https://erp.zz.test/x" }, executionCtx: { waitUntil: (p) => waits.push(p) } }, "nobody");
+  await Promise.all(waits);
+  assert.deepEqual(await waitingNotices(kv), []);
+});
+
 function outbox() {
   const sql = new DatabaseSync(":memory:");
   sql.exec(`CREATE TABLE outbox_emails (id TEXT, to_address TEXT, subject TEXT, body_html TEXT, body_text TEXT, status TEXT DEFAULT 'PENDING', attempts INTEGER DEFAULT 0,
@@ -150,8 +159,10 @@ test("Brevo gets the key in the mail, and its answer 'already had this one' coun
     return Response.json({ code: "duplicate_parameter", message: "x" }, { status: 400 });
   });
   const key = "0f0e0d0c-0b0a-4908-8706-050403020100";
-  const r = await sendMail({ BREVO_API_KEY: "k" }, "ERP <erp@zz.test>", { to: "a@zz.test", subject: "s", html: "h", sendKey: key });
+  const r = await sendMail({ BREVO_API_KEY: "k" }, "ERP <erp@zz.test>", { to: "a@zz.test", subject: "s", html: "h", sendKey: key, sendKeyUsed: true });
   assert.equal(r.ok, true);
+  const first = await sendMail({ BREVO_API_KEY: "k" }, "ERP <erp@zz.test>", { to: "a@zz.test", subject: "s", html: "h", sendKey: key });
+  assert.equal(first.ok, false, "a first try cannot be a repeat: that answer is a refusal");
   assert.equal(body.headers.idempotencyKey, key);
 });
 
