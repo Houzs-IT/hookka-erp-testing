@@ -15,7 +15,7 @@ import { formatCurrency, todayYmdMY } from "@/lib/utils";
 import { calculateUnitPrice, calculateLineTotal } from "@/lib/pricing";
 import { bedframeTierPriceSen, fabricTierForCategory, matchSeatTierSen } from "@/lib/so-base-price";
 import { mergeVariantsConfig } from "@/lib/variants-config-merge";
-import { comboRulePriority, distributeComboUnitPrices } from "@/api/lib/sofa-combo";
+import { comboRulePriority, distributeComboUnitPrices, setBaseTotalSen } from "@/api/lib/sofa-combo";
 import {
   hasMixedSofaBedframe,
   SO_MIXED_CATEGORY_ERROR,
@@ -1591,15 +1591,6 @@ function CreateSalesOrderPage() {
   // all surcharges (divan/leg/special) — it's a manual operator adjustment on top.
   const getLineTotal = (item: LineItem) =>
     Math.max(0, calculateLineTotal(getUnitPrice(item), item.quantity) - (item.discountSen || 0));
-  // Line total BEFORE the per-line discount. The combo preview must use this:
-  // the server combo pass (sofa-combo.ts lineTotalOf + sofa-combo-pass.ts)
-  // checks and distributes the combo on PRE-discount totals and subtracts each
-  // line's discount afterwards, so a post-discount preview showed a different
-  // subtotal (and could miss / invent a combo) vs what the save stores
-  // (BUG-2026-11-30-646). Server semantics are the source of truth.
-  const getGrossLineTotal = (item: LineItem) =>
-    calculateLineTotal(getUnitPrice(item), item.quantity);
-
   const getTotalHeight = (item: LineItem) => {
     const gap = item.gapInches || 0;
     const divan = item.divanHeightInches || 0;
@@ -1627,7 +1618,7 @@ function CreateSalesOrderPage() {
   //      OR-group shape ([["2A(LHF)","2A(RHF)"],["L(LHF)","L(RHF)"]]). For
   //      OR-groups: every group must have ≥1 line with a matching sizeCode.
   //      For flat: line set must equal the combo set exactly.
-  //   5. Compute discount = sum(line totals in group) − combo total for that
+  //   5. Compute discount = sum(base prices in group) − combo total for that
   //      seat height. Discount is positive when the combo saves money. If
   //      negative or zero, no discount is applied.
   type ComboMatch = {
@@ -1748,8 +1739,8 @@ function CreateSalesOrderPage() {
         const comboTotal = best.r.pricesByHeight[seatHeight];
         if (typeof comboTotal !== "number" || comboTotal <= 0) continue;
         // Subset sum (not full group). Extras stay at master price entirely.
-        // Pre-discount, exactly like the server (BUG-2026-11-30-646).
-        const subsetSum = best.subset.reduce((s, g) => s + getGrossLineTotal(g), 0);
+        // Base prices only, exactly like the server: special orders are on top.
+        const subsetSum = best.subset.reduce((s, g) => s + setBaseTotalSen(g), 0);
         const discount = subsetSum - comboTotal;
         if (discount <= 0) continue;
         out.push({
@@ -1765,7 +1756,7 @@ function CreateSalesOrderPage() {
       }
     }
     return out;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- getGrossLineTotal is stable
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- lineFabricTier and todayDateStr follow the inputs listed
   }, [items, sofaCombos, fabricTrackings, customerId]);
 
   const totalComboDiscountSen = comboMatches.reduce(
@@ -1838,21 +1829,12 @@ function CreateSalesOrderPage() {
         // The distribution maths is the SHARED distributeComboUnitPrices
         // (src/api/lib/sofa-combo.ts) — the exact function the backend combo
         // pass runs, so this page and the save can't drift. It prorates the
-        // combo total onto each line, rounds every UNIT price UP to a whole
+        // combo total onto each line, rounds every BASE price UP to a whole
         // ringgit (owner 2026-08-07) and gives the round-up excess back so the
         // agreed combo total still holds. Only basePriceSen absorbs the
-        // renegotiation; surcharges (divan/leg/totalHeight/special) ride along.
+        // renegotiation; surcharges (divan/leg/totalHeight/special) come on top.
         const newBases = distributeComboUnitPrices(
-          groupLines.map((l) => ({
-            // Pre-discount — the server distributes the same way.
-            lineTotalSen: getGrossLineTotal(l),
-            quantity: l.quantity,
-            surchargesPerUnitSen:
-              (l.divanPriceSen || 0) +
-              (l.legPriceSen || 0) +
-              (l.totalHeightPriceSen || 0) +
-              (l.specialOrderPriceSen || 0),
-          })),
+          groupLines.map((l) => ({ baseTotalSen: setBaseTotalSen(l), quantity: l.quantity })),
           m.comboTotalSen,
         );
         if (!newBases) continue;

@@ -3,8 +3,9 @@
 //
 // A "combo" sells a set of sofa pieces (e.g. 2A(LHF) + L(RHF)) for a negotiated
 // total that is LESS than the sum of the pieces' per-seat-size prices. The
-// discount is renegotiated onto each piece's basePriceSen so the group sum
-// equals the combo total exactly — no separate discount column needed.
+// discount is renegotiated onto each piece's basePriceSen so the BASE prices sum
+// to the combo total exactly — no separate discount column needed. Special orders,
+// legs and heights are charged on top (owner 2026-12-26, 2027-01-01).
 //
 // This is a VERBATIM port of the logic that used to live in the Sales Order
 // CREATE page (src/pages/sales/create.tsx — comboMatches + the submit-time
@@ -27,7 +28,7 @@
 // changes what NEW/edited combo orders compute; nothing re-reads or rewrites an
 // already-issued document.
 // ---------------------------------------------------------------------------
-import { calculateUnitPrice, calculateLineTotal } from "../../lib/pricing";
+import { calculateLineTotal } from "../../lib/pricing";
 import { roundUpToRinggitSen } from "../../lib/utils";
 
 export type SofaTier = "PRICE_1" | "PRICE_2" | "PRICE_3";
@@ -82,15 +83,13 @@ export type ComboResult = {
   totalDiscountSen: number;
 };
 
-function lineTotalOf(l: ComboLineInput): number {
-  const unit = calculateUnitPrice({
-    basePriceSen: l.basePriceSen,
-    divanPriceSen: l.divanPriceSen,
-    legPriceSen: l.legPriceSen,
-    totalHeightPriceSen: l.totalHeightPriceSen,
-    specialOrderPriceSen: l.specialOrderPriceSen,
-  });
-  return calculateLineTotal(unit, l.quantity);
+/**
+ * What a piece brings to its set: its base price only. A set price buys the
+ * pieces; special orders, legs and heights are charged on top of it (owner
+ * 2026-12-26 and 2027-01-01). They used to be swallowed by the set price.
+ */
+export function setBaseTotalSen(l: { basePriceSen: number; quantity: number }): number {
+  return calculateLineTotal(l.basePriceSen, l.quantity);
 }
 
 // Greedy subset match — verbatim from create.tsx findComboSubset. Handles both
@@ -125,11 +124,9 @@ function findComboSubset<L extends { sizeCode: string }>(
 
 /** One line as `distributeComboUnitPrices` needs to see it. */
 export type ComboDistributeLine = {
-  /** The line's PRE-combo line total (unit × qty), in sen. */
-  lineTotalSen: number;
+  /** The line's PRE-combo base price × qty, in sen: no surcharge in it. */
+  baseTotalSen: number;
   quantity: number;
-  /** divan + leg + totalHeight + specialOrder, per unit — rides along untouched. */
-  surchargesPerUnitSen: number;
 };
 
 /**
@@ -171,12 +168,12 @@ export function distributeComboUnitPrices(
   const n = lines.length;
   if (n === 0 || !(comboTotalSen > 0)) return null;
   const qtyOf = (l: ComboDistributeLine) => Math.max(1, l.quantity);
-  const groupSum = lines.reduce((s, l) => s + l.lineTotalSen, 0);
+  const groupSum = lines.reduce((s, l) => s + l.baseTotalSen, 0);
   if (groupSum <= 0) return null;
   const ratio = comboTotalSen / groupSum;
 
   // 1) Prorate to an ideal (fractional) unit price, then round every unit UP.
-  const ideal = lines.map((l) => Math.max(0, (l.lineTotalSen * ratio) / qtyOf(l)));
+  const ideal = lines.map((l) => Math.max(0, (l.baseTotalSen * ratio) / qtyOf(l)));
   const units = ideal.map((u) => roundUpToRinggitSen(u));
 
   // 2) Give the round-up excess back so the agreed total holds.
@@ -196,9 +193,8 @@ export function distributeComboUnitPrices(
     }
   }
 
-  // 3) Back out basePriceSen — the column the combo renegotiates. Surcharges
-  //    ride along, so base + surcharges === the whole-ringgit unit above.
-  return units.map((u, i) => Math.max(0, u - lines[i].surchargesPerUnitSen));
+  // 3) These ARE the new base prices. Surcharges are charged on top of them.
+  return units;
 }
 
 /**
@@ -369,7 +365,7 @@ export function applySofaCombos(
 
       const comboTotal = best.r.pricesByHeight[seatHeight];
       if (typeof comboTotal !== "number" || comboTotal <= 0) continue;
-      const subsetSum = best.subset.reduce((s, g) => s + lineTotalOf(g), 0);
+      const subsetSum = best.subset.reduce((s, g) => s + setBaseTotalSen(g), 0);
       const discount = subsetSum - comboTotal;
       if (discount <= 0) continue; // already at/below combo total — no re-price
 
@@ -393,15 +389,7 @@ export function applySofaCombos(
   for (const m of matches) {
     const groupLines = lines.filter((l) => m.affectedKeys.includes(l.key));
     const newBases = distributeComboUnitPrices(
-      groupLines.map((l) => ({
-        lineTotalSen: lineTotalOf(l),
-        quantity: l.quantity,
-        surchargesPerUnitSen:
-          (l.divanPriceSen || 0) +
-          (l.legPriceSen || 0) +
-          (l.totalHeightPriceSen || 0) +
-          (l.specialOrderPriceSen || 0),
-      })),
+      groupLines.map((l) => ({ baseTotalSen: setBaseTotalSen(l), quantity: l.quantity })),
       m.comboTotalSen,
     );
     if (!newBases) continue;

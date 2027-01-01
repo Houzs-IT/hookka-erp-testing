@@ -107,8 +107,8 @@ test("COMBO INTENT: whole-ringgit units AND the agreed combo total is held", () 
   // RM 1,707. Ideals 1,094.23 + 612.77 → rounded up 1,095 + 613 = RM 1,708.
   const bases = distributeComboUnitPrices(
     [
-      { lineTotalSen: 125000, quantity: 1, surchargesPerUnitSen: 0 },
-      { lineTotalSen: 70000, quantity: 1, surchargesPerUnitSen: 0 },
+      { baseTotalSen: 125000, quantity: 1 },
+      { baseTotalSen: 70000, quantity: 1 },
     ],
     170700,
   );
@@ -126,8 +126,8 @@ test("COMBO INTENT: the give-back lands on the line the round-up flattered most"
   // 93,617.02 (gains 82.98). L gives the ringgit back, not 2A.
   const bases = distributeComboUnitPrices(
     [
-      { lineTotalSen: 125000, quantity: 1, surchargesPerUnitSen: 0 },
-      { lineTotalSen: 110000, quantity: 1, surchargesPerUnitSen: 0 },
+      { baseTotalSen: 125000, quantity: 1 },
+      { baseTotalSen: 110000, quantity: 1 },
     ],
     200000,
   );
@@ -137,33 +137,20 @@ test("COMBO INTENT: the give-back lands on the line the round-up flattered most"
 
 test("combo: three pieces still land whole AND on the agreed total", () => {
   const lines = [
-    { lineTotalSen: 125000, quantity: 1, surchargesPerUnitSen: 0 },
-    { lineTotalSen: 110000, quantity: 1, surchargesPerUnitSen: 0 },
-    { lineTotalSen: 50000, quantity: 1, surchargesPerUnitSen: 0 },
+    { baseTotalSen: 125000, quantity: 1 },
+    { baseTotalSen: 110000, quantity: 1 },
+    { baseTotalSen: 50000, quantity: 1 },
   ];
   const bases = distributeComboUnitPrices(lines, 250000);
   for (const b of bases) assert.equal(b % 100, 0);
   assert.equal(bases.reduce((s, b) => s + b, 0), 250000);
 });
 
-test("combo: surcharges ride along — base + surcharges is the whole-ringgit UNIT", () => {
-  // basePriceSen is what gets stored; the UNIT the customer sees is
-  // base + divan/leg/special. It is the UNIT that must be whole.
-  const lines = [
-    { lineTotalSen: 133000, quantity: 1, surchargesPerUnitSen: 8000 },
-    { lineTotalSen: 70000, quantity: 1, surchargesPerUnitSen: 0 },
-  ];
-  const bases = distributeComboUnitPrices(lines, 170700);
-  const units = bases.map((b, i) => b + lines[i].surchargesPerUnitSen);
-  for (const u of units) assert.equal(u % 100, 0, "unit price is whole");
-  assert.equal(units.reduce((s, u) => s + u, 0), 170700);
-});
-
 test("combo: a group whose ideal split is ALREADY whole is not nudged up a ringgit", () => {
   const bases = distributeComboUnitPrices(
     [
-      { lineTotalSen: 100000, quantity: 1, surchargesPerUnitSen: 0 },
-      { lineTotalSen: 70000, quantity: 1, surchargesPerUnitSen: 0 },
+      { baseTotalSen: 100000, quantity: 1 },
+      { baseTotalSen: 70000, quantity: 1 },
     ],
     170000,
   );
@@ -172,9 +159,9 @@ test("combo: a group whose ideal split is ALREADY whole is not nudged up a ringg
 
 test("combo: an unprorateable group returns null so the caller leaves prices alone", () => {
   assert.equal(distributeComboUnitPrices([], 170700), null);
-  assert.equal(distributeComboUnitPrices([{ lineTotalSen: 0, quantity: 1, surchargesPerUnitSen: 0 }], 170700), null);
+  assert.equal(distributeComboUnitPrices([{ baseTotalSen: 0, quantity: 1 }], 170700), null);
   assert.equal(
-    distributeComboUnitPrices([{ lineTotalSen: 100000, quantity: 1, surchargesPerUnitSen: 0 }], 0),
+    distributeComboUnitPrices([{ baseTotalSen: 100000, quantity: 1 }], 0),
     null,
   );
 });
@@ -185,8 +172,8 @@ test("combo: when the agreed total is UNREACHABLE from whole units, the miss is 
   // never keeping cents on a piece, and never drifting by a ringgit or more.
   const bases = distributeComboUnitPrices(
     [
-      { lineTotalSen: 125000, quantity: 1, surchargesPerUnitSen: 0 },
-      { lineTotalSen: 70000, quantity: 1, surchargesPerUnitSen: 0 },
+      { baseTotalSen: 125000, quantity: 1 },
+      { baseTotalSen: 70000, quantity: 1 },
     ],
     170750,
   );
