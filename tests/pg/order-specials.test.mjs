@@ -142,24 +142,16 @@ test("the same console on two lines: only the production order of the changed li
   assert.deepEqual(texts.map((t) => t.special_order), ["Soft Cloth", "Wood Top"]);
 });
 
-test("a set sold at one agreed price: a paid option is refused, a free one is not", async () => {
+test("a set sold at one agreed price: a paid option is charged on top of it", async () => {
   run("INSERT INTO sofa_combo_rules (id, base_model, component_sizes, fabric_tier, prices_by_height, effective_from) VALUES ('sc', '9901', '[\"1A\",\"CSL\"]', 'ANY', '{\"30\":100000}', '2020-01-01')");
   const seat = { sizeCode: "30", sizeLabel: "30" };
   const id = await order([{ ...moduleA, ...seat }, { ...consoleB, ...seat }]);
   const before = saved(id, "9901-CSL");
   assert.equal(before.order, 100000, "the set is sold at its agreed price");
-  await refused(id, await change(id, "9901-CSL", ["Soft Cloth", "Wood Top"], before.unit + 12000), /agreed price/, before);
-  run("ALTER TABLE sofa_combo_rules RENAME TO combo_rules_away");
-  const blind = await change(id, "9901-CSL", ["Soft Cloth", "Wood Top"], before.unit + 12000);
-  run("ALTER TABLE combo_rules_away RENAME TO sofa_combo_rules");
-  assert.equal(blind.status, 500, "the agreed prices can't be read, so nothing is saved");
-  assert.deepEqual(saved(id, "9901-CSL"), before);
-  run("UPDATE sofa_combo_rules SET prices_by_height = 'damaged' WHERE id = 'sc'");
-  const damaged = await change(id, "9901-CSL", ["Soft Cloth", "Wood Top"], before.unit + 12000);
-  run("UPDATE sofa_combo_rules SET prices_by_height = '{\"30\":100000}' WHERE id = 'sc'");
-  assert.equal(damaged.status, 500, "one agreed price can't be read, so nothing is saved");
-  assert.deepEqual(saved(id, "9901-CSL"), before);
+  good(await change(id, "9901-CSL", ["Soft Cloth", "Wood Top"], before.unit + 12000));
+  assert.equal(saved(id, "9901-CSL").order, 112000, "the option is on top of the agreed price");
   good(await change(id, "9901-CSL", [], before.unit));
+  assert.equal(saved(id, "9901-CSL").order, 100000);
   run("DELETE FROM sofa_combo_rules WHERE id = 'sc'");
 });
 
