@@ -1215,7 +1215,9 @@ app.post("/recompute-so-sofa-prices", async (c) => {
         const comboTotalRM = (best.r.pricesByHeight[seatHeight] ?? 0) / 100;
         if (comboTotalRM <= 0) continue;
         // Subset sum only — extras (non-subset plans) keep full master price.
-        const subsetSumRM = best.subset.reduce((s, p) => s + (p.newLineRM ?? 0), 0);
+        // The set price covers the base prices; surcharges are on top (sofa-combo.ts).
+        const qtyOf = (p: { itemId: string }) => items.find((i) => i.id === p.itemId)?.quantity ?? 1;
+        const subsetSumRM = best.subset.reduce((s, p) => s + (p.newBaseRM ?? 0) * qtyOf(p), 0);
         if (subsetSumRM <= comboTotalRM) continue; // already at/below combo total
         const ratio = comboTotalRM / subsetSumRM;
         // Distribute proportionally across the SUBSET only.
@@ -1223,8 +1225,6 @@ app.post("/recompute-so-sofa-prices", async (c) => {
         const adjusted: ChangePlan[] = [];
         for (const p of best.subset) {
           const it = items.find(i => i.id === p.itemId)!;
-          const oldLineSen = (p.newLineRM ?? 0) * 100;
-          const adjustedLineSen = Math.round(oldLineSen * ratio);
           // Same omission lived here too — the combo residual rebuilt the unit
           // price from its own sum of surcharges, also without totalHeight.
           const surchargesPerUnit =
@@ -1232,16 +1232,13 @@ app.post("/recompute-so-sofa-prices", async (c) => {
             it.legPriceSen +
             (it.totalHeightPriceSen ?? 0) +
             it.specialOrderPriceSen;
-          const adjustedUnitSen = Math.max(
-            0, Math.round(adjustedLineSen / Math.max(1, it.quantity)),
-          );
-          const newBaseSen = Math.max(0, adjustedUnitSen - surchargesPerUnit);
+          const newBaseSen = Math.max(0, Math.round((p.newBaseRM ?? 0) * 100 * ratio));
           const newUnitSen = newBaseSen + surchargesPerUnit;
           const newLineSen = newUnitSen * it.quantity;
           p.newBaseRM = newBaseSen / 100;
           p.newUnitRM = newUnitSen / 100;
           p.newLineRM = newLineSen / 100;
-          runningGroupSumSen += newLineSen;
+          runningGroupSumSen += newBaseSen * it.quantity;
           adjusted.push(p);
         }
         // Rounding residual → push into highest-base line in the subset.
@@ -1714,15 +1711,15 @@ app.post("/recompute-co-sofa-prices", async (c) => {
         remaining = remaining.filter((x) => !consumedIds.has(x.plan.itemId));
         const comboTotalRM = (best.r.pricesByHeight[seatHeight] ?? 0) / 100;
         if (comboTotalRM <= 0) continue;
-        const subsetSumRM = best.subset.reduce((s, p) => s + (p.newLineRM ?? 0), 0);
+        // The set price covers the base prices; surcharges are on top (sofa-combo.ts).
+        const qtyOf = (p: { itemId: string }) => items.find((i) => i.id === p.itemId)?.quantity ?? 1;
+        const subsetSumRM = best.subset.reduce((s, p) => s + (p.newBaseRM ?? 0) * qtyOf(p), 0);
         if (subsetSumRM <= comboTotalRM) continue;
         const ratio = comboTotalRM / subsetSumRM;
         let runningGroupSumSen = 0;
         const adjusted: ChangePlan2[] = [];
         for (const p of best.subset) {
           const it = items.find(i => i.id === p.itemId)!;
-          const oldLineSen = (p.newLineRM ?? 0) * 100;
-          const adjustedLineSen = Math.round(oldLineSen * ratio);
           // Same omission, two more copies. The CANONICAL combo engine
           // (lib/sofa-combo.ts) already carries totalHeightPriceSen — and
           // lib/sofa-combo-pass.ts still holds the comment from the last time
@@ -1732,12 +1729,11 @@ app.post("/recompute-co-sofa-prices", async (c) => {
             it.legPriceSen +
             (it.totalHeightPriceSen ?? 0) +
             it.specialOrderPriceSen;
-          const adjustedUnitSen = Math.max(0, Math.round(adjustedLineSen / Math.max(1, it.quantity)));
-          const newBaseSen = Math.max(0, adjustedUnitSen - surchargesPerUnit);
+          const newBaseSen = Math.max(0, Math.round((p.newBaseRM ?? 0) * 100 * ratio));
           const newUnitSen = newBaseSen + surchargesPerUnit;
           const newLineSen = newUnitSen * it.quantity;
           p.newBaseRM = newBaseSen / 100; p.newUnitRM = newUnitSen / 100; p.newLineRM = newLineSen / 100;
-          runningGroupSumSen += newLineSen; adjusted.push(p);
+          runningGroupSumSen += newBaseSen * it.quantity; adjusted.push(p);
         }
         const residualSen = (comboTotalRM * 100) - runningGroupSumSen;
         if (residualSen !== 0 && adjusted.length > 0) {

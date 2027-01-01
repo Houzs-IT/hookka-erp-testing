@@ -155,3 +155,23 @@ test("combo total not cheaper than the pieces → no change", () => {
   assert.equal(r.matches.length, 0);
   assert.equal(r.newBaseByKey.size, 0);
 });
+
+// ── extras on a set (owner 2026-12-26, 2027-01-01) ──────────────────────────
+test("special orders, legs and heights are charged on top of the set price", () => {
+  const lines = [
+    line({ key: "a", sizeCode: "2A(LHF)", basePriceSen: 120000, specialOrderPriceSen: 25000 }),
+    line({ key: "b", sizeCode: "L(RHF)", basePriceSen: 120000, specialOrderPriceSen: 15000, legPriceSen: 2000 }),
+  ];
+  const r = applySofaCombos(lines, [rule({ pricesByHeight: { "28": 220000 } })], OPTS);
+  // The pieces cost the set price; the RM 420 of extras is not in it.
+  assert.equal(r.newBaseByKey.get("a") + r.newBaseByKey.get("b"), 220000);
+  assert.equal(r.totalDiscountSen, 20000);
+});
+
+test("a set already at its price is left alone, however much its extras cost", () => {
+  const lines = [
+    line({ key: "a", sizeCode: "2A(LHF)", basePriceSen: 110000, specialOrderPriceSen: 25000 }),
+    line({ key: "b", sizeCode: "L(RHF)", basePriceSen: 110000, specialOrderPriceSen: 15000 }),
+  ];
+  assert.equal(applySofaCombos(lines, [rule({ pricesByHeight: { "28": 220000 } })], OPTS).newBaseByKey.size, 0);
+});

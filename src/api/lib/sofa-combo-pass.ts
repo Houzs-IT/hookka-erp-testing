@@ -47,10 +47,8 @@ export type ComboPassItem = {
   // lineTotalSen with a bare unit × qty, dropping the per-line discount the
   // caller had already subtracted — so a renegotiated sofa line stored MORE
   // than the operator approved. The combo itself is matched and distributed
-  // on PRE-discount totals (sofa-combo.ts lineTotalOf); the discount comes off
-  // afterwards. sales/create.tsx's preview mirrors this with getGrossLineTotal
-  // (BUG-2026-11-30-646) — before that it used post-discount totals and the
-  // screen disagreed with the save.
+  // on base prices (sofa-combo.ts setBaseTotalSen, which sales/create.tsx's
+  // preview uses too); surcharges and the discount come afterwards.
   discountSen?: number;
   specialOrderPriceSen: number;
   unitPriceSen: number;
@@ -155,10 +153,6 @@ export async function runSofaComboPass(
         basePriceSen: it.basePriceSen,
         divanPriceSen: it.divanPriceSen,
         legPriceSen: it.legPriceSen,
-        // Was a hardcoded 0. It feeds `surchargesPerUnitSen` in
-        // distributeComboUnitPrices, so a zero here hands the surcharge's worth
-        // of the agreed combo total to the BASE price — the set still totals
-        // right, but each line's build-up stops adding up.
         totalHeightPriceSen: it.totalHeightPriceSen ?? 0,
         specialOrderPriceSen: it.specialOrderPriceSen,
         quantity: it.quantity,
