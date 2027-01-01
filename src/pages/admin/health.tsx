@@ -21,6 +21,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { pageBanner } from "@/lib/health-status";
 import type { DayWaits } from "@/lib/slow-times";
+import type { RecentTrouble } from "@/lib/recent-trouble";
 import { SlowTimesCard } from "./slow-times";
 import { FreezeCauses, type FreezeCauseRow } from "./freeze-causes";
 import { ScanTimesCard } from "./scan-times";
@@ -607,7 +608,7 @@ export default function AdminHealthPage() {
   }>(`/api/admin/health/key-probes`, 300);
   const keyResults = keyProbesResp?.data?.results ?? null;
   // The waits the alert email is judged by too; the server picks the day.
-  const { data: waitsResp, loading: waitsLoading } = useCachedJson<{ data: DayWaits | null }>(`/api/admin/health/banner-waits`, 60);
+  const { data: waitsResp, loading: waitsLoading } = useCachedJson<{ data: DayWaits | null; lately?: RecentTrouble | null }>(`/api/admin/health/banner-waits`, 60);
   const { data: feStuckResp } = useCachedJson<{
     success: boolean;
     data: FeStuckRow[];
@@ -772,6 +773,7 @@ export default function AdminHealthPage() {
         {
           // One day's waits say nothing about 7 days or more.
           waits: range === "24h" ? (waitsResp?.data ?? null) : null,
+          lately: range === "24h" ? (waitsResp?.lately ?? null) : null,
           fiveXX: statusBreakdown
             .filter((s) => s.status.startsWith("5"))
             .reduce((a, b) => a + b.count, 0),

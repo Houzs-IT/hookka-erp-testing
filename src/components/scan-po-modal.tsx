@@ -2011,12 +2011,7 @@ function PreviewStep({
             return (
               <div
                 key={it.id}
-                className="flex items-center justify-between gap-3 px-3 py-2 rounded-md text-sm"
-                style={{
-                  background: "var(--bg-warning, #FEF3C7)",
-                  border: "0.5px solid var(--border-warning, #FCD34D)",
-                  color: "var(--text-warning, #92400E)",
-                }}
+                className="flex items-center justify-between gap-3 px-3 py-2 rounded-md text-sm border border-amber-300 bg-amber-50 text-amber-800"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <i
@@ -2042,12 +2037,7 @@ function PreviewStep({
           {failedQueue.map((it) => (
             <div
               key={it.id}
-              className="flex items-center justify-between gap-3 px-3 py-2 rounded-md text-sm"
-              style={{
-                background: "var(--bg-danger, #FEE2E2)",
-                border: "0.5px solid var(--border-danger, #FCA5A5)",
-                color: "var(--text-danger, #991B1B)",
-              }}
+              className="flex items-center justify-between gap-3 px-3 py-2 rounded-md text-sm border border-red-300 bg-red-50 text-red-800"
             >
               <div className="flex items-center gap-2 min-w-0">
                 <i className="ti ti-alert-triangle" aria-hidden>
@@ -2090,7 +2080,7 @@ function PreviewStep({
       <div className="space-y-3 max-h-[65vh] overflow-y-auto">
         {totalCount === 0 && inFlight.length === 0 && (
           <div className="border border-dashed border-[#E2DDD8] rounded-lg p-8 text-center text-sm text-[#6B7280]">
-            No purchase orders ready yet — waiting for the scan to finish.
+            {failedQueue.length > 0 ? "Nothing was read. Press Retry on a file above." : "No purchase orders ready yet — waiting for the scan to finish."}
           </div>
         )}
         {claudeRows.map((row, idx) => (

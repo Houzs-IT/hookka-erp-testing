@@ -86,7 +86,8 @@ function fn(src, name) {
 test("enqueue uploads to Storage and stores only the index", () => {
   const h = fn(outbox, "enqueueEmail");
   assert.match(h, /storeOutboxAttachments\(/);
-  assert.match(h, /attachments \? JSON\.stringify\(attachments\) : null/);
+  assert.match(h, /const kept = attachments \?\? /);
+  assert.match(h, /kept\.length \? JSON\.stringify\(kept\) : null/);
 });
 
 test("the drain resolves Storage refs back to bytes at send time", () => {

@@ -10,6 +10,7 @@
 // scan used) are tracked in a record that keeps the saved invoice's id (lib/scan-doc-recovery.ts): a failed step is
 // retried on its own, and a closed sheet is recovered from /api/scan-queue/pending without a new read.
 // A scan never confirms: Confirm (it posts to the ledger) stays on the invoice page, behind its own permission.
+import { unreadScanWords } from "@/api/lib/scan-reuse";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Camera, ChevronDown, ChevronRight, CircleCheck, FileImage, FileText, FileWarning, Info, Plus, Search, Trash2, TriangleAlert, Upload } from "lucide-react";
@@ -340,7 +341,7 @@ export function ScanPiSheet({ open, onClose }: { open: boolean; onClose: () => v
                           ? finishOnly ? "A draft invoice was saved; a step after it did not finish."
                             : `${v.docs.length} invoice${v.docs.length === 1 ? "" : "s"} ready to review. This is already read, so no new scan is needed.`
                           : v.state === "reading" ? "Still being read."
-                            : `Could not be read${v.error ? ` (${v.error.slice(0, 80)})` : ""}.`}
+                            : unreadScanWords(v.error)}
                       </div>
                       {v.state === "ready" ? (
                         <button type="button" onClick={() => void resumeReady(v)} style={{ ...primary, height: 38, padding: "0 16px", marginTop: 8 }}>{finishOnly ? "Finish saving" : "Review"}</button>

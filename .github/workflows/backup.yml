@@ -201,45 +201,46 @@ jobs:
           # A manifest so a restorer knows how many parts to expect without
           # trusting a directory listing to be complete.
           printf '%s\n' $PARTS > "${BACKUP_FILE}.manifest"
-          curl -sS -X POST "${BASE}/${BACKUP_FILE}.manifest" \
+          MANIFEST_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" -X POST "${BASE}/${BACKUP_FILE}.manifest" \
             -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
             -H "Content-Type: text/plain" \
             -H "x-upsert: true" \
-            --data-binary "@${BACKUP_FILE}.manifest" > /dev/null
-          echo "BACKUP_FIRST_PART=$(echo "$PARTS" | head -1)" >> $GITHUB_ENV
+            --data-binary "@${BACKUP_FILE}.manifest")
+          if [ "$MANIFEST_STATUS" != "200" ] && [ "$MANIFEST_STATUS" != "201" ]; then
+            echo "::error::Upload of the list of parts failed with status $MANIFEST_STATUS"
+            exit 1
+          fi
 
-      - name: Verify upload (size > 1KB)
+      - name: Verify every uploaded part
         env:
           SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: |
-          # Sentinel sanity check: a successful pg_dump on the current
-          # dataset is at minimum a few MB. If we uploaded a near-empty
-          # file the dump silently truncated and the backup is useless.
-          # We HEAD the object via the Supabase Storage info endpoint and
-          # parse the size out of the metadata.
-          #
-          # The upload is now SPLIT into parts, so verify the FIRST part —
-          # ${BACKUP_FILE} itself is never uploaded and asking for it would
-          # 404 (or worse, pass against a stale object from before the split
-          # and certify a backup that no longer exists).
-          INFO_URL="https://${SUPABASE_PROJECT_REF}.supabase.co/storage/v1/object/info/hookka-files/backups/supabase/${BACKUP_FIRST_PART}"
-          RESP=$(curl -sS -X GET "$INFO_URL" \
-            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY")
-          echo "Object info response:"
-          echo "$RESP"
-          # The info endpoint returns JSON like {"size":12345,...}.
-          # Extract the size with a regex (no jq dependency).
-          size=$(echo "$RESP" | grep -oE '"size":[[:space:]]*[0-9]+' | head -1 | grep -oE '[0-9]+')
-          if [ -z "$size" ]; then
-            echo "::error::Could not parse size from Supabase Storage info response"
+          set -euo pipefail
+          # One missing or short part makes the whole backup useless: each is asked
+          # for, and its size compared with the file that was sent.
+          INFO="https://${SUPABASE_PROJECT_REF}.supabase.co/storage/v1/object/info/hookka-files/backups/supabase"
+          parts=0
+          total=0
+          while read -r P; do
+            want=$(stat -c%s "$P")
+            got=$(curl -sS "${INFO}/${P}" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+              | grep -oE '"size":[[:space:]]*[0-9]+' | head -1 | grep -oE '[0-9]+' || true)
+            if [ "$got" != "$want" ]; then
+              echo "::error::$P is ${got:-missing} in Storage, $want bytes were sent"
+              exit 1
+            fi
+            parts=$((parts + 1))
+            total=$((total + want))
+          done < "${BACKUP_FILE}.manifest"
+          # A dump of this database is many MB; a near-empty one is a silent pg_dump failure.
+          if [ "$total" -lt 1048576 ]; then
+            echo "::error::The backup is only $total bytes"
             exit 1
           fi
-          echo "Uploaded size: $size bytes"
-          if [ "$size" -lt 1024 ]; then
-            echo "::error::Backup size $size bytes < 1KB threshold — likely a silent pg_dump failure"
-            exit 1
-          fi
+          echo "$parts part(s), $total bytes, all in Storage"
+          echo "BACKUP_PARTS=$parts" >> "$GITHUB_ENV"
+          echo "BACKUP_BYTES=$total" >> "$GITHUB_ENV"
 
       - name: Prune backups older than 90 days
         env:
@@ -259,7 +260,7 @@ jobs:
             --request POST \
             --header "Content-Type: application/json" \
             --header "x-cron-secret: $CRON_SECRET" \
-            --data '{}' \
+            --data "{\"parts\": ${BACKUP_PARTS}, \"bytes\": ${BACKUP_BYTES}}" \
             'https://hookka-erp-testing.pages.dev/api/internal/backup-prune')
           status=$(echo "$response" | tail -n1 | sed 's/HTTP_STATUS://')
           body=$(echo "$response" | sed '$d')

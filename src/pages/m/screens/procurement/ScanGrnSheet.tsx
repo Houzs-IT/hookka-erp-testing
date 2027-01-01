@@ -9,6 +9,7 @@
 // on the receipt) and a failed attach never undoes the receipt. The create carries an Idempotency-Key reused for a retry
 // of the same body, and the server asks before a second receipt with the same supplier DO number, so neither a dropped
 // connection nor a second scan makes another GRN.
+import { unreadScanWords } from "@/api/lib/scan-reuse";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Camera, ChevronDown, ChevronRight, CircleCheck, FileImage, FileText, FileWarning, Info, Plus, Trash2, TriangleAlert, Upload } from "lucide-react";
@@ -277,7 +278,7 @@ export function ScanGrnSheet({ open, onClose }: { open: boolean; onClose: () => 
                           ? finishOnly ? "A draft receipt was saved; a step after it did not finish."
                             : `${v.docs.length} document${v.docs.length === 1 ? "" : "s"} ready to review. This is already read, so no new scan is needed.`
                           : v.state === "reading" ? "Still being read."
-                            : `Could not be read${v.error ? ` (${v.error.slice(0, 80)})` : ""}.`}
+                            : unreadScanWords(v.error)}
                       </div>
                       {v.state === "ready" ? (
                         <button type="button" onClick={() => void resumeReady(v)} style={{ ...primary, height: 38, padding: "0 16px", marginTop: 8 }}>{finishOnly ? "Finish saving" : "Review"}</button>
