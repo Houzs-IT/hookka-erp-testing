@@ -22,7 +22,7 @@ const banner = (tone, inputs = {}) => ({
 });
 const healthy = () => ({
   db: { ok: true, latency_ms: 12 },
-  emails: { waiting: 3, oldestMinutes: 4, failed24h: 0, failedTotal: 9 },
+  emails: { waiting: 3, oldestMinutes: 4, failed24h: 0, failedTotal: 9, failedOpen: 0, withoutFile: 0 },
   history: { unsaved: 0, oldestMinutes: 0, givenUp: 0 },
   dbSizeBytes: 1.5 * 1024 ** 3,
   scans: { waiting: 0, oldestMinutes: 0, failed24h: 0 },
@@ -46,7 +46,7 @@ test("a healthy system reports ok, and waiting mail is not a problem", () => {
 
 test("statuses say what was measured", () => {
   const s = healthy();
-  s.emails = { waiting: 2, oldestMinutes: 75, failed24h: 0, failedTotal: 0 };
+  s.emails = { waiting: 2, oldestMinutes: 75, failed24h: 0, failedTotal: 0, failedOpen: 0, withoutFile: 0 };
   s.history = null;
   s.banner = { live: false, reason: "Analytics Engine is not configured" };
   s.endpoints = null;
@@ -178,14 +178,15 @@ test("slowest and busiest are three each, with ids and tokens masked", () => {
 /** A database with the three tables, behind the D1-shaped calls the reader makes. */
 function fakeDb() {
   const db = new DatabaseSync(":memory:");
-  db.exec(`CREATE TABLE outbox_emails (status TEXT, created_at TEXT, last_attempt_at TEXT, last_error TEXT);
+  db.exec(`CREATE TABLE outbox_emails (status TEXT, created_at TEXT, last_attempt_at TEXT, last_error TEXT, payload_json TEXT);
     CREATE TABLE audit_dlq (attempted_at TEXT, replayed_at TEXT, attempts INTEGER, error_kind TEXT, error_message TEXT);
     CREATE TABLE scan_queue (status TEXT, created_at TEXT, completed_at TEXT, error TEXT);
-    INSERT INTO outbox_emails VALUES ('PENDING','2026-12-26T03:30:00.000Z',NULL,NULL);
-    INSERT INTO outbox_emails VALUES ('FAILED','2026-12-26T01:00:00.000Z','2026-12-26T01:10:00.000Z','bounced x@y.com');
-    INSERT INTO outbox_emails VALUES ('FAILED','2026-11-01T01:00:00.000Z','2026-11-01T01:10:00.000Z','old');
+    INSERT INTO outbox_emails VALUES ('PENDING','2026-12-26T03:30:00.000Z',NULL,NULL,NULL);
+    INSERT INTO outbox_emails VALUES ('FAILED','2026-12-26T01:00:00.000Z','2026-12-26T01:10:00.000Z','bounced x@y.com',NULL);
+    INSERT INTO outbox_emails VALUES ('FAILED','2026-11-01T01:00:00.000Z','2026-11-01T01:10:00.000Z','Handled by A. old',NULL);
     INSERT INTO audit_dlq VALUES ('2026-12-26T02:00:00.000Z',NULL,0,'audit_events.insert_failed','busy');
-    INSERT INTO scan_queue VALUES ('queued','2026-11-01T00:00:00.000Z',NULL,NULL);`);
+    INSERT INTO scan_queue VALUES ('queued','2026-11-01T00:00:00.000Z',NULL,NULL);
+    INSERT INTO scan_queue VALUES ('failed','2026-12-26T01:00:00.000Z','2026-12-26T03:00:00.000Z','Not finished: closed');`);
   db.function("current_database", () => "test");
   db.function("pg_database_size", (_name) => 3 * 1024 ** 3);
   const stmt = (sql, args = []) => ({
@@ -220,7 +221,7 @@ test("reads the queues and posts the report with the hub key", async (t) => {
   const r = JSON.parse(call.init.body);
   assert.deepEqual(
     [r.counts.emails_waiting, r.counts.emails_failed_24h, r.counts.emails_failed_total, r.counts.history_not_saved, r.counts.scans_waiting],
-    [1, 1, 2, 1, 0],
+    [1, 1, 2, 1, 1],
   );
   assert.equal(r.checks.find((c) => c.key === "email").status, "warning");
   assert.equal(r.problems.length, 1);
@@ -280,7 +281,7 @@ test("the report names where the errors were: one line per place, the most frequ
 test("a day of failed mails does not push the errors off the list", async (t) => {
   const db = fakeDb();
   for (let i = 0; i < 15; i++) {
-    db.raw.exec(`INSERT INTO outbox_emails VALUES ('FAILED','2026-12-26T03:00:00.000Z','2026-12-26T03:${10 + i}:00.000Z','refused');
+    db.raw.exec(`INSERT INTO outbox_emails VALUES ('FAILED','2026-12-26T03:00:00.000Z','2026-12-26T03:${10 + i}:00.000Z','refused',NULL);
       INSERT INTO scan_queue VALUES ('failed','2026-12-26T03:00:00.000Z','2026-12-26T03:${10 + i}:00.000Z','unreadable');`);
   }
   let body;

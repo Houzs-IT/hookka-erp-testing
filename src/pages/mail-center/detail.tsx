@@ -36,6 +36,7 @@ import {
   MAIL_ATTACH_MAX_TOTAL_BYTES,
 } from "@/api/lib/mail-attachments";
 import { cn } from "@/lib/utils";
+import { FILE_NOT_SAVED } from "@/lib/mail-words";
 import {
   patchThreadStarred,
   patchThreadLabels,
@@ -106,6 +107,7 @@ type MailAttachment = {
   sizeBytes: number;
   contentId?: string;
   url: string | null;
+  notSaved?: boolean;
 };
 
 type MailMessage = {
@@ -1237,7 +1239,7 @@ export default function MailCenterDetailPage({
                                   // file but make clear it can't be opened.
                                   <span
                                     key={a.id}
-                                    className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-muted/30 px-2.5 py-1 text-xs text-muted-foreground"
+                                    className={cn("inline-flex max-w-full items-center gap-1.5 border border-border bg-muted/30 px-2.5 py-1 text-xs text-muted-foreground", a.notSaved ? "flex-wrap rounded-md" : "rounded-full")}
                                     title={`${a.filename} (unavailable)`}
                                   >
                                     <Paperclip className="h-3 w-3 shrink-0" />
@@ -1247,6 +1249,7 @@ export default function MailCenterDetailPage({
                                         ({formatBytes(a.sizeBytes)})
                                       </span>
                                     )}
+                                    {a.notSaved && <span className="basis-full text-red-700">{FILE_NOT_SAVED}</span>}
                                   </span>
                                 ),
                               )}

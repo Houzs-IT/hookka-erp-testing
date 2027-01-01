@@ -22,6 +22,7 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { resolveWorkerToken } from "./worker-auth";
 import { clockReminderTargets } from "../lib/clock-reminder";
+import { noteJob, notePush } from "../lib/job-notes";
 import {
   sendPush,
   type PushPayload,
@@ -254,6 +255,7 @@ app.post("/clock-reminder", async (c) => {
   const result = targets.length
     ? await sendPushToSubscribers(c.var.DB, c.env, { ...payload, targetWorkerIds: targets })
     : { sent: 0, failed: 0, pruned: 0 };
+  await noteJob(c.env.SESSION_CACHE, "clock-reminder");
   return c.json({ success: true, kind, ...result, leftOut: workerIds.length - targets.length });
 });
 
@@ -402,6 +404,9 @@ export async function pushKeepingDevices(
   console.log(
     `[push/send] candidates=${subs.length} sent=${sent} failed=${failed} dead=${deadEndpoints.length}`,
   );
+
+  // A device that is gone is no failure of ours: it is removed.
+  await notePush(env.SESSION_CACHE, sent, failed - deadEndpoints.length);
 
   return { sent, failed, dead: deadEndpoints };
 }

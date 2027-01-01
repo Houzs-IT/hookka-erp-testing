@@ -8505,8 +8505,11 @@
    "module": "internal",
    "file": "src/api/worker.ts",
    "permissions": [],
-   "bodyKeys": [],
-   "readsBody": false,
+   "bodyKeys": [
+    "bytes",
+    "parts"
+   ],
+   "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
@@ -10285,6 +10288,22 @@
     "id": ":id"
    },
    "reviewed": true
+  },
+  {
+   "method": "POST",
+   "path": "/api/mail-center/outbox/:id/handled",
+   "module": "mail-center",
+   "file": "src/api/routes/mail-center.ts",
+   "permissions": [
+    "mail-center:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": "/api/mail-center/outbox/:id",
+   "audit": "route (after only)",
+   "tier": "normal",
+   "reason": ""
   },
   {
    "method": "PUT",

@@ -46,6 +46,12 @@
    a normal enqueue, and the **traffic clock** below.
 
 The Auto-sent log (`GET /outbox`, `/outbox/:id`) leaves these rows out: they live on their thread.
+Each try carries a key the provider recognises; a try without an answer is repeated with the same one.
+A system email that failed, or went out without its file, is `open` until somebody presses "Mark as
+dealt with" (`POST /outbox/:id/handled`, nothing is sent); System Health stays yellow until then.
+
+An incoming file that is not stored has an `email_attachments` row with an empty `storage_path`
+(`notSaved` in the thread read) and is tried again when `mail-sync` hands the mail over again.
 
 ## Delivered / Bounced (Houzs row 20)
 

@@ -1,0 +1,211 @@
+// ---------------------------------------------------------------------------
+// Lights of the health report (health-hub.ts) for work nobody is watching:
+// incoming email, sign-out notices to the company chat, the ledger, the backup,
+// phone notices and sister-company orders.
+//
+// Each says what it compared. What has not been measured reads "Not measured" and
+// is never green; a job that leaves no note for its own limit turns yellow, also
+// when it never left one. Everything here only reads.
+// ---------------------------------------------------------------------------
+import type { HubCheck } from "./health-hub";
+import { waitingNotices } from "./connect-notify";
+import { findMirrorsMissing } from "./intercompany-mirror-create";
+import { readJob, readPush, type JobNote, type PushDay } from "./job-notes";
+
+/** null in any field means "could not be read", never "nothing there". */
+export interface JobSignals {
+  mailIn: { note: JobNote; filesNotSaved: number } | null;
+  chatNotices: { waiting: number; oldestMinutes: number } | "off" | null;
+  ledger: { note: JobNote; missing: number } | null;
+  backup: JobNote | null;
+  push: { reminder: JobNote; today: PushDay } | "off" | null;
+  /** `off`: copying orders to a sister company is switched off. */
+  sister: { missing: number } | "off" | null;
+}
+
+const HOUR = 3_600_000;
+// mail-sync hands over every mail of the last three days at each run, so a quiet day still
+// leaves a note. GitHub starts its timers up to hours late.
+const MAIL_IN_LATE_H = 8;
+// Both run once a night: one missed night and half a day.
+const NIGHTLY_LATE_H = 36;
+// 08:00 and 18:00 in Malaysia: the longest normal gap is 14 hours.
+const REMINDER_LATE_H = 20;
+const NOTICE_LATE_MIN = 15;
+/** Below this many failed phone notices a proportion says nothing. */
+const PUSH_FAILED_MIN = 5;
+/** An invoice gets one night to reach the ledger by itself. */
+const LEDGER_GRACE_H = 36;
+/** Older orders are not looked at: they may be from before the company was set up as a sister. */
+export const SISTER_DAYS = 30;
+
+export function age(minutes: number): string {
+  if (minutes < 120) return `${minutes} min`;
+  if (minutes < 2880) return `${Math.round(minutes / 60)} hours`;
+  return `${Math.round(minutes / 1440)} days`;
+}
+
+export const unread = (key: string, label: string): HubCheck => ({
+  key,
+  label,
+  value: "Not read",
+  status: "warning",
+  summary: "Could not be checked this time. If this stays, IT should look at the database and the server logs.",
+});
+
+type Base = { key: string; label: string };
+
+/** Late, or never seen: null when the job is on time. */
+function lateness(base: Base, note: JobNote, limitH: number, late: string, nowMs: number): HubCheck | null {
+  const since = Math.round((nowMs - Date.parse(note.at ?? note.since)) / 60_000);
+  if (since > limitH * 60) {
+    return { ...base, value: note.at ? `Last time ${age(since)} ago` : `Not seen for ${age(since)}`, status: "warning", summary: late };
+  }
+  return note.at ? null : { ...base, value: "Not measured", status: "off", summary: "Not measured yet: it has not run since this check was added." };
+}
+
+function mailInCheck(s: JobSignals["mailIn"], nowMs: number): HubCheck {
+  const base = { key: "mail_in", label: "Incoming email" };
+  if (!s) return unread(base.key, base.label);
+  if (s.filesNotSaved > 0) {
+    return {
+      ...base,
+      value: `${s.filesNotSaved} file${s.filesNotSaved === 1 ? "" : "s"} not saved`,
+      status: "warning",
+      summary: "A file that came with an email is not in the system. Open the email in Mail Center, get the file from the mailbox or the sender, then archive the email.",
+    };
+  }
+  return lateness(base, s.note, MAIL_IN_LATE_H, "No email has been brought in from the mailboxes. IT: look at the Mail Sync run on GitHub.", nowMs)
+    ?? { ...base, value: "Coming in", status: "ok", summary: "Email is being brought in, and every file that came with it is saved." };
+}
+
+function noticesCheck(s: JobSignals["chatNotices"]): HubCheck {
+  const base = { key: "chat_sign_out", label: "Sign-out notices to the chat" };
+  if (s === "off") return { ...base, value: "Not set up", status: "off", summary: "The key for the company chat is not set, so the chat is not told about changed passwords." };
+  if (!s) return unread(base.key, base.label);
+  const late = s.waiting > 0 && s.oldestMinutes >= NOTICE_LATE_MIN;
+  return {
+    ...base,
+    value: `${s.waiting} waiting`,
+    status: late ? "warning" : "ok",
+    summary: late
+      ? `The chat has not accepted a notice for ${age(s.oldestMinutes)}: somebody with a changed password or a closed account may still be signed in there. It is sent again every 5 minutes.`
+      : "The chat was told about every changed password and closed account.",
+  };
+}
+
+function ledgerCheck(s: JobSignals["ledger"], nowMs: number): HubCheck {
+  const base = { key: "ledger", label: "Purchase invoices in the ledger" };
+  if (!s) return unread(base.key, base.label);
+  if (s.missing > 0) {
+    return {
+      ...base,
+      value: `${s.missing} not in the ledger`,
+      status: "warning",
+      summary: `${s.missing} purchase invoice(s) are confirmed but not in the ledger. Open Purchase Invoices and press Post to GL; if some stay, tell IT.`,
+    };
+  }
+  return lateness(base, s.note, NIGHTLY_LATE_H, "All invoices are in the ledger, but the nightly check has not finished. IT: look at the nightly-pi-gl-backfill run on GitHub.", nowMs)
+    ?? { ...base, value: "All there", status: "ok", summary: "Every confirmed purchase invoice is in the ledger." };
+}
+
+function backupCheck(note: JobSignals["backup"], nowMs: number): HubCheck {
+  const base = { key: "backup", label: "Daily backup" };
+  if (!note) return unread(base.key, base.label);
+  const mb = Math.round((note.facts?.bytes ?? 0) / 1024 ** 2);
+  return lateness(base, note, NIGHTLY_LATE_H, "No complete backup was made. IT: look at the Daily Postgres Backup run on GitHub.", nowMs)
+    ?? { ...base, value: `${mb} MB`, status: "ok", summary: `The last backup was uploaded whole: ${note.facts?.parts ?? 0} parts, each checked for its size. Restoring it is not tested here.` };
+}
+
+function pushCheck(s: JobSignals["push"], nowMs: number): HubCheck {
+  const base = { key: "phone_notices", label: "Phone notices" };
+  if (s === "off") return { ...base, value: "Not set up", status: "off", summary: "The keys for phone notices are not set, so no reminder or announcement reaches a phone." };
+  if (!s) return unread(base.key, base.label);
+  const { sent, failed } = s.today;
+  if (failed >= PUSH_FAILED_MIN && failed >= sent) {
+    return { ...base, value: `${failed} failed, ${sent} sent`, status: "warning", summary: "Most phone notices failed today. IT: look for \"push/send\" in the server log and check the keys for phone notices." };
+  }
+  return lateness(base, s.reminder, REMINDER_LATE_H, "The clock-in and clock-out reminder did not run. IT: look at the timer worker and its key for phone notices.", nowMs)
+    ?? { ...base, value: `${sent} sent, ${failed} failed`, status: "ok", summary: "The clock reminders run, and phone notices go out." };
+}
+
+function sisterCheck(s: JobSignals["sister"]): HubCheck {
+  const base = { key: "sister_orders", label: "Orders to a sister company" };
+  if (s === "off") return { ...base, value: "Off", status: "off", summary: "Copying a purchase order to the sister company is switched off in Settings." };
+  if (!s) return unread(base.key, base.label);
+  return s.missing > 0
+    ? {
+        ...base,
+        value: `${s.missing} without a sales order`,
+        status: "warning",
+        summary: `${s.missing} purchase order(s) to a sister company in the last ${SISTER_DAYS} days have no sales order there. Tell that company; IT checks why the copy was not made.`,
+      }
+    : { ...base, value: "All there", status: "ok", summary: `Every purchase order to a sister company in the last ${SISTER_DAYS} days has its sales order.` };
+}
+
+/** Nothing when the caller did not ask for these (a test, or an older caller). */
+export function jobChecks(s: JobSignals | undefined, nowMs: number): HubCheck[] {
+  if (!s) return [];
+  return [mailInCheck(s.mailIn, nowMs), noticesCheck(s.chatNotices), ledgerCheck(s.ledger, nowMs), backupCheck(s.backup, nowMs), pushCheck(s.push, nowMs), sisterCheck(s.sister)];
+}
+
+type JobEnv = { SESSION_CACHE: KVNamespace; CONNECT_LOGIN_KEY?: string; VAPID_PUBLIC_KEY?: string; VAPID_PRIVATE_KEY?: string };
+
+async function attempt<T>(name: string, read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read();
+  } catch (e) {
+    console.warn(`[health-jobs] ${name} not read:`, e instanceof Error ? e.message : String(e));
+    return null;
+  }
+}
+
+const count = async (stmt: D1PreparedStatement): Promise<number> => {
+  const n = Number((await stmt.first<{ n: number | string }>())?.n);
+  if (!Number.isFinite(n)) throw new Error("no count returned");
+  return n;
+};
+
+export async function readJobSignals(db: D1Database, env: JobEnv, now: Date): Promise<JobSignals> {
+  const kv = env.SESSION_CACHE;
+  const nowIso = now.toISOString();
+  const before = (hours: number) => new Date(now.getTime() - hours * HOUR).toISOString();
+  // One after the other: this site holds one database connection.
+  return {
+    mailIn: await attempt("incoming email", async () => ({
+      note: await readJob(kv, "mail-in", nowIso),
+      filesNotSaved: await count(db.prepare(
+        `SELECT COUNT(*) AS n FROM email_attachments a
+           JOIN email_messages m ON m.id = a.message_id
+           JOIN email_threads t ON t.id = m.thread_id
+          WHERE COALESCE(a.storage_path, '') = '' AND t.status <> 'closed' AND t.trashed_at IS NULL`,
+      )),
+    })),
+    chatNotices: !(env.CONNECT_LOGIN_KEY ?? "").trim() ? "off" : await attempt("sign-out notices", async () => {
+      const waiting = await waitingNotices(kv);
+      return { waiting: waiting.length, oldestMinutes: waiting[0] ? Math.round((now.getTime() - Date.parse(waiting[0].at)) / 60_000) : 0 };
+    }),
+    ledger: await attempt("ledger", async () => ({
+      note: await readJob(kv, "ledger", nowIso),
+      // The same rule as the nightly posting (backfillPiGlPostings in routes/purchase-invoices.ts).
+      missing: await count(db.prepare(
+        `SELECT COUNT(*) AS n FROM purchase_invoices p
+          WHERE p.org_id = 'hookka' AND p.status NOT IN ('DRAFT','CANCELLED')
+            AND LOWER(COALESCE(CAST(p.is_opening AS TEXT), '0')) NOT IN ('1','true','t')
+            AND COALESCE(p.created_at, '') < ?
+            AND NOT EXISTS (SELECT 1 FROM ledger_journal_entries l
+                             WHERE l.org_id = p.org_id AND l.source_type = 'purchase_invoice' AND l.source_id = p.id)`,
+      ).bind(before(LEDGER_GRACE_H))),
+    })),
+    backup: await attempt("backup", () => readJob(kv, "backup", nowIso)),
+    push: !env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY ? "off" : await attempt("phone notices", async () => ({
+      reminder: await readJob(kv, "clock-reminder", nowIso),
+      today: await readPush(kv, nowIso),
+    })),
+    sister: await attempt("sister-company orders", async () => {
+      // A minute for the copy that is being made right now.
+      const missing = await findMirrorsMissing(db, before(SISTER_DAYS * 24), new Date(now.getTime() - 60_000).toISOString());
+      return missing === null ? "off" as const : { missing };
+    }),
+  };
+}

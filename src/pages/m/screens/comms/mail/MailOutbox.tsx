@@ -3,11 +3,13 @@
 // the time that fits the status, attempts, the error, the body (sandboxed
 // HTML or text) and the attachment downloads (GET /outbox/:id/attachments/:i/download).
 // ---------------------------------------------------------------------------
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { CircleAlert, CloudOff, Download, FileText, RotateCw } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { csrfHeaders } from "@/lib/csrf";
 import { C, Column, CommsScreen, GhostButton, PageBar, PrimaryButton, Skeletons, StateCard } from "../comms-kit";
 import { emailSrcDoc, fullWhen, looksLikeHtml, outboxStatusLabel, outboxWhen, type OutboxDetail } from "./mail-lib";
+import { HANDLED_HINT, MARK_HANDLED } from "@/lib/mail-words";
 import { MiniPill } from "./mail-ui";
 import { outboxTone } from "./MailList";
 
@@ -38,11 +40,12 @@ export function MailOutboxDetail({ id, onBack }: { id: string; onBack: () => voi
                   </div>
                 ))}
               </section>
-              {(d.status || "").toUpperCase() === "FAILED" && d.lastError ? (
+              {((d.status || "").toUpperCase() === "FAILED" || d.open) && d.lastError ? (
                 <div role="alert" style={{ display: "flex", gap: 8, padding: "10px 12px", borderRadius: 12, background: C.redBg, color: C.red, fontSize: 12.5, lineHeight: 1.45, wordBreak: "break-word" }}>
                   <CircleAlert size={16} strokeWidth={2} style={{ flex: "none" }} /><span>{d.lastError}</span>
                 </div>
               ) : null}
+              {d.open ? <MarkHandled id={id} onDone={() => q.refresh()} /> : null}
               <section style={{ borderRadius: 18, background: C.card, boxShadow: "var(--mc-msg-sh)", padding: "13px 14px" }}>
                 <div style={{ fontSize: 14.5, fontWeight: 700, wordBreak: "break-word" }}>{d.subject || "(no subject)"}</div>
                 {html ? <Frame html={html} /> : <div style={{ marginTop: 8, fontSize: 13.5, lineHeight: 1.55, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{d.bodyText?.trim() || "(empty)"}</div>}
@@ -64,6 +67,31 @@ export function MailOutboxDetail({ id, onBack }: { id: string; onBack: () => voi
         </div>
       </Column>
     </CommsScreen>
+  );
+}
+
+function MarkHandled({ id, onDone }: { id: string; onDone: () => void }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const save = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/mail-center/outbox/${encodeURIComponent(id)}/handled`, { method: "POST", headers: csrfHeaders() });
+      if (res.ok) onDone();
+      else setError("Could not be saved. Try again.");
+    } catch {
+      setError("Could not be saved. Check the connection and try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div style={{ display: "grid", gap: 6 }}>
+      <GhostButton height={44} onClick={() => { if (!saving) void save(); }}>{saving ? "Saving" : MARK_HANDLED}</GhostButton>
+      <span style={{ fontSize: 12, color: C.muted, textAlign: "center" }}>{HANDLED_HINT}</span>
+      {error ? <span role="alert" style={{ fontSize: 12, color: C.red, textAlign: "center" }}>{error}</span> : null}
+    </div>
   );
 }
 

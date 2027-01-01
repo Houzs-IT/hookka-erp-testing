@@ -40,7 +40,7 @@ export type MailThread = {
   hasOutbound: boolean;
 };
 
-export type MailAttachment = { id: string; filename: string; contentType: string; sizeBytes: number; url: string | null };
+export type MailAttachment = { id: string; filename: string; contentType: string; sizeBytes: number; url: string | null; notSaved?: boolean };
 export type MailAck = { id: string; address: string; userId: string | null; userName: string; dueAt: string; ackedAt: string | null; chasedAt: string | null };
 export type MailMessage = {
   id: string;
@@ -75,7 +75,7 @@ export type DirectoryPerson = { key: string; userId: string | null; name: string
 export type Directory = { me: DirectoryPerson | null; department: DirectoryPerson[]; team: DirectoryPerson[]; managers: DirectoryPerson[]; everyone: DirectoryPerson[] };
 export type OutboxItem = { id: string; toAddress: string; subject: string; status: string; attempts: number; lastError: string | null; sentAt: string | null; createdAt: string; snippet: string; attachmentNames: string[] };
 export type OutboxCounts = { sent: number; failed: number; pending: number };
-export type OutboxDetail = { toAddress: string; subject: string; status: string; attempts: number; lastError: string | null; lastAttemptAt: string | null; sentAt: string | null; createdAt: string; bodyText: string; bodyHtml: string; attachmentNames: string[] };
+export type OutboxDetail = { toAddress: string; subject: string; status: string; attempts: number; lastError: string | null; open?: boolean; lastAttemptAt: string | null; sentAt: string | null; createdAt: string; bodyText: string; bodyHtml: string; attachmentNames: string[] };
 
 // ---- folders ------------------------------------------------------------------------
 // Desktop Folder (index.tsx), "autosent" as desktop names it.

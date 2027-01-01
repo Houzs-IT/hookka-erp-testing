@@ -18,6 +18,9 @@ import { ensureAuditDlq, MAX_ATTEMPTS } from "./audit-replay";
 import { findOrdersLeft } from "./finish-left-orders";
 import { stepWords, type BackgroundRun } from "./background-run";
 import { mytYmd } from "./on-time-delivery";
+import { age, jobChecks, unread, type JobSignals } from "./health-jobs";
+import { HANDLED_BY, SENT_WITHOUT_FILE } from "./email-outbox";
+import { NOT_FINISHED } from "./scan-reuse";
 
 export type HubStatus = "ok" | "warning" | "critical" | "off";
 
@@ -56,7 +59,17 @@ export interface RecentFigures {
   errorHours: number;
   /** Server errors of the last OVER_AFTER_HOURS that came one by one, as during a release. */
   fewErrors: number;
+  /** People who met a screen error in the last OVER_AFTER_HOURS; left out = not measured. */
+  screenPeople?: number | null;
 }
+
+/** A reply has no "dealt with" button, its conversation says what happened: it counts for one day (the bound time). */
+const STILL_COUNTS = `(last_attempt_at >= ? OR COALESCE(payload_json, '') NOT LIKE '{"kind":"mail-center-send"%')`;
+/** Failed and nobody dealt with it. */
+const FAILED_OPEN = `status = 'FAILED' AND COALESCE(last_error, '') NOT LIKE '${HANDLED_BY}%' AND ${STILL_COUNTS}`;
+
+/** One person whose old page asks for a file of the last release is no trouble; nor are three. */
+const SCREEN_PEOPLE_OVER = 3;
 
 /** From this many server errors in one clock hour it is trouble; below it, single errors. */
 export const TROUBLE_ERRORS_MIN = 5;
@@ -84,7 +97,8 @@ export interface EndpointRow {
 /** null in any field means "could not be read", never "nothing there". */
 export interface HubSignals {
   db: HubHealthReport["db"];
-  emails: { waiting: number; oldestMinutes: number; failed24h: number; failedTotal: number } | null;
+  /** `failedOpen`: failed at any time and nobody dealt with it; `withoutFile`: sent, but a file of it was not there. */
+  emails: { waiting: number; oldestMinutes: number; failed24h: number; failedTotal: number; failedOpen: number; withoutFile: number } | null;
   /** `givenUp` of the `unsaved` are no longer retried by the replay job. */
   history: { unsaved: number; oldestMinutes: number; givenUp: number } | null;
   dbSizeBytes: number | null;
@@ -99,6 +113,7 @@ export interface HubSignals {
   /** Like `endpoints`: null leaves the check out. */
   slowTimes: SlowTimes | null;
   scanTimes?: ScanTimes | null;
+  jobs?: JobSignals;
   problems: HubProblem[];
 }
 
@@ -153,20 +168,6 @@ export function maskRoute(path: string): string {
     .join("/");
 }
 
-const unread = (key: string, label: string): HubCheck => ({
-  key,
-  label,
-  value: "Not read",
-  status: "warning",
-  summary: "Could not be checked this time. If this stays, IT should look at the database and the server logs.",
-});
-
-function age(minutes: number): string {
-  if (minutes < 120) return `${minutes} min`;
-  if (minutes < 2880) return `${Math.round(minutes / 60)} hours`;
-  return `${Math.round(minutes / 1440)} days`;
-}
-
 function databaseCheck(db: HubSignals["db"]): HubCheck {
   return db.ok
     ? { key: "database", label: "Database", value: `${db.latency_ms} ms`, status: "ok", summary: "The database answers." }
@@ -189,17 +190,26 @@ function emailCheck(e: HubSignals["emails"]): HubCheck {
       summary: `Emails are not going out: the oldest has waited ${age(e.oldestMinutes)}. IT: check the mail provider key and the timer worker.`,
     };
   }
-  if (e.failed24h > 0) {
+  if (e.failedOpen > 0) {
     return {
       ...base,
+      value: `${e.failedOpen} not sent`,
       status: "warning",
-      summary: `${e.failed24h} email(s) gave up in the last 24 hours. Open Mail Center, Auto-sent, and send them again.`,
+      summary: `${e.failedOpen} email(s) never went out. Get the document to the person, then open it in Mail Center, Auto-sent, and press Mark as dealt with. A reply that failed shows in its conversation.`,
+    };
+  }
+  if (e.withoutFile > 0) {
+    return {
+      ...base,
+      value: `${e.withoutFile} without their file`,
+      status: "warning",
+      summary: `${e.withoutFile} email(s) went out without their file. Send the file another way, then open it in Mail Center, Auto-sent, and press Mark as dealt with.`,
     };
   }
   if (e.waiting > 0 && e.oldestMinutes >= EMAIL_LATE_MIN) {
     return { ...base, status: "warning", summary: `Emails are slow: the oldest has waited ${age(e.oldestMinutes)}. Check again shortly.` };
   }
-  return { ...base, status: "ok", summary: "Emails are going out." };
+  return { ...base, status: "ok", summary: "Emails are going out, and none is waiting for a person." };
 }
 
 function historyCheck(h: HubSignals["history"]): HubCheck {
@@ -294,7 +304,8 @@ export const isOver = (lastAt: string | null, nowMs: number): boolean => !lastAt
 function dayIsOver(i: HealthInputs, r: RecentFigures | null | undefined, nowMs: number): boolean {
   return !!r && r.requests >= OVER_REQUESTS_MIN && r.p95 < 1500 && isOver(r.lastErrorAt, nowMs) && r.errorHours <= 2
     && r.fewErrors <= r.requests / 50
-    && i.feErrCount <= 10 && !i.keysRefused?.length && !i.keysNoAnswer?.length;
+    && (typeof r.screenPeople === "number" ? r.screenPeople <= SCREEN_PEOPLE_OVER : i.feErrCount <= 10)
+    && !i.lately?.mainFailing.length && !i.keysRefused?.length && !i.keysNoAnswer?.length;
 }
 
 /** Malaysia time, HH:MM. */
@@ -450,6 +461,7 @@ export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthRepor
     endpointCheck(s.endpoints),
     slow,
     scanTimesCheck(s.scanTimes),
+    ...jobChecks(s.jobs, Date.parse(nowIso)),
   ]
     .filter((c): c is HubCheck => c !== null)
     .slice(0, MAX_CHECKS)
@@ -463,6 +475,8 @@ export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthRepor
     emails_waiting: s.emails?.waiting ?? null,
     emails_failed_24h: s.emails?.failed24h ?? null,
     emails_failed_total: s.emails?.failedTotal ?? null,
+    emails_failed_open: s.emails?.failedOpen ?? null,
+    emails_without_file: s.emails?.withoutFile ?? null,
     history_not_saved: s.history?.unsaved ?? null,
     history_given_up: s.history?.givenUp ?? null,
     db_size_gb: s.dbSizeBytes === null ? null : Math.round((s.dbSizeBytes / GB) * 100) / 100,
@@ -535,6 +549,8 @@ export interface HealthHubDeps {
   measureScanTimes?: () => Promise<ScanTimes | null>;
   /** Where the errors of the last day were (error-places.ts). */
   measureErrorPlaces: () => Promise<HubProblem[] | null>;
+  /** Work nobody is watching (health-jobs.ts). */
+  readJobs?: () => Promise<JobSignals>;
   /** The last run of the five-minute job (background-run.ts). */
   readBackground?: () => Promise<BackgroundRun | null>;
   now?: Date;
@@ -581,15 +597,22 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
       .first<{ n: number | string; oldest: unknown }>();
     const failed = await db
       .prepare(
-        "SELECT COUNT(*) AS total, SUM(CASE WHEN last_attempt_at >= ? THEN 1 ELSE 0 END) AS recent FROM outbox_emails WHERE status = 'FAILED'",
+        `SELECT SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS total,
+                SUM(CASE WHEN status = 'FAILED' AND last_attempt_at >= ? THEN 1 ELSE 0 END) AS recent,
+                SUM(CASE WHEN ${FAILED_OPEN} THEN 1 ELSE 0 END) AS open,
+                SUM(CASE WHEN status = 'SENT' AND ${STILL_COUNTS} THEN 1 ELSE 0 END) AS nofile
+           FROM outbox_emails
+          WHERE status = 'FAILED' OR (status = 'SENT' AND last_error LIKE '${SENT_WITHOUT_FILE}%')`,
       )
-      .bind(since)
-      .first<{ total: number | string; recent: number | string | null }>();
+      .bind(since, since, since)
+      .first<{ total: number | string | null; recent: number | string | null; open: number | string | null; nofile: number | string | null }>();
     return {
       waiting: num(waiting?.n),
       oldestMinutes: minutesSince(waiting?.oldest, now),
       failed24h: num(failed?.recent),
       failedTotal: num(failed?.total),
+      failedOpen: num(failed?.open),
+      withoutFile: num(failed?.nofile),
     };
   });
 
@@ -612,19 +635,23 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
   });
 
   signals.scans = await attempt("scans", async () => {
-    // Only the last day: a row whose upload window was closed stays queued for ever.
+    // Whatever its age: the sweep closes what was left in a closed upload window (scan-queue.ts).
     const waiting = await db
       .prepare(
-        "SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM scan_queue WHERE status IN ('queued','processing') AND created_at >= ?",
+        "SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM scan_queue WHERE status IN ('queued','processing')",
       )
-      .bind(since)
       .first<{ n: number | string; oldest: unknown }>();
     const failed = await db
-      .prepare("SELECT COUNT(*) AS n FROM scan_queue WHERE status = 'failed' AND completed_at >= ?")
+      .prepare(`SELECT COUNT(*) AS n FROM scan_queue WHERE status = 'failed' AND completed_at >= ? AND COALESCE(error, '') NOT LIKE '${NOT_FINISHED}%'`)
       .bind(since)
       .first<{ n: number | string }>();
     return { waiting: num(waiting?.n), oldestMinutes: minutesSince(waiting?.oldest, now), failed24h: num(failed?.n) };
   });
+
+  if (deps.readJobs) {
+    signals.jobs = (await attempt("work nobody watches", deps.readJobs))
+      ?? { mailIn: null, chatNotices: null, ledger: null, backup: null, push: null, sister: null };
+  }
 
   signals.goodsLeft = await attempt("finished goods", async () => {
     // Today's are left out: the five-minute job may still be on its way to them.
@@ -635,7 +662,7 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
   const emailProblems = await attempt("failed emails", async () => {
     const r = await db
       .prepare(
-        "SELECT last_attempt_at AS at, last_error AS error FROM outbox_emails WHERE status = 'FAILED' AND last_attempt_at >= ? ORDER BY last_attempt_at DESC LIMIT 15",
+        `SELECT last_attempt_at AS at, last_error AS error FROM outbox_emails WHERE ${FAILED_OPEN} ORDER BY last_attempt_at DESC LIMIT 15`,
       )
       .bind(since)
       .all<{ at: unknown; error: unknown }>();
@@ -663,7 +690,7 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
   const scanProblems = await attempt("failed scans", async () => {
     const r = await db
       .prepare(
-        "SELECT completed_at AS at, error AS error FROM scan_queue WHERE status = 'failed' AND completed_at >= ? ORDER BY completed_at DESC LIMIT 15",
+        `SELECT completed_at AS at, error AS error FROM scan_queue WHERE status = 'failed' AND completed_at >= ? AND COALESCE(error, '') NOT LIKE '${NOT_FINISHED}%' ORDER BY completed_at DESC LIMIT 15`,
       )
       .bind(since)
       .all<{ at: unknown; error: unknown }>();

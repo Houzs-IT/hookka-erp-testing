@@ -12,3 +12,6 @@ export function isReusableRead(kind: string, rawJson: unknown): boolean {
   const pos = (raw as { pos?: unknown } | null)?.pos;
   return Array.isArray(pos) && pos.some((p) => Array.isArray((p as { items?: unknown } | null)?.items) && (p as { items: unknown[] }).items.length > 0);
 }
+
+/** Start of the error on a file the sweep closed: nobody waits for it, so it is no failure. */
+export const NOT_FINISHED = "Not finished: ";

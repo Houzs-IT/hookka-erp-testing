@@ -67,6 +67,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useIncrementalList } from "@/components/ui/incremental-list";
 import { cn } from "@/lib/utils";
+import { HANDLED_HINT, MARK_HANDLED } from "@/lib/mail-words";
 import { ComposeDialog } from "./compose";
 import { pickDefaultFromAddress } from "./mail-from-default";
 import { VisibilityPanel } from "./visibility-panel";
@@ -2305,6 +2306,8 @@ type OutboxDetail = {
   status: string;
   attempts: number;
   lastError: string | null;
+  /** Failed, or sent without its file, and nobody dealt with it yet. */
+  open?: boolean;
   lastAttemptAt: string | null;
   sentAt: string | null;
   createdAt: string;
@@ -2371,6 +2374,22 @@ function OutboxDetailView({
       alive = false;
     };
   }, [id]);
+
+  const [saving, setSaving] = useState(false);
+  const markHandled = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/mail-center/outbox/${encodeURIComponent(id)}/handled`, { method: "POST", headers: csrfHeaders() });
+      const j = (await res.json().catch(() => null)) as { lastError?: string; error?: string } | null;
+      if (res.ok && j?.lastError) setData((d) => (d ? { ...d, lastError: j.lastError!, open: false } : d));
+      else setError(j?.error ?? "Could not be saved. Try again.");
+    } catch {
+      setError("Could not be saved. Check the connection and try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   // Render the body the same way the inbox detail does: prefer the HTML part,
   // fall back to a HTML-looking text part, else plain text in a <pre>.
@@ -2453,10 +2472,18 @@ function OutboxDetailView({
                 </span>
               )}
             </div>
-            {data.status === "FAILED" && data.lastError && (
+            {(data.status === "FAILED" || data.open) && data.lastError && (
               <p className="rounded-md border border-red-100 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700">
-                Error: {data.lastError}
+                {data.status === "FAILED" ? "Error: " : ""}{data.lastError}
               </p>
+            )}
+            {data.open && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="outline" disabled={saving} onClick={() => void markHandled()}>
+                  {saving ? "Saving…" : MARK_HANDLED}
+                </Button>
+                <span className="text-[11px] text-muted-foreground">{HANDLED_HINT}</span>
+              </div>
             )}
           </div>
 

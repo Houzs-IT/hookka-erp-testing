@@ -50,6 +50,47 @@ export type MirrorResult =
   | { created: false; reason: string; mirrorSoId?: undefined }
   | { created: true; reason: "created"; mirrorSoId: string; companySOId: string };
 
+/** Why the sister company has no order, for the person who saved the PO; null when none was due. */
+export function mirrorNotMade(reason: string): string | null {
+  if (reason === "buyer-not-in-sister-customer-catalog") {
+    return "The sister company did not get its sales order: our company is not set up as its customer. Add it under Customers, then tell IT to make the order.";
+  }
+  if (reason === "mirror-log-write-failed") return "The sister company did not get its sales order. Tell IT.";
+  return null;
+}
+
+/**
+ * Purchase orders to a sister company that have no sales order there, from `since`
+ * on; null when the copying is switched off. Reads only.
+ */
+export async function findMirrorsMissing(db: D1Database, since: string, until: string): Promise<number | null> {
+  const cfg = await db
+    .prepare("SELECT auto_create_mirror_docs FROM inter_company_config WHERE id = 1")
+    .first<{ autoCreateMirrorDocs?: unknown; auto_create_mirror_docs?: unknown }>();
+  const on = cfg?.autoCreateMirrorDocs ?? cfg?.auto_create_mirror_docs;
+  if (on !== 1 && on !== true) return null;
+  await ensureMirrorLog(db);
+  const groupOrgs = await loadGroupOrgs(db);
+  const res = await db
+    .prepare(
+      `SELECT po.id, po.purchase_org_code AS buyer, s.is_group_company AS grp, s.group_org_code AS code, s.name
+         FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id
+        WHERE po.created_at >= ? AND po.created_at < ? AND po.status <> 'CANCELLED'
+          AND NOT EXISTS (SELECT 1 FROM intercompany_mirror_log l WHERE l.source_type = 'PO' AND l.source_id = po.id)`,
+    )
+    .bind(since, until)
+    .all<{ id: string; buyer: string | null; grp: unknown; code: string | null; name: string | null }>();
+  return (res.results ?? []).filter(
+    (r) =>
+      decidePurchaseOrderMirror({
+        autoCreateMirrorDocs: true,
+        purchaseOrgCode: r.buyer,
+        supplier: { isGroupCompany: r.grp === 1 || r.grp === true, groupOrgCode: r.code, name: r.name },
+        groupOrgs,
+      }).mirror,
+  ).length;
+}
+
 let mirrorLogPromise: Promise<void> | null = null;
 
 /**

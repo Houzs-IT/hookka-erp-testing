@@ -9,6 +9,7 @@
 // count of requests, which grows with traffic.
 // ---------------------------------------------------------------------------
 import { tooManyWaits, type DayWaits } from "./slow-times";
+import type { RecentTrouble } from "./recent-trouble";
 
 export type HealthTone = "green" | "amber" | "red";
 
@@ -30,7 +31,14 @@ export interface HealthInputs {
   keysRefused?: string[];
   /** Outside keys that got no answer (timeout / 5xx) — amber only. */
   keysNoAnswer?: string[];
+  /** Requests in the window; left out = not known, and the speed limit then holds for any number. */
+  requests?: number;
+  /** The last two hours; left out or null = not measured, and the day's server errors then decide. */
+  lately?: RecentTrouble | null;
 }
+
+/** Below this many requests in the window, a few slow ones move the 95% mark. */
+const SPEED_REQUESTS_MIN = 500;
 
 export function computeHealthStatus(k: HealthInputs): {
   tone: HealthTone;
@@ -45,6 +53,8 @@ export function computeHealthStatus(k: HealthInputs): {
   const notMeasured = w ? [] : ["waits not measured"];
   if (k.fiveXX > 0) issues.push(`${k.fiveXX} server errors`);
   if (k.feErrCount > 10) issues.push(`${k.feErrCount} FE errors`);
+  const mainFailing = k.lately?.mainFailing ?? [];
+  if (mainFailing.length) issues.push(`Failing now: ${mainFailing.join(", ")}`);
   const refused = k.keysRefused ?? [];
   const noAnswer = k.keysNoAnswer ?? [];
   if (refused.length) issues.push(`Key refused: ${refused.join(", ")}`);
@@ -59,9 +69,13 @@ export function computeHealthStatus(k: HealthInputs): {
       ].join(" · "),
     };
   }
-  // Critical thresholds — any of these alone is enough to escalate.
+  // Red is for people who cannot work now. Several small things together stay amber.
+  const errorsNow = k.lately
+    ? k.lately.serverErrors > 10 && k.lately.serverErrors > k.lately.requests * 0.005
+    : k.fiveXX > 10;
   const critical =
-    k.p95 >= 2000 || k.fiveXX > 10 || k.feErrCount > 50 || refused.length > 0 || issues.length >= 3;
+    (k.p95 >= 2000 && (k.requests ?? SPEED_REQUESTS_MIN) >= SPEED_REQUESTS_MIN)
+    || errorsNow || mainFailing.length > 0 || refused.length > 0;
   return {
     tone: critical ? "red" : "amber",
     label: critical ? "Critical — investigate now" : "Investigate",
@@ -75,7 +89,7 @@ export function computeHealthStatus(k: HealthInputs): {
  * number: neutral grey. The alert email and the IT Hub never come through here.
  */
 export function pageBanner(
-  kpis: { p50: number; p95: number; cacheHitRatio: number; _mock: boolean } | null | undefined,
+  kpis: { p50: number; p95: number; cacheHitRatio: number; requestCount?: number; _mock: boolean } | null | undefined,
   readFailed: boolean,
   rest: Omit<HealthInputs, "p50" | "p95" | "cacheHitRatio">,
   waitsPending: boolean,
@@ -84,7 +98,7 @@ export function pageBanner(
   if (kpis ? kpis._mock : readFailed)
     return { tone: "grey", label: "Not measured: there are no live figures right now", detail: "" };
   if (!kpis) return loading;
-  const verdict = computeHealthStatus({ ...rest, p50: kpis.p50, p95: kpis.p95, cacheHitRatio: kpis.cacheHitRatio });
+  const verdict = computeHealthStatus({ ...rest, p50: kpis.p50, p95: kpis.p95, cacheHitRatio: kpis.cacheHitRatio, requests: kpis.requestCount });
   // Still on its way is not "not measured".
   return waitsPending && verdict.tone === "green" ? loading : verdict;
 }

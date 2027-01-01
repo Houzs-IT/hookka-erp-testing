@@ -46,7 +46,7 @@ import {
   type ThreadMessageLite,
 } from "../lib/mail-threading";
 import { emitAudit } from "../lib/audit";
-import { loadStoredAttachmentBytes } from "../lib/email-outbox";
+import { HANDLED_BY, loadStoredAttachmentBytes, SENT_WITHOUT_FILE } from "../lib/email-outbox";
 import {
   ackDueAt,
   acknowledgeMessage,
@@ -311,6 +311,13 @@ export interface InboundAttachmentPayload {
   contentBase64?: string;
 }
 
+/** A file the sender of the payload left out because it is too big to hand over. */
+export interface InboundMissingFile {
+  filename?: string;
+  contentType?: string;
+  sizeBytes?: number;
+}
+
 export interface InboundEmailPayload {
   from?: string;
   fromName?: string;
@@ -324,6 +331,7 @@ export interface InboundEmailPayload {
   references?: string[] | string;
   date?: string;
   attachments?: InboundAttachmentPayload[];
+  missingFiles?: InboundMissingFile[];
   // The one @hookka.com box this copy was delivered to (SMTP envelope
   // recipient / the IMAP box read). Set by both senders; files the mail under
   // that box even when it was Bcc'd or the To: header names someone else.
@@ -397,77 +405,92 @@ function safeFilename(name: string | undefined): string {
   return cleaned || "file";
 }
 
-// Persist the attachments for one freshly-stored (or backfilled) message:
-// upload each file's bytes to Supabase Storage and INSERT an email_attachments
-// row. Best-effort per attachment — a single failed upload/insert is logged and
-// skipped so the rest of the email is unaffected. No-op when storage creds are
-// absent or there are no attachments. storagePath scheme: mail/{messageId}/{n}-{safeFilename}.
+/** A file of an incoming mail as it came, and why it is not here when it has no bytes. */
+type SavedFile = { id: string; filename?: string | null; sizeBytes?: number | string | null; size_bytes?: number | string | null; storagePath?: string | null; storage_path?: string | null };
+const fileKey = (name: string, size: number) => `${size}|${name}`;
+
+// Store the files of one message: the bytes in Supabase Storage, one
+// email_attachments row per file. A file that is not stored keeps its row with an
+// EMPTY storage_path, so the reader sees that it came and is not here. The same
+// mail handed over again (mail-sync does, for three days) tries those once more.
+// Never throws: the message itself is saved already.
+// storagePath scheme: mail/{messageId}/{n}-{safeFilename}.
 async function storeAttachments(
   db: D1Database,
   env: StorageEnv | undefined,
   orgId: string,
   msgRowId: string,
-  attachments: InboundAttachmentPayload[] | undefined,
+  payload: Pick<InboundEmailPayload, "attachments" | "missingFiles">,
+  // Our own sent mail has gone out with its files: nobody has to fetch them again.
+  listUnsaved = true,
 ): Promise<void> {
-  if (!attachments || attachments.length === 0) return;
-  if (!env?.SUPABASE_PROJECT_REF || !env?.SUPABASE_SERVICE_KEY) {
-    console.warn(
-      "[mail-center] attachments present but Supabase Storage not configured — skipping",
-    );
-    return;
-  }
+  const files = payload.attachments ?? [];
+  const leftOut = payload.missingFiles ?? [];
+  if (files.length === 0 && leftOut.length === 0) return;
   const now = new Date().toISOString();
-  let idx = 0;
-  for (const att of attachments) {
-    idx++;
-    const bytes = base64ToBytes(att.contentBase64 ?? "");
-    if (!bytes || bytes.length === 0) {
-      console.warn(
-        `[mail-center] attachment ${idx} on ${msgRowId} had no decodable content — skipping`,
-      );
-      continue;
+  try {
+    const rows = await db
+      .prepare(`SELECT id, filename, size_bytes, storage_path FROM email_attachments WHERE org_id = ? AND message_id = ?`)
+      .bind(orgId, msgRowId)
+      .all<SavedFile>();
+    // Two files of one mail may share a name: each row answers for one of them.
+    const known = new Map<string, { id: string; saved: boolean }[]>();
+    for (const r of rows.results ?? []) {
+      const key = fileKey(r.filename ?? "", Number(r.sizeBytes ?? r.size_bytes ?? 0));
+      known.set(key, [...(known.get(key) ?? []), { id: r.id, saved: !!(r.storagePath ?? r.storage_path) }]);
     }
-    const fname = safeFilename(att.filename);
-    const contentType = (att.contentType || "application/octet-stream").slice(0, 200);
-    // Prefix each file with its index so two same-named files on one email don't
-    // collide on the same storage key.
-    const storagePath = `mail/${msgRowId}/${idx}-${fname}`;
-    try {
-      await putFile(env, DEFAULT_BUCKET, storagePath, bytes, contentType);
+    const keep = async (f: { name: string; type: string; size: number; path: string; contentId?: string }) => {
+      const before = known.get(fileKey(f.name, f.size))?.shift();
+      if (before?.saved || (!f.path && (before || !listUnsaved))) return;
       await db
         .prepare(
-          `INSERT INTO email_attachments
+          before
+            ? `UPDATE email_attachments SET storage_path = ? WHERE id = ?`
+            : `INSERT INTO email_attachments
              (id, org_id, message_id, filename, content_type, size_bytes,
               storage_path, content_id, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .bind(
-          crypto.randomUUID(),
-          orgId,
-          msgRowId,
-          att.filename ?? fname,
-          contentType,
-          bytes.length,
-          storagePath,
-          att.contentId ?? null,
-          now,
-        )
+        .bind(...(before ? [f.path, before.id] : [crypto.randomUUID(), orgId, msgRowId, f.name, f.type, f.size, f.path, f.contentId ?? null, now]))
         .run();
-    } catch (e) {
-      console.error(
-        `[mail-center] failed to store attachment ${idx} on ${msgRowId}:`,
-        e,
-      );
+    };
+    let idx = 0;
+    for (const att of files) {
+      idx++;
+      const bytes = base64ToBytes(att.contentBase64 ?? "");
+      const safe = safeFilename(att.filename);
+      const name = att.filename ?? safe;
+      const size = bytes?.length ?? 0;
+      const type = (att.contentType || "application/octet-stream").slice(0, 200);
+      const saved = known.get(fileKey(name, size))?.[0]?.saved;
+      let path = "";
+      if (!saved && bytes && size > 0 && env?.SUPABASE_PROJECT_REF && env?.SUPABASE_SERVICE_KEY) {
+        // The index keeps two same-named files of one mail apart.
+        const to = `mail/${msgRowId}/${idx}-${safe}`;
+        try {
+          await putFile(env, DEFAULT_BUCKET, to, bytes, type);
+          path = to;
+        } catch (e) {
+          console.error(`[mail-center] failed to store attachment ${idx} on ${msgRowId}:`, e);
+        }
+      }
+      await keep({ name, type, size, path, contentId: att.contentId });
     }
+    for (const f of leftOut) {
+      await keep({ name: String(f.filename || "file").slice(0, 300), type: String(f.contentType || "application/octet-stream").slice(0, 200), size: Number(f.sizeBytes) || 0, path: "" });
+    }
+  } catch (e) {
+    console.error(`[mail-center] attachments of ${msgRowId} not recorded:`, e);
   }
 }
+
+/** A little longer than the three days mail-sync looks back. */
+const REPEATED_FOR_MS = 4 * 86_400_000;
 
 export async function ingestInboundEmail(
   db: D1Database,
   payload: InboundEmailPayload,
-  // Optional storage env. When present (and the message carries attachments)
-  // the bytes are uploaded to Supabase Storage and indexed in email_attachments.
-  // Absent ⇒ attachments are silently skipped — the message itself still stores.
+  // Absent: the message is stored, and its files are listed as not saved.
   env?: StorageEnv,
 ): Promise<IngestResult> {
   await ensureMailSchema(db);
@@ -513,49 +536,35 @@ export async function ingestInboundEmail(
     .slice(0, 240);
 
   // Idempotency — the email worker may retry. Skip if we already stored this
-  // Message-ID. BUT: if the existing message has NO attachments yet and this
-  // (re)delivery carries some, backfill them onto the already-ingested message.
-  // This is what lets a re-run of the sync (with the new attachments-capable
-  // payload) add attachments to emails that were first ingested before this
-  // feature existed — see the "re-backfill" note in the PR description.
+  // Message-ID; its files that are not here yet are stored now.
   // The check is per mailbox (HK-0150): one mail to siti@ and lim@ arrives
   // twice, once per box, and each person must get their own copy.
-  if (payload.messageId) {
+  // A mail without a Message-ID is known by its sender, subject, time and text;
+  // one without a time either, by the same mail within the days mail-sync repeats.
+  {
+    const hasDate = !!payload.date && !Number.isNaN(Date.parse(payload.date));
+    const same = payload.messageId
+      ? { sql: "m.message_id = ?", binds: [payload.messageId] }
+      : {
+          sql: `m.direction = 'inbound' AND m.message_id IS NULL AND m.from_address = ? AND m.subject = ?
+            AND COALESCE(m.text_body, '') = ? AND COALESCE(m.html_body, '') = ? AND m.sent_at ${hasDate ? "=" : ">="} ?`,
+          binds: [from, subject, payload.text ?? "", payload.html ?? "", hasDate ? sentAt : new Date(Date.now() - REPEATED_FOR_MS).toISOString()],
+        };
     const dup = await db
       .prepare(
         `SELECT m.id, m.thread_id FROM email_messages m
            JOIN email_threads t ON t.id = m.thread_id
-          WHERE m.org_id = ? AND m.message_id = ?
+          WHERE m.org_id = ? AND ${same.sql}
             AND LOWER(COALESCE(t.mailbox_address, '')) = LOWER(?)
           LIMIT 1`,
       )
-      .bind(orgId, payload.messageId, mailbox)
+      .bind(orgId, ...same.binds, mailbox)
       // The pg driver camelCases result columns (db-pg.ts transform.column.from),
       // so thread_id arrives as threadId. Dual-read so dedupe returns the real
       // threadId instead of undefined on a retry.
       .first<{ id: string; threadId?: string; thread_id?: string }>();
     if (dup?.id) {
-      // Backfill attachments onto an existing message that has none yet.
-      if (payload.attachments && payload.attachments.length > 0) {
-        const existing = await db
-          .prepare(
-            `SELECT COUNT(*) AS n FROM email_attachments WHERE org_id = ? AND message_id = ?`,
-          )
-          .bind(orgId, dup.id)
-          // Aggregate alias `n` round-trips unchanged, but a COUNT(*) without an
-          // alias can come back as different keys across engines; read defensively.
-          .first<{ n?: number | string; count?: number | string }>();
-        const have = Number(existing?.n ?? existing?.count ?? 0);
-        if (have === 0) {
-          await storeAttachments(
-            db,
-            env,
-            orgId,
-            dup.id,
-            payload.attachments,
-          );
-        }
-      }
+      await storeAttachments(db, env, orgId, dup.id, payload);
       return {
         ok: true,
         threadId: dup.threadId ?? dup.thread_id ?? "",
@@ -598,9 +607,12 @@ export async function ingestInboundEmail(
     if (refThreadId) threadId = refThreadId;
   }
 
+  // Conversation and message in one step: a failure between them left an empty
+  // conversation, and the repeat made another one.
+  let threadWrite: D1PreparedStatement;
   if (!threadId) {
     threadId = crypto.randomUUID();
-    await db
+    threadWrite = db
       .prepare(
         `INSERT INTO email_threads
            (id, org_id, mailbox_address, subject, counterparty_email,
@@ -618,14 +630,13 @@ export async function ingestInboundEmail(
         sentAt,
         snippet,
         now,
-      )
-      .run();
+      );
   } else {
     // Re-open a closed thread when a new inbound message lands. The
     // counterparty follows whoever wrote LAST (T-012 R3): when a colleague of
     // the original sender takes over the conversation, the list shows them
     // and the reply box addresses them — not the address the thread began with.
-    await db
+    threadWrite = db
       .prepare(
         `UPDATE email_threads
             SET last_message_at = ?, last_direction = 'inbound',
@@ -636,12 +647,11 @@ export async function ingestInboundEmail(
                 status = CASE WHEN status = 'closed' THEN 'open' ELSE status END
           WHERE id = ?`,
       )
-      .bind(sentAt, snippet, from, payload.fromName ?? null, threadId)
-      .run();
+      .bind(sentAt, snippet, from, payload.fromName ?? null, threadId);
   }
 
   const msgId = crypto.randomUUID();
-  await db
+  const messageWrite = db
     .prepare(
       `INSERT INTO email_messages
          (id, org_id, thread_id, direction, message_id, in_reply_to,
@@ -666,13 +676,10 @@ export async function ingestInboundEmail(
       sentAt,
       now,
       now,
-    )
-    .run();
+    );
+  await db.batch([threadWrite, messageWrite]);
 
-  // Upload + index any attachments for this newly-stored message. Best-effort:
-  // a storage failure is logged inside and never fails the ingest (the message
-  // is already persisted).
-  await storeAttachments(db, env, orgId, msgId, payload.attachments);
+  await storeAttachments(db, env, orgId, msgId, payload);
 
   return { ok: true, threadId, messageId: msgId };
 }
@@ -878,6 +885,7 @@ function attachmentToApi(r: AttachmentRow, url: string | null) {
     sizeBytes: Number(r.sizeBytes ?? r.size_bytes ?? 0),
     contentId: r.contentId ?? r.content_id ?? undefined,
     url,
+    ...((r.storagePath ?? r.storage_path) ? {} : { notSaved: true }),
   };
 }
 
@@ -1285,15 +1293,13 @@ app.get("/threads/:id", async (c) => {
       for (const r of attRows.results ?? []) {
         const storagePath = r.storagePath ?? r.storage_path ?? "";
         const msgKey = r.messageId ?? r.message_id ?? "";
-        if (!storagePath || !msgKey) continue;
+        if (!msgKey) continue;
         // 10-minute TTL — long enough to click through to a download/preview,
         // short enough that a leaked URL is harmless (same rationale as files.ts).
-        const url = await signedDownloadUrl(
-          c.env,
-          DEFAULT_BUCKET,
-          storagePath,
-          600,
-        );
+        // No path: the file came but was not saved.
+        const url = storagePath
+          ? await signedDownloadUrl(c.env, DEFAULT_BUCKET, storagePath, 600)
+          : null;
         const item = attachmentToApi(r, url);
         const list = attByMsg.get(msgKey) ?? [];
         list.push(item);
@@ -1439,12 +1445,18 @@ function outboxAttachmentNames(raw: string | null): string[] {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
     return parsed
+      .filter((a) => !(a as { dropped?: boolean })?.dropped)
       .map((a) => String((a as { filename?: string })?.filename || "").trim())
       .filter(Boolean);
   } catch {
     return [];
   }
 }
+
+/** Somebody still has to deal with it: it failed, or went out without its file. */
+const outboxOpen = (r: { status: string | null; lastError: string | null }): boolean =>
+  ((r.status ?? "").toUpperCase() === "FAILED" && !(r.lastError ?? "").startsWith(HANDLED_BY)) ||
+  (r.lastError ?? "").startsWith(SENT_WITHOUT_FILE);
 
 const OUTBOX_STATUSES = ["PENDING", "RETRYING", "SENDING", "SENT", "FAILED"];
 // A Mail Center reply / compose queued for retry (lib/mail-send.ts) is an
@@ -1537,6 +1549,7 @@ app.get("/outbox", async (c) => {
       status: (r.status ?? "PENDING").toUpperCase(),
       attempts: Number(r.attempts ?? 0),
       lastError: r.lastError ?? null,
+      open: outboxOpen(r),
       sentAt: r.sentAt ?? null,
       createdAt: r.createdAt ?? "",
       // Sign-in links (invite / reset) only for a Mail Center admin (lib/mail-outbox-mask.ts).
@@ -1607,6 +1620,7 @@ app.get("/outbox/:id", async (c) => {
       status: (r.status ?? "PENDING").toUpperCase(),
       attempts: Number(r.attempts ?? 0),
       lastError: r.lastError ?? null,
+      open: outboxOpen(r),
       lastAttemptAt: r.lastAttemptAt ?? null,
       sentAt: r.sentAt ?? null,
       createdAt: r.createdAt ?? "",
@@ -1618,6 +1632,30 @@ app.get("/outbox/:id", async (c) => {
     console.error("[mail-center] outbox detail read failed:", e);
     return c.json({ error: "not found" }, 404);
   }
+});
+
+// POST /api/mail-center/outbox/:id/handled — a person has dealt with a mail that
+// failed or went out without its file. Nothing is sent. System Health stays yellow
+// until this is done. The error is kept behind the name.
+app.post("/outbox/:id/handled", async (c) => {
+  const denied = await requirePermission(c, "mail-center", "update");
+  if (denied) return denied;
+  const orgId = getOrgId(c);
+  const scope = await getMailScope(c, orgId);
+  const mine = outboxReader(scope);
+  const id = c.req.param("id");
+  const r = await c.var.DB.prepare(
+    `SELECT status, last_error AS "lastError" FROM outbox_emails
+      WHERE org_id = ? AND id = ? AND ${NOT_MAIL_CENTER_SEND} AND ${mine.sql} LIMIT 1`,
+  )
+    .bind(orgId, id, ...mine.binds)
+    .first<{ status: string | null; lastError: string | null }>();
+  if (!r) return c.json({ error: "not found" }, 404);
+  if (!outboxOpen(r)) return c.json({ error: "This email is not waiting for anybody." }, 409);
+  const note = `${HANDLED_BY}${(await senderName(c.var.DB, scope.userId || null)) || "a colleague"}. ${r.lastError ?? ""}`.slice(0, 500);
+  await c.var.DB.prepare(`UPDATE outbox_emails SET last_error = ? WHERE id = ? AND org_id = ?`).bind(note, id, orgId).run();
+  await emitAudit(c, { resource: "mail-center", resourceId: id, action: "update", after: { emailHandled: true } });
+  return c.json({ ok: true, lastError: note });
 });
 
 // GET /api/mail-center/outbox/:id/attachments/:idx/download — stream ONE
@@ -2660,11 +2698,14 @@ async function storeOutboundAttachments(
     c.env as unknown as StorageEnv,
     orgId,
     msgRowId,
-    attachments.map((a) => ({
-      filename: a.filename,
-      contentType: mimeFromFilename(a.filename),
-      contentBase64: a.contentBase64,
-    })),
+    {
+      attachments: attachments.map((a) => ({
+        filename: a.filename,
+        contentType: mimeFromFilename(a.filename),
+        contentBase64: a.contentBase64,
+      })),
+    },
+    false,
   );
 }
 

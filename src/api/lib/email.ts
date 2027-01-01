@@ -36,7 +36,34 @@ export interface SendEmailArgs {
   html: string;
   text?: string;
   attachments?: EmailAttachment[];
+  /**
+   * The same key for every try of ONE mail after a try that got no answer: the
+   * provider then sends it once (Resend keeps a key 24 hours, Brevo 30 minutes).
+   */
+  sendKey?: string;
 }
+
+/** Work after an answer is cut at 30 s; a provider that hangs must fail before that, with its reason. */
+export const MAIL_TIMEOUT_MS = 25_000;
+
+/** Brevo asks for a UUID. The same seed always gives the same key, also after the server restarted. */
+export async function mailSendKey(seed: string): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(seed)));
+  hash[6] = (hash[6]! & 0x0f) | 0x40;
+  hash[8] = (hash[8]! & 0x3f) | 0x80;
+  const hex = [...hash.slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** No answer may mean it was sent. The key goes into the kept error, so that the next try uses the same one. */
+function noAnswer(err: unknown, sendKey: string | undefined): SendEmailResult {
+  const why = err instanceof Error ? err.message : "unknown error";
+  return { ok: false, error: sendKey ? `No answer from the mail provider (key ${sendKey}): ${why}` : why };
+}
+
+/** The key of a try that may have gone out, from its error; null when the provider refused it. */
+export const keyOfNoAnswer = (error: string | null | undefined): string | null =>
+  /\(key ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)/.exec(error ?? "")?.[1] ?? null;
 
 // Normalise `to` to a non-empty array (the one shape both providers accept).
 export function toRecipientList(to: string | string[]): string[] {
@@ -133,7 +160,9 @@ export async function sendEmail(
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
+        ...(args.sendKey ? { "Idempotency-Key": args.sendKey } : {}),
       },
+      signal: AbortSignal.timeout(MAIL_TIMEOUT_MS),
       body: JSON.stringify({
         from,
         to,
@@ -175,10 +204,7 @@ export async function sendEmail(
     }
     return { ok: true, id };
   } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "Unknown Resend error",
-    };
+    return noAnswer(err, args.sendKey);
   }
 }
 
@@ -235,6 +261,7 @@ export async function sendEmailViaBrevo(
         "Content-Type": "application/json",
         Accept: "application/json",
       },
+      signal: AbortSignal.timeout(MAIL_TIMEOUT_MS),
       body: JSON.stringify({
         sender: parseFrom(from),
         to: to.map((email) => ({ email })),
@@ -250,8 +277,8 @@ export async function sendEmailViaBrevo(
           ? { bcc: args.bcc.map((email) => ({ email })) }
           : {}),
         ...(args.replyTo ? { replyTo: { email: args.replyTo } } : {}),
-        ...(args.headers && Object.keys(args.headers).length > 0
-          ? { headers: args.headers }
+        ...((args.headers && Object.keys(args.headers).length > 0) || args.sendKey
+          ? { headers: { ...args.headers, ...(args.sendKey ? { idempotencyKey: args.sendKey } : {}) } }
           : {}),
         // Brevo attachment shape: `attachment: [{ name, content }]` with
         // base64 content. Brevo is the preferred provider (2026-05-27
@@ -267,6 +294,8 @@ export async function sendEmailViaBrevo(
       }),
     });
     const bodyText = await res.text();
+    // Brevo already has a mail with this key: the try that got no answer did go out.
+    if (args.sendKey && res.status === 400 && bodyText.includes("duplicate_parameter")) return { ok: true };
     if (!res.ok) {
       return { ok: false, error: `${res.status}: ${bodyText}` };
     }
@@ -279,10 +308,7 @@ export async function sendEmailViaBrevo(
     }
     return { ok: true, id };
   } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "Unknown Brevo error",
-    };
+    return noAnswer(err, args.sendKey);
   }
 }
 
