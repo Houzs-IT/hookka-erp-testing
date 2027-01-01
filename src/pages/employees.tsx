@@ -6,6 +6,7 @@ import { usePermissions } from "@/lib/use-permission";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { laborCostInclPayroll, loggedDayShare } from "@/lib/labor-cost-incl-payroll";
 import { isOutsourceWorker, sumOutsourceOffProduction } from "@/lib/labour-to-date";
+import { RefusedClockIns } from "@/components/maintenance-leftovers";
 import { noPunchDetail, noPunchHeadline, noPunchPeople, noPunchUrl } from "@/lib/scanned-without-punch";
 import { dailyPaidDayEntryCostsSen, dayTypedOt, payslipOtCostSen, premiumDayMults, workerDayEntryCostsSen } from "@/lib/labor-day-cost";
 import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
@@ -12168,6 +12169,7 @@ function AttendanceTab({
         </p>
       </CardHeader>
       <CardContent>
+        <RefusedClockIns className="mb-3" />
         {noPunch.length > 0 && (
           <div role="status" className="mb-3 rounded-md border border-[#E2DDD8] bg-[#FAF9F7] px-3 py-2 text-xs text-[#6B7280]">
             <p className="font-medium text-[#1F1D1B]">{noPunchHeadline(noPunch.length)}</p>

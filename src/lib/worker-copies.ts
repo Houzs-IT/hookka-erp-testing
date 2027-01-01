@@ -5,6 +5,7 @@
 // out, a refused sign-in and the next worker's sign-in take all of them off the phone.
 import { onForgetApiCache, saveLocal } from "./local-store";
 
+export const WORKER_TOKEN_KEY = "hookka.worker.token";
 export const WORKER_ME_KEY = "hookka.worker.me";
 const PREFIX = "hookka.worker.copy:";
 const KEEP = 30;

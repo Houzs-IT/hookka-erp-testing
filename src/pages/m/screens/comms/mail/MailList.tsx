@@ -36,6 +36,7 @@ import { setList, useListState } from "./mail-store";
 import { ActionSheet, FOLDER_ICON, FoldersSheet, LabelPickSheet, LabelsSheet, SeeSheet, ViewSheet, type FolderTileInfo } from "./MailSheets";
 import { Avatar, MiniPill, RoundBtn, useMailNav } from "./mail-ui";
 import { takeFlash } from "./mail-store";
+import { KeptItems } from "@/components/maintenance-leftovers";
 
 type Sheet =
   | null
@@ -233,6 +234,7 @@ export function MailList({ selectedId = "" }: { selectedId?: string }) {
           <RoundBtn icon={ArrowDownUp} label="View settings" size={16} haspopup onClick={() => setSheet({ t: "view" })} />
         </div>
 
+        <KeptItems className="mx-[18px] mt-3" />
         <div className="c-scroll" role="tablist" aria-label="Folders" style={{ display: "flex", gap: 8, overflowX: "auto", padding: "12px 18px 4px" }}>
           {chipFolders.map((f) => {
             const on = folder === f;

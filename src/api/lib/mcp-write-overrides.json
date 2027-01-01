@@ -180,6 +180,18 @@
    "tier": "high",
    "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up); reassigning or reopening a mailbox opens it to another person or department"
   },
+  "POST /api/attendance/refused-clock-ins/clear": {
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
+  },
+  "POST /api/kept-items/:id/settled": {
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
+  },
+  "POST /api/kept-items/:id/again": {
+   "tier": "never",
+   "reason": "data import / repair script (IT runs it once to fix stored data), not an employee action"
+  },
   "POST /api/mail-center/inbound": {
    "tier": "never",
    "reason": "machine-to-machine hook (inbound mail / job trigger / hub event), not an employee action"
