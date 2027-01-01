@@ -1365,7 +1365,7 @@ const historyCopy = (workerId: string, from: string, to: string): WorkerCopy => 
   sourceTables: [],
   orgId: DEFAULT_ORG_ID,
   workerId,
-  cacheKey: `v7:${workerId}:${from}:${to}`,
+  cacheKey: `v8:${workerId}:${from}:${to}`,
 });
 
 /** Neither the worker's standard day nor the holidays have a date a probe could read. */
@@ -1820,8 +1820,12 @@ async function buildHistory(reads: D1Database, { workerId, from: fromStr, to: to
   // toFixed(1)); the phone renders `${efficiencyPct}%` unchanged.
   const effByWorkerRange = await effRead;
   const myEff = effByWorkerRange.get(workerId);
+  // A helper: over every hour he clocked, as the office shows (owner 2026-12-09, 2027-01-01).
+  // myEff.pct, which the allowance goes by, takes only the days he scanned.
   const efficiencyPct =
-    myEff && myEff.pct !== null ? Math.round(myEff.pct * 10) / 10 : 0;
+    myEff && myEff.pct !== null && myEff.prodHours > 0
+      ? Math.round((myEff.prodMinutes / (myEff.prodHours * 60)) * 1000) / 10
+      : 0;
 
   const totals = {
     days: hoursByDay.size,
