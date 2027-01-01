@@ -1117,6 +1117,7 @@ export async function readGithubRuns(envIn: unknown): Promise<GithubData> {
     // failure per workflow, with a consecutive count so "failing for weeks"
     // reads differently from "failed once this morning".
     let failing: FailingWorkflow[] = [];
+    let failuresRead = false;
     try {
       const fRes = await askGithub(
         `https://api.github.com/repos/${repo}/actions/runs?status=failure&per_page=50&branch=main`,
@@ -1157,10 +1158,14 @@ export async function readGithubRuns(envIn: unknown): Promise<GithubData> {
         failing = [...byName.values()]
           .filter((w) => (latestByName.get(w.name) ?? "failure") === "failure")
           .sort((a, b) => b.consecutive - a.consecutive);
+        failuresRead = true;
       }
     } catch {
       // Best-effort — the main run list must still render if this call fails.
     }
+
+    // Not read is not the same as nothing failed.
+    if (!failuresRead) return { configured: true, repo, error: "GitHub did not say which jobs failed", runs };
 
     const payload = { success: true, data: { configured: true, repo, runs, failing } };
     if (ghCache) {

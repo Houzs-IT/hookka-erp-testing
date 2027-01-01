@@ -74,6 +74,10 @@ test("a key GitHub refuses does not blind the page: the public repository is ask
     assert.deepEqual(got.failing, []);
     assert.ok(asked.every(([url]) => url.includes("/Houzs-IT/hookka-erp-testing/") && url.includes("branch=main")));
     assert.deepEqual(asked.map(([, key]) => key), [true, false, true, false]);
+
+    globalThis.fetch = async (url) => (String(url).includes("status=failure") ? new Response("{}", { status: 403 }) : Response.json({ workflow_runs: [] }));
+    const half = await readGithubRuns({ GITHUB_TOKEN: "not-a-real-key" });
+    assert.ok(half.error, "a list of failures that was not read must not look like no failures");
   } finally {
     globalThis.fetch = real;
   }
