@@ -166,6 +166,7 @@ export type GithubJobs = {
   error?: string;
   runs: { name: string; status: string; conclusion: string | null; at: string }[];
   failing?: { name: string; consecutive: number; since: string }[];
+  unread?: string[];
 };
 
 const RUN_WORDS: Record<string, string> = { success: "The last run finished", cancelled: "The last run was cancelled", skipped: "The last run had nothing to do" };
@@ -185,6 +186,7 @@ export function backupsSection(checks: Checks, s: HubSignals, github: GithubJobs
     for (const w of failing.values()) {
       rows.push({ name: w.name, status: "warning", note: `Failed ${counted(w.consecutive, "time")}${w.since ? ` since ${w.since.slice(0, 10)}` : ""}, and has not finished since.`, last_at: isoOf(last.get(w.name)?.at) });
     }
+    for (const name of github.unread ?? []) if (!last.has(name)) rows.push({ name, status: "not_measured", note: "It failed before. Its last result could not be read.", last_at: null });
     for (const r of last.values()) {
       if (failing.has(r.name)) continue;
       const bad = !RUN_WORDS[r.conclusion ?? ""];
