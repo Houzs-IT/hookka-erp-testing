@@ -150,13 +150,13 @@ test("the hub's caps are kept", () => {
   assert.ok(Object.keys(r.counts).length <= 40);
   assert.ok(r.checks.length <= 40);
   for (const c of r.checks) {
-    assert.ok(c.value.length <= 40 && c.summary.length <= 200 && (c.detail ?? "").length <= 400, c.key);
+    assert.ok(c.value.length <= 40 && c.summary.length <= 200 && (c.detail ?? "").length <= 2000, c.key);
   }
   assert.ok(r.problems.every((p) => p.what.length <= 200 && p.error.length <= 300));
   assert.ok(JSON.stringify(r).length < 64 * 1024);
 });
 
-test("slowest and busiest are three each, with ids and tokens masked", () => {
+test("the ten slowest and the three busiest, with ids and tokens masked", () => {
   const s = healthy();
   s.endpoints = [
     { route: "/api/sales-orders/SO-2612-001", hits: 5, p95: 4000 },
@@ -169,7 +169,7 @@ test("slowest and busiest are three each, with ids and tokens masked", () => {
   assert.equal(c.status, "warning");
   assert.equal(
     c.detail,
-    "Slowest: /api/sales-orders/:id 4000 ms, /api/b 100 ms, /api/c 90 ms. Busiest: /api/b 900x, /api/c 800x, /api/d 700x.",
+    "Slowest: /api/sales-orders/:id 4000 ms, /api/b 100 ms, /api/c 90 ms, /api/d 80 ms. Busiest: /api/b 900x, /api/c 800x, /api/d 700x.",
   );
   assert.equal(maskRoute("/api/public/survey/AbCdEfGhIjKlMnOpQrStUvWxYz"), "/api/public/survey/:id");
   assert.equal(scrubError("550 to a.b@example.com refused"), "550 to [email] refused");

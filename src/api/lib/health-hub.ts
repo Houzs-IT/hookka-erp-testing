@@ -115,11 +115,15 @@ export interface HubSignals {
   scanTimes?: ScanTimes | null;
   jobs?: JobSignals;
   problems: HubProblem[];
+  /** What was not sent, told apart by transfer, for the details (health-details.ts); left out = not read. */
+  transferItems?: (HubProblem & { transfer: "email" | "history" | "scans" })[];
 }
 
 export const MAX_COUNTS = 40;
 export const MAX_CHECKS = 40;
 export const MAX_PROBLEMS = 30;
+/** As much as the hub keeps of one check. */
+const MAX_DETAIL = 2000;
 
 // The mail drain runs every 5 minutes and gives a mail 3 tries, so an hour of
 // waiting means mail is not going out.
@@ -354,7 +358,7 @@ function bannerCheck(b: BannerMeasure | null, nowMs: number, stillWaiting: boole
 
 function endpointCheck(rows: EndpointRow[] | null): HubCheck | null {
   if (!rows || rows.length === 0) return null;
-  const top = (from: EndpointRow[], by: "p95" | "hits") => {
+  const top = (from: EndpointRow[], by: "p95" | "hits", max = 3) => {
     const seen = new Set<string>();
     const out: (EndpointRow & { name: string })[] = [];
     for (const r of [...from].sort((a, b) => b[by] - a[by])) {
@@ -362,18 +366,18 @@ function endpointCheck(rows: EndpointRow[] | null): HubCheck | null {
       if (seen.has(name)) continue;
       seen.add(name);
       out.push({ ...r, name: cut(name, 48) });
-      if (out.length === 3) break;
+      if (out.length === max) break;
     }
     return out;
   };
   // A person or a person's AI waits for these; the timer jobs are told apart.
   const waitedFor = rows.filter((r) => !r.route.startsWith(TIMER_JOBS));
   const job = top(rows.filter((r) => r.route.startsWith(TIMER_JOBS)), "p95")[0];
-  const slow = top(waitedFor, "p95");
+  const slow = top(waitedFor, "p95", 10);
   const busy = top(waitedFor, "hits");
   const isSlow = !!slow[0] && slow[0].p95 >= SLOW_MS;
   const isJobSlow = !!job && job.p95 > SLOW_JOB_MS;
-  // First, so that the 400-character limit never cuts it off.
+  // First, so that the length limit never cuts it off.
   const jobSaid = job ? `Background job nobody waits for: ${job.name} ${job.p95} ms. ` : "";
   return {
     key: "apis",
@@ -469,7 +473,7 @@ export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthRepor
       ...c,
       value: cut(c.value, 40),
       summary: cut(c.summary, 200),
-      ...(c.detail ? { detail: cut(c.detail, 400) } : {}),
+      ...(c.detail ? { detail: cut(c.detail, MAX_DETAIL) } : {}),
     }));
   const counts: HubHealthReport["counts"] = {
     emails_waiting: s.emails?.waiting ?? null,
@@ -706,6 +710,10 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
   // A day with many failed mails must not push these off the list.
   const others = [...(emailProblems ?? []), ...(historyProblems ?? []), ...(scanProblems ?? [])].sort(newestFirst).slice(0, MAX_PROBLEMS - errors.length);
   signals.problems = [...errors, ...others].sort(newestFirst);
+  if (emailProblems && historyProblems && scanProblems) {
+    const of = (transfer: "email" | "history" | "scans", list: HubProblem[]) => list.map((p) => ({ ...p, transfer }));
+    signals.transferItems = [...of("email", emailProblems), ...of("history", historyProblems), ...of("scans", scanProblems)];
+  }
   return signals;
 }
 
@@ -715,7 +723,7 @@ let saidNotConfigured = false;
 
 export async function sendHealthToHub(
   env: { IT_HUB_URL?: string; IT_HUB_API_KEY?: string },
-  deps: HealthHubDeps,
+  deps: HealthHubDeps & { sendDetails?: (target: { base: string; key: string }, signals: HubSignals, report: HubHealthReport) => Promise<unknown> },
 ): Promise<{ sent: boolean; reason?: string }> {
   try {
     const base = (env.IT_HUB_URL ?? "").trim().replace(/\/+$/, "");
@@ -725,7 +733,8 @@ export async function sendHealthToHub(
       saidNotConfigured = true;
       return { sent: false, reason: "not configured" };
     }
-    const report = buildHealthReport(await collectSignals(deps), (deps.now ?? new Date()).toISOString());
+    const signals = await collectSignals(deps);
+    const report = buildHealthReport(signals, (deps.now ?? new Date()).toISOString());
     const resp = await fetch(`${base}/api/v1/sys/health`, {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
@@ -735,6 +744,12 @@ export async function sendHealthToHub(
     if (!resp.ok) {
       console.warn(`[health-hub] IT Hub answered ${resp.status}`);
       return { sent: false, reason: `IT Hub ${resp.status}` };
+    }
+    // The report has arrived. Whatever happens to the details, that stays true.
+    try {
+      await deps.sendDetails?.({ base, key }, signals, report);
+    } catch (e) {
+      console.warn("[health-hub] details failed:", e instanceof Error ? e.message : e);
     }
     return { sent: true };
   } catch (e) {
