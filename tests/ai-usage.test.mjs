@@ -3,7 +3,7 @@
 // right. No network, no database: a stub DB records what would be written.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import {
   aiUsageScope,
   buildHubUsageReport,
@@ -58,6 +58,22 @@ test("prices: dated model ids match their family; unknown models price as Sonnet
   assert.equal(costUsd("claude-haiku-4-5-20251001", t), 1);
   assert.equal(costUsd("claude-sonnet-4-5-20250929", t), 3);
   assert.equal(costUsd("something-else", t), 3);
+});
+
+test("prices: cache reads and writes use each model's own price", () => {
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  const M = 1_000_000;
+  assert.equal(costUsd("claude-sonnet-5-5", { ...zero, cacheReadTokens: M }), 0.1);
+  assert.equal(costUsd("claude-sonnet-5-5", { ...zero, cacheWriteTokens: M }), 2.5);
+  assert.equal(costUsd("claude-sonnet-4-6", { ...zero, cacheReadTokens: M }), 0.3);
+  assert.equal(costUsd("claude-haiku-4-5-20251001", { ...zero, cacheWriteTokens: M }), 1.25);
+});
+
+test("no call asks for the 1-hour cache, which costs more than the price used here", () => {
+  for (const f of readdirSync("src/api", { recursive: true })) {
+    if (!/\.tsx?$/.test(f)) continue;
+    assert.ok(!/ttl:\s*["']1h["']/.test(readFileSync(`src/api/${f}`, "utf8")), `${f}: price the 1-hour cache in ai-usage.ts first`);
+  }
 });
 
 test("a call inside a request scope is logged with its feature; outside, nothing is written", async () => {
