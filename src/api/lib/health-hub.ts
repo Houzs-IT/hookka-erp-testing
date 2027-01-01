@@ -431,6 +431,7 @@ function scanTimesCheck(t: ScanTimes | null | undefined): HubCheck | null {
     summary: `On ${t.day} the scan camera was opened ${opened} times and closed ${gaveUp} times without reading a code.`,
     detail: t.phones
       .map((p) => `${p.phone === "Other" ? "Phone not known" : p.phone}: ${p.steps.filter((s) => s.count).map((s) => `${s.label.toLowerCase()} ${(s.usualMs / 1000).toFixed(1)} s, slow ${(s.slowMs / 1000).toFixed(1)} s`).join("; ")}`)
+      .concat(t.refused?.length ? [`Complete was refused: ${t.refused.map((r) => `${r.why}, ${r.times} times on ${r.cards} order${r.cards === 1 ? "" : "s"}`).join("; ")}`] : [])
       .join(". "),
   };
 }

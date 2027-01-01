@@ -91,4 +91,7 @@ test("the report to the IT Hub warns when saving is slow or most cameras read no
   assert.equal(check(day(4000, 2)).status, "warning");
   assert.equal(check(day(800, 15)).status, "warning");
   assert.match(check(day(800, 2)).detail, /Android: camera opens 0\.5 s/);
+  assert.doesNotMatch(check(day(800, 2)).detail, /refused/);
+  const refused = [{ why: "Department QR not scanned yet", times: 9, cards: 1 }, { why: "Order is on hold", times: 4, cards: 3 }];
+  assert.match(check({ ...day(800, 2), refused }).detail, /\. Complete was refused: Department QR not scanned yet, 9 times on 1 order; Order is on hold, 4 times on 3 orders$/);
 });

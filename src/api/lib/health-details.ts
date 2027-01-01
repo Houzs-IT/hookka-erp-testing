@@ -502,8 +502,8 @@ async function readSignIns(db: D1Database, nowMs: number): Promise<SignIn[]> {
 async function readTables(db: D1Database): Promise<TableSize[]> {
   const r = await db
     .prepare(
-      `SELECT c.relname AS name, pg_total_relation_size(c.oid) AS bytes FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE c.relkind = 'r' AND n.nspname = 'public' ORDER BY 2 DESC LIMIT 15`,
+      `SELECT c.relname AS name, pg_total_relation_size(c.oid) AS bytes FROM pg_class c
+        WHERE c.relkind = 'r' AND c.relnamespace = current_schema()::regnamespace ORDER BY 2 DESC LIMIT 15`,
     )
     .all<{ name: unknown; bytes: unknown }>();
   return (r.results ?? []).map((x) => ({ name: text(x.name), bytes: num(x.bytes) }));
