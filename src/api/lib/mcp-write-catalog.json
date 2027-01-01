@@ -8094,6 +8094,35 @@
   },
   {
    "method": "POST",
+   "path": "/api/import/orders-to-latest-prices",
+   "module": "import",
+   "file": "src/api/routes/import-completion/latest-prices.ts",
+   "permissions": [
+    "sales-orders:update",
+    "invoices:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "(dynamic)"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
+  },
+  {
+   "method": "POST",
    "path": "/api/import/queen-price-correction-rm5",
    "module": "import",
    "file": "src/api/routes/import-completion/sofa-pricing.ts",
