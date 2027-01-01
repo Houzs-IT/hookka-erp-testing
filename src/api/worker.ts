@@ -30,6 +30,7 @@ import { customerScopeMiddleware, customerScopeWriteGuard } from "./lib/customer
 import { currentTrial } from "./lib/mcp-trial";
 import { isTransientDbError } from "./lib/supabase-compat";
 import { refusedReads } from "./lib/refused-reads";
+import { CAME_AT_HEADER } from "./lib/system-upgrade";
 import { runNightlyGlPostings } from "./lib/nightly-gl-post";
 import { noteJob, noteMailIn } from "./lib/job-notes";
 import { cors } from "hono/cors";
@@ -168,6 +169,12 @@ export type Env = {
     // overrides the built-in address.
     HRMS_ATTENDANCE_KEY?: string;
     HRMS_ATTENDANCE_URL?: string;
+    // The maintenance switch (docs/MAINTENANCE-SWITCH.md). CODE is a [vars] entry;
+    // HOLD_KEYS is a secret, "1:<32 random bytes, base64>"; FORCE_OPEN_UNTIL is set
+    // by hand in an emergency only, a time at most 24 hours ahead.
+    SYSTEM_UPGRADE_CODE?: string;
+    SYSTEM_UPGRADE_HOLD_KEYS?: string;
+    SYSTEM_UPGRADE_FORCE_OPEN_UNTIL?: string;
   };
   // Per-request variables.  DB is the Supabase-backed D1-compat adapter
   // installed by the middleware below; typed as D1Database so existing route
@@ -1439,6 +1446,9 @@ app.post("/api/mail-center/inbound", async (c) => {
     if (!payload || typeof payload !== "object") {
       return c.json({ ok: false, error: "invalid payload" }, 400);
     }
+    // Kept during maintenance and put back: a mail without a date of its own gets the time it came.
+    const cameAt = c.req.header(CAME_AT_HEADER);
+    if (cameAt) (payload as { date?: string }).date ??= cameAt;
     const result = await ingestInboundEmail(
       c.var.DB,
       payload as Parameters<typeof ingestInboundEmail>[1],
@@ -1804,6 +1814,7 @@ import departmentPerformance from "./routes/department-performance";
 // see how long each WIP typically takes.
 import wipTimes from "./routes/wip-times";
 import mailCenter from "./routes/mail-center";
+import keptItems from "./routes/kept-items";
 // Org-wide DataGrid column presets (Save as Org Default / print preset). Shared
 // across browsers/users via the backend; personal layout stays in localStorage.
 import datagridLayouts from "./routes/datagrid-layouts";
@@ -1831,6 +1842,7 @@ app.on("POST", ["/api/worker/packing-rack", "/api/worker/rack-bulk-stock-in"], s
 
 app.route("/api/customers", customers);
 app.route("/api/mail-center", mailCenter);
+app.route("/api/kept-items", keptItems);
 app.route("/api/datagrid-layouts", datagridLayouts);
 app.route("/api/bom", bom);
 app.route("/api/product-costing", productCosting);

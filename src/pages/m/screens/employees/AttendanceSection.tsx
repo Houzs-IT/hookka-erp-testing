@@ -10,6 +10,7 @@ import { useSearchParams } from "react-router-dom";
 import { CalendarDays, CameraOff, ChevronRight, UserRound } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { todayYmdMY } from "@/lib/utils";
+import { RefusedClockIns } from "@/components/maintenance-leftovers";
 import { noPunchDetail, noPunchHeadline, noPunchPeople, noPunchUrl } from "@/lib/scanned-without-punch";
 import { M } from "../../theme";
 import AttendanceDetail from "./AttendanceDetail";
@@ -171,6 +172,8 @@ export default function AttendanceSection() {
           <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>
         </DatePickButton>
       </div>
+
+      {allowed ? <RefusedClockIns className="mx-[18px] mb-2.5" /> : null}
 
       {noPunch.length > 0 ? (
         <div role="status" style={{ ...CARD, margin: "0 18px 10px", padding: "10px 14px", fontSize: 12.5, color: M.ink, lineHeight: 1.4 }}>

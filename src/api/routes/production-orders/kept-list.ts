@@ -24,7 +24,7 @@ import type { Env } from "../../worker";
 import { PLANNING_PARTS, PLANNING_WORDS, packOrder, type PlanningPart } from "../../../lib/planning-list";
 import { BUILD_COMMIT } from "../../build-stamp";
 import { freshReads } from "../../lib/db-reads";
-import { fetchBomWipComponentsByCode, fetchSofaSiblingsByGroupKey } from "../../lib/fabric-usage";
+import { fetchBomWipComponentsByCode, fetchFabricOfOrders, fetchSofaSiblingsByGroupKey } from "../../lib/fabric-usage";
 import { loadLeadTimes, type LeadTimeMap } from "../../lib/lead-times";
 import { poListCacheVersion, predatesOwnPoWrite } from "../../lib/po-list-cache";
 import { claimRefresh } from "../../lib/snapshot";
@@ -34,6 +34,7 @@ import {
   poListBodyHash, poListBodyResponse, poListUnchanged, poListWhere, rowToMinimalPO, slimJobCardsToPlanningLite,
   type JobCardRow, type PoListFilter, type ProductionOrderRow,
 } from "./_helpers";
+import { readCards } from "./card-columns";
 
 /** Which list: `cards` false = orders only, `lite` = Planning's twelve fields per card,
  *  `planning` = only what one of its tabs reads (src/lib/planning-list.ts; comes with `lite`). */
@@ -171,13 +172,8 @@ async function readOrders(
   const dept = filter.deptFilter ?? null;
   const narrow = planning && dept ? { sql: " AND jc.departmentCode = ?", binds: [dept] } : deptCardNarrow(dept);
   const metres = async (rows: ProductionOrderRow[]) => {
-    const few = ids.length <= FEW_ORDERS;
-    const sofas = rows.filter((r) => r.itemCategory === "SOFA");
-    const siblings = await fetchSofaSiblingsByGroupKey(
-      db, orgId, few ? [...new Set(sofas.map((r) => r.companySOId || r.companyCOId || "").filter(Boolean))] : undefined,
-    );
-    const products = [...rows, ...[...siblings.byGroupKey.values()].flat()].map((r) => r.productCode ?? "").filter(Boolean);
-    return { siblings, boms: await fetchBomWipComponentsByCode(db, few ? [...new Set(products)] : undefined) };
+    if (ids.length <= FEW_ORDERS) return fetchFabricOfOrders(db, orgId, rows);
+    return { siblings: await fetchSofaSiblingsByGroupKey(db, orgId), boms: await fetchBomWipComponentsByCode(db) };
   };
   let once: Awaited<ReturnType<typeof metres>> | null = null;
   const size = cards ? 500 : 3000;
@@ -187,10 +183,11 @@ async function readOrders(
     const [rows, jobCards, pieces] = await Promise.all([
       db.prepare(`SELECT * FROM production_orders WHERE orgId = ? AND id IN (${holes})`).bind(orgId, ...part).all<ProductionOrderRow>(),
       cards
-        ? db.prepare(`SELECT ${planning ? PLANNING_CARD_COLUMNS : "*"} FROM job_cards jc WHERE jc.orgId = ? AND jc.productionOrderId IN (${holes})${narrow.sql}`)
-            .bind(orgId, ...part, ...narrow.binds).all<JobCardRow>()
+        ? readCards(true, dept, (columns) =>
+            db.prepare(`SELECT ${planning ? PLANNING_CARD_COLUMNS : columns.sql} FROM job_cards jc WHERE jc.orgId = ? AND jc.productionOrderId IN (${holes})${narrow.sql}`)
+              .bind(...(planning ? [] : columns.binds), orgId, ...part, ...narrow.binds).all<JobCardRow>())
         : null,
-      cards && !lite ? fetchPiecesDoneByOrders(db, orgId, part) : new Map<string, number>(),
+      cards && !lite ? fetchPiecesDoneByOrders(db, orgId, part, dept) : new Map<string, number>(),
     ]);
     const orderRows = rows.results ?? [];
     if (showsMetres(shape)) once ??= await metres(orderRows);

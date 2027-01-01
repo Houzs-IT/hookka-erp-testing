@@ -136,14 +136,19 @@ function toFiles(parsed, sourceMailbox) {
   };
 }
 
+class UnderMaintenance extends Error {}
+
 async function postToErp(payload) {
   const res = await fetch(ERP_INBOUND_URL, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-mail-secret": SECRET },
+    // x-sent-again: every run posts the last days again, so the ERP may turn this away during maintenance
+    // and nothing is lost (docs/MAINTENANCE-SWITCH.md).
+    headers: { "content-type": "application/json", "x-mail-secret": SECRET, "x-sent-again": "1" },
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
+    if (detail.includes('"SYSTEM_UPGRADE"')) throw new UnderMaintenance();
     throw new Error(`ERP POST ${res.status} ${res.statusText} ${detail}`.trim());
   }
   return res.json().catch(() => ({}));
@@ -246,6 +251,7 @@ async function syncMailbox(address) {
             if (r && r.deduped) deduped++;
             else added++;
           } catch (e) {
+            if (e instanceof UnderMaintenance) throw e;
             failed++;
             console.error(`  ${address} msg fail:`, (e && e.message) || e);
           }
@@ -267,6 +273,10 @@ for (const address of MAILBOXES) {
   try {
     await syncMailbox(address);
   } catch (e) {
+    if (e instanceof UnderMaintenance) {
+      console.log("The ERP is under maintenance. The mails stay in the mailbox and come with a later run.");
+      break;
+    }
     anyHardFail = true;
     console.error(`MAILBOX ${address} FAILED:`, (e && e.message) || e);
   }

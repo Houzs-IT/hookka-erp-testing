@@ -45,6 +45,7 @@ import { freshAll } from "../../lib/worker-penalties";
 import {
   computeFcFabricUsageMeters,
   fetchBomWipComponentsByCode,
+  fetchFabricOfOrders,
   fetchSofaSiblingsByGroupKey,
   sofaSiblingGroupKey,
   type SiblingPo,
@@ -73,6 +74,7 @@ import { isPartStockOrder } from "../../lib/work-order-tables";
 import { holdUntilSaved, throwIfCanTryAgain, whenSaved, isOpenTransaction } from "../../lib/saved-whole";
 import { DEAD_STOCK_LOCKED, deadStockOrdersAmong, isDeadStockOrder } from "../../lib/dead-stock-marks";
 import { askedAhead, joinedReads } from "../../lib/db-reads";
+import { readCards } from "./card-columns";
 import {
   invalidateProductionListCaches,
 } from "../../lib/po-list-cache";
@@ -1309,18 +1311,13 @@ export async function fetchInChunks<R>(
 // that JC with pic1Id IS NOT NULL (i.e. a worker has scanned the QR sticker
 // and "done" PIC1). Used by the minimal /api/production-orders payload to
 // drive the Completion column's "1/2"-style partial-progress display
-// without shipping the full piece_pics tree. Scoped by orgId + jobCardId IN
-// (...) so cost is bound by the active JC set, not the full piece_pics
-// table. Chunked at 100 to respect D1's bind-slot cap (the JC list is
-// pre-bounded to one of: dept-narrow, status-narrow, or full-org JCs;
-// status-narrow on the busiest filter is ~9k JCs → 90 chunks).
+// without shipping the full piece_pics tree. This one counts the whole
+// organisation, for lists past PIECES_BY_ORDER_MAX orders only.
 export async function fetchPiecesDoneByJc(
   db: D1Database,
   orgId: string,
-  jcIds: string[] | null, // null = keep every count (the lists with cards)
 ): Promise<Map<string, number>> {
   const out = new Map<string, number>();
-  if (jcIds?.length === 0) return out;
   // Phase B+ (2026-05-08): the chunked IN(...) variant fanned 12 k JC IDs
   // into 122 parallel `IN (?,?,?,...)` queries via Hyperdrive — Hyperdrive's
   // pool serialises beyond a small concurrency, so the 100/chunk batches
@@ -1330,8 +1327,6 @@ export async function fetchPiecesDoneByJc(
   // is harmless because the caller already loads every JC the user is
   // entitled to in the same request, and Postgres collapses the count
   // server-side. We still scope by orgId so cross-tenant counts can't leak.
-  // Result rows that aren't in jcIds get dropped during the Map fill below.
-  const wanted = jcIds && new Set(jcIds);
   const stmt = db
     .prepare(
       `SELECT jobCardId, COUNT(*) AS "piecesDone"
@@ -1343,7 +1338,6 @@ export async function fetchPiecesDoneByJc(
     .bind(orgId);
   const res = await stmt.all<{ jobCardId: string; piecesDone: number }>();
   for (const r of res.results ?? []) {
-    if (wanted && !wanted.has(r.jobCardId)) continue;
     out.set(r.jobCardId, Number(r.piecesDone) || 0);
   }
   return out;
@@ -1352,12 +1346,14 @@ export async function fetchPiecesDoneByJc(
 // The same counts for the cards of these orders only. The orders are the ones the
 // list's own query returned, so nothing here repeats its conditions (status, the
 // 35 days a completed order stays, department, dates, scope). The whole history
-// keeps the one unfiltered count above.
+// keeps the one unfiltered count above. A department sheet shows the counts of its own
+// cards only (rowToMinimalJobCard), so with `dept` the others are not counted.
 const PIECES_BY_ORDER_MAX = 3000;
 export async function fetchPiecesDoneByOrders(
   db: D1Database,
   orgId: string,
   poIds: string[],
+  dept: string | null = null,
   jcSource = "job_cards",
 ): Promise<Map<string, number>> {
   const rows = await fetchInChunks<{ jobCardId: string; piecesDone: number }>(
@@ -1367,11 +1363,11 @@ export async function fetchPiecesDoneByOrders(
          FROM piece_pics
         WHERE orgId = ?
           AND pic1Id IS NOT NULL
-          AND jobCardId IN (SELECT id FROM ${jcSource} WHERE orgId = ? AND productionOrderId IN (${holes}))
+          AND jobCardId IN (SELECT id FROM ${jcSource} WHERE orgId = ? AND productionOrderId IN (${holes})${dept ? " AND departmentCode = ?" : ""})
         GROUP BY jobCardId`,
     poIds,
     [orgId, orgId],
-    [],
+    dept ? [dept] : [],
     500,
   );
   return new Map(rows.map((r) => [r.jobCardId, Number(r.piecesDone) || 0]));
@@ -2094,22 +2090,22 @@ async function* readPOBatches(
   const piecesDoneByJc = !minimal
     ? new Map<string, number>()
     : poRows.length > PIECES_BY_ORDER_MAX
-      ? await fetchPiecesDoneByJc(db, orgId, null)
-      : await fetchPiecesDoneByOrders(db, orgId, poRows.map((p) => p.id), jcSource);
+      ? await fetchPiecesDoneByJc(db, orgId)
+      : await fetchPiecesDoneByOrders(db, orgId, poRows.map((p) => p.id), deptFilter, jcSource);
   for (let i = 0; i < poRows.length; i += PO_BATCH) {
     const slice = poRows.slice(i, i + PO_BATCH);
     const poIds = slice.map((p) => p.id);
-    const jcs = await fetchInChunks<JobCardRow>(
+    const jcs = await readCards(minimal, deptFilter, (columns) => fetchInChunks<JobCardRow>(
       db,
       (holes) =>
         deptFilter
-          ? `SELECT * FROM ${jcSource}${jcWhereDept} AND jc.productionOrderId IN (${holes})`
-          : `SELECT * FROM ${jcSource} WHERE orgId = ? AND productionOrderId IN (${holes})`,
+          ? `SELECT ${columns.sql} FROM ${jcSource}${jcWhereDept} AND jc.productionOrderId IN (${holes})`
+          : `SELECT ${columns.sql} FROM ${jcSource} WHERE orgId = ? AND productionOrderId IN (${holes})`,
       poIds,
-      deptFilter ? jcWhereBinds : [orgId],
+      [...columns.binds, ...(deptFilter ? jcWhereBinds : [orgId])],
       [],
       PO_BATCH,
-    );
+    ));
     if (!minimal) {
       const pics = await fetchInChunks<PiecePicRow>(
         db,
@@ -2391,7 +2387,7 @@ export async function fetchPaginatedPOs(
       for (let i = 0; i < poIds.length; i += CHUNK) {
         chunks.push(poIds.slice(i, i + CHUNK));
       }
-      const chunkResults = await Promise.all(
+      const chunkResults = await readCards(minimal, deptFilter, (columns) => Promise.all(
         chunks.map((chunk) => {
           const ph = chunk.map(() => "?").join(",");
           // The 3rd OR clause covers the sofa PACKING merge-row case: when
@@ -2406,7 +2402,7 @@ export async function fetchPaginatedPOs(
           // is in the requested-dept's PO set OR shares the same parent
           // doc id (SO or CO) with such a PO. CO sofa cross-PO merge
           // matches via companyCOId; SO via companySOId.
-          const sql = `SELECT * FROM ${jcSource} WHERE productionOrderId IN (${ph}) AND productionOrderId IN (
+          const sql = `SELECT ${columns.sql} FROM ${jcSource} WHERE productionOrderId IN (${ph}) AND productionOrderId IN (
             SELECT po.id FROM production_orders po
             WHERE po.id IN (${ph})
               AND (po.id IN (SELECT productionOrderId FROM ${jcSource} WHERE departmentCode = ? AND productionOrderId IN (${ph}))
@@ -2421,23 +2417,25 @@ export async function fetchPaginatedPOs(
           return db
             .prepare(sql)
             .bind(
+              ...columns.binds,
               ...chunk, ...chunk, deptFilter, ...chunk,
               deptFilter, ...chunk, deptFilter, ...chunk,
             )
             .all<JobCardRow>();
         }),
-      );
+      ));
       for (const r of chunkResults) {
         if (r.results) jcs.push(...r.results);
       }
     }
   } else {
-    jcs = await fetchInChunks<JobCardRow>(
+    jcs = await readCards(minimal, null, (columns) => fetchInChunks<JobCardRow>(
       db,
       (placeholders) =>
-        `SELECT * FROM ${jcSource} WHERE productionOrderId IN (${placeholders})`,
+        `SELECT ${columns.sql} FROM ${jcSource} WHERE productionOrderId IN (${placeholders})`,
       poIds,
-    );
+      columns.binds,
+    ));
   }
 
   // Minimal path: skip piece_pics entirely.
@@ -2518,7 +2516,7 @@ export async function fetchPO(
 // deterministically right after the write (the list may hand back the
 // pre-write row until its copy is renewed, which is the
 // 8-times-patched "flicker"). Mirrors the minimal branch of fetchFilteredPOs
-// (leadTime + BOM + sofa-sibling preloads → rowToMinimalPO + fetchPiecesDoneByJc),
+// (leadTime + BOM + sofa-sibling preloads → rowToMinimalPO + fetchPiecesDoneByOrders),
 // scoped to this single PO. deptFilter is threaded through so non-active-dept
 // JCs render in the SAME slim shape the dept tab's list payload uses.
 export async function fetchFreshMinimalPO(
@@ -2542,22 +2540,18 @@ export async function fetchFreshMinimalPO(
     .bind(orgId, id)
     .all<JobCardRow>();
   const jcRows = jcs.results ?? [];
-  // Same three preloads the minimal list path runs, fired in parallel. BOM +
-  // sofa-siblings drive FAB_CUT fabricUsageMeters / cross-PO sums; leadTime
-  // drives expectedDueDate. Fail-soft to null (→ rowToMinimalPO treats as
-  // "no signal"), identical to the list's .catch(() => null) on leadTime.
-  const [leadTimeMap, bomByProductCode, siblingsIdx] = await Promise.all([
+  // What the list path loads, for this one order: every save on a sheet reads its order
+  // back, so nothing here may read the whole factory. Metres are shown on Fab Cut cards
+  // of the Fab Cut sheet and the Overview only, as in the list (BUG-2026-12-25-954).
+  // Fail-soft to null, which rowToMinimalPO shows as "no signal".
+  const [leadTimeMap, fabric, piecesDoneByJc] = await Promise.all([
     loadLeadTimes(db).catch(() => null),
-    fetchBomWipComponentsByCode(db).catch(() => null),
-    fetchSofaSiblingsByGroupKey(db, orgId).catch(() => null),
+    !deptFilter || deptFilter === "FAB_CUT" ? fetchFabricOfOrders(db, orgId, [po]).catch(() => null) : null,
+    fetchPiecesDoneByOrders(db, orgId, [id], deptFilter),
   ]);
-  const siblingsByGroupKey = siblingsIdx?.byGroupKey ?? null;
-  const baseModelByProductCode = siblingsIdx?.baseModelByProductCode ?? null;
-  const piecesDoneByJc = await fetchPiecesDoneByJc(
-    db,
-    orgId,
-    jcRows.map((j) => j.id),
-  );
+  const bomByProductCode = fabric?.boms ?? null;
+  const siblingsByGroupKey = fabric?.siblings.byGroupKey ?? null;
+  const baseModelByProductCode = fabric?.siblings.baseModelByProductCode ?? null;
   return rowToMinimalPO(
     po,
     jcRows,

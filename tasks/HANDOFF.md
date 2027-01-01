@@ -136,6 +136,11 @@ Source of the P/D/G/O ids: `docs/plans/2026-11-10-cross-system-review.md` (what 
 
 ## Waiting on the OWNER (decide / provide)
 
+**Added 2027-01-01 (cost and database review):**
+- **Off-site backup secrets.** The nightly backup now also stores an encrypted copy outside the database's own project and ends red every night until these exist as GitHub Actions secrets: `BACKUP_R2_ACCOUNT_ID`, `BACKUP_R2_ACCESS_KEY_ID`, `BACKUP_R2_SECRET_ACCESS_KEY`, `BACKUP_R2_BUCKET`, `BACKUP_PUBKEY`, and `BACKUP_PRIVKEY` for the monthly restore drill (`docs/DR-RUNBOOK.md`, "Off-site copy"). One private R2 bucket and one key pair serve every system.
+- **In-project backup retention.** 90 nightly dumps stay in the project's paid storage; shortening it once the off-site copy runs is his decision.
+- **Direct database connection.** Production has used the direct host with the IPv4 add-on since 2027-01-01 (origin connection limit 30). Compare the organisation's egress chart for a few working days before deciding the same for other systems; whether direct traffic is billed is not stated in the provider's documentation.
+
 1. ~~**Money / process items A–H**~~ — **owner decided 2026-11-10: not needed, do not build** (A re-cost by PI price · B payment edit resets bank · C first DO flips SO to shipped · D partial completion locks SO · E document-number collisions · F bank reconciliation duplicates & closing · G month-end stock posting · H SO amendment flow). Do not reopen unless the owner asks.
 2. **Item 9 — enforce PO→GRN→PI link in the DB:** recommended **not** to do (office bills straight from the PO; most PIs since June have no GRN). Confirm drop.
 3. **SO edit lock:** should a BLOCKED job card count as "production started"? (today it does, so the SO locks). Also send the SO number that could not be edited so it can be checked.
