@@ -1061,7 +1061,7 @@ app.post("/api/internal/health-hub-report", async (c) => {
   if (isPreviewHostname(c.req.url)) return c.json({ ok: true, sent: false, reason: "test site" });
   try {
     const { sendHealthToHub } = await import("./lib/health-hub");
-    const { measureHealthBanner, measureEndpoints, measureErrorPlaces, measureScanTimes, measureSlowTimes } = await import("./routes/admin-health");
+    const { measureDetails, measureHealthBanner, measureEndpoints, measureErrorPlaces, measureScanTimes, measureSlowTimes, readGithubRuns } = await import("./routes/admin-health");
     // Read once: the banner and "When is it slow" must say the same about one day.
     let slow: ReturnType<typeof measureSlowTimes> | undefined;
     const slowOnce = () => (slow ??= measureSlowTimes(c.env, c.var.DB));
@@ -1074,6 +1074,13 @@ app.post("/api/internal/health-hub-report", async (c) => {
       measureScanTimes: () => measureScanTimes(c.env),
       readBackground: async () => (await import("./lib/background-run")).readRun(c.env.SESSION_CACHE),
       readJobs: async () => (await import("./lib/health-jobs")).readJobSignals(c.var.DB, c.env, new Date()),
+      sendDetails: async (target, signals, report) => (await import("./lib/health-details")).sendHealthDetails(target, {
+        db: c.var.DB,
+        kv: c.env.SESSION_CACHE,
+        readKeys: async () => (await import("./lib/key-probes")).runKeyProbes(c.env),
+        readGithub: () => readGithubRuns(c.env),
+        measure: (slow) => measureDetails(c.env, slow),
+      }, signals, report),
     });
     return c.json({ ok: true, ...result });
   } catch (e) {

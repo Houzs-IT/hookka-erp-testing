@@ -46,6 +46,7 @@ import { keyProblems } from "../../lib/key-probe";
 import { runKeyProbes } from "../lib/key-probes";
 import { todayInMalaysia } from "../lib/customer-overdue-sets";
 import { readErrorPlaces } from "../lib/error-places";
+import { readMeasured, type Measured } from "../lib/health-details";
 import { OVER_AFTER_HOURS, TIMER_JOBS, errorFigures, type HubProblem, type RecentFigures } from "../lib/health-hub";
 import { readSlowTimes } from "../lib/slow-times-read";
 import type { ScanTimes } from "../../lib/scan-times";
@@ -1048,14 +1049,13 @@ type GithubRunOut = {
   url: string;
   at: string;
 };
-app.get("/github-runs", async (c) => {
-  const env = c.env as { GITHUB_TOKEN?: string; GITHUB_REPO?: string };
+type GithubData = { configured: boolean; repo: string; error?: string; runs: GithubRunOut[]; failing?: FailingWorkflow[] };
+/** Shared by /github-runs and the details for the IT Hub (health-details.ts). Never throws. */
+export async function readGithubRuns(envIn: unknown): Promise<GithubData> {
+  const env = envIn as { GITHUB_TOKEN?: string; GITHUB_REPO?: string };
   const repo = (env.GITHUB_REPO || "weisiang329-eng/hookka-erp-testing").trim();
   if (!env.GITHUB_TOKEN) {
-    return c.json({
-      success: true,
-      data: { configured: false, repo, runs: [] as GithubRunOut[] },
-    });
+    return { configured: false, repo, runs: [] };
   }
   // Cache the GitHub result (best-effort, 45s) so repeated dashboard opens don't
   // each pay the GitHub round-trip — and the 8s abort (which let a slow GitHub
@@ -1065,7 +1065,7 @@ app.get("/github-runs", async (c) => {
   if (ghCache) {
     try {
       const hit = await ghCache.match(ghCacheKey);
-      if (hit) return c.json((await hit.json()) as unknown as Record<string, unknown>);
+      if (hit) return ((await hit.json()) as { data: GithubData }).data;
     } catch {
       // cache read failure → fall through to a live fetch
     }
@@ -1082,15 +1082,7 @@ app.get("/github-runs", async (c) => {
       signal: AbortSignal.timeout(2500),
     });
     if (!res.ok) {
-      return c.json({
-        success: true,
-        data: {
-          configured: true,
-          repo,
-          error: `GitHub API ${res.status}`,
-          runs: [] as GithubRunOut[],
-        },
-      });
+      return { configured: true, repo, error: `GitHub API ${res.status}`, runs: [] };
     }
     const body = (await res.json()) as {
       workflow_runs?: Array<{
@@ -1189,19 +1181,12 @@ app.get("/github-runs", async (c) => {
         // caching is best-effort; a put failure must never fail the request
       }
     }
-    return c.json(payload);
+    return payload.data;
   } catch (e) {
-    return c.json({
-      success: true,
-      data: {
-        configured: true,
-        repo,
-        error: String((e as Error)?.message || e),
-        runs: [] as GithubRunOut[],
-      },
-    });
+    return { configured: true, repo, error: String((e as Error)?.message || e), runs: [] };
   }
-});
+}
+app.get("/github-runs", async (c) => c.json({ success: true, data: await readGithubRuns(c.env) }));
 
 // Slow SQL captures — the missing piece that translates "this endpoint
 // is slow" into "this specific SQL statement is slow". Backed by
@@ -1991,6 +1976,11 @@ app.get("/given-up-records", async (c) => c.json({ success: true, data: await gi
 /** For the report to the IT Hub: where the errors of the last 24 hours were. */
 export async function measureErrorPlaces(env: unknown): Promise<HubProblem[] | null> {
   return withAe({ env }, (accountId, token) => readErrorPlaces((sql) => runAeSql(accountId, token, sql)));
+}
+
+/** For the details sent after that report: the lists behind its figures. */
+export async function measureDetails(env: unknown, slow: SlowTimes | null): Promise<Measured | null> {
+  return withAe({ env }, (accountId, token) => readMeasured((sql) => runAeSql(accountId, token, sql), slow));
 }
 
 /** For the report to the IT Hub: today, and until 8 in the morning still the day before. */
