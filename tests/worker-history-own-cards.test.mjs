@@ -66,3 +66,18 @@ test("both ends compare the day, in plain character order", () => {
   assert.equal(f.sql.split('substr(completedDate,1,10) COLLATE "C"').length - 1, 2);
   assert.deepEqual(f.binds, ["2026-12-01", "2026-12-31"]);
 });
+
+// The office: everything a helper earned over every hour he clocked. The phone took
+// only the days he scanned, next to a Production Hours tile with all of them.
+test("a helper's efficiency is over all his hours, as in the office", needsSqlite, async () => {
+  const rows = factory();
+  const [from, to] = [daysAgo(9), daysAgo(1)];
+  const card = rows.job_cards[0];
+  const one = { ...card, id: "helper-card", status: "COMPLETED", completedDate: daysAgo(3), pic1Id: "w3", pic2Id: null, departmentCode: "FAB_SEW", estMinutes: 120, actualMinutes: null, productionTimeMinutes: 120, wipQty: 1 };
+  const hours = (date) => ({ attendanceId: null, workerId: "w3", date, hours: 5, departmentCode: "FAB_SEW", category: "SOFA" });
+  const { data } = await history({ ...rows, job_cards: [one], piece_pics: [], working_hour_entries: [hours(daysAgo(3)), hours(daysAgo(4))] }, "w3", from, to);
+  const t = data.totals;
+  assert.equal(t.prodDeptMinutes, 600, "the day without a scan is in");
+  assert.ok(t.effProductionMinutes > 0);
+  assert.equal(t.efficiencyPct, Math.round((t.effProductionMinutes / t.prodDeptMinutes) * 1000) / 10, "the three figures on the screen agree");
+});
