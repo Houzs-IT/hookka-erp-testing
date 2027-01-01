@@ -1,0 +1,126 @@
+name: Monthly restore drill (newest off-site backup into a scratch Postgres)
+
+# A backup nobody has restored is a hope, not a backup. On the 1st of every
+# month this job takes the NEWEST off-site copy (backup.yml, the R2 bucket,
+# hookka-erp/<date>/), unlocks it, restores it into a scratch Postgres that
+# lives and dies with this run, and compares every table's row count with the
+# manifest written when the copy was taken (scripts/restore-drill.sh). A table
+# that differs, an empty bucket, a newest copy older than 3 days, or a missing
+# setting fails the run.
+#
+# THIS REPOSITORY IS PUBLIC. The unlocked copy never leaves the runner: never
+# uploaded, never printed. The log carries table names and how many tables
+# differ, never a row or a count.
+#
+# BACKUP_PRIVKEY is read by this job ONLY: the base64 (one line) of the private
+# key PEM whose public half is BACKUP_PUBKEY. The nightly job never sees it.
+#
+# The scratch database is the version the live one runs (17, as postgres.yml).
+# scripts/restore-drill.sh refuses a scratch database of another major version
+# than the one the copy was dumped from, so an upgrade of the live database
+# shows up here as a failed drill: change the 17s below.
+
+on:
+  schedule:
+    - cron: '0 21 1 * *'   # 05:00 SGT on the 1st, after that night's backup
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restore-drill
+  cancel-in-progress: false
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: only-for-this-job
+          POSTGRES_DB: drill
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 5s --health-retries 20
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      R2_ACCOUNT: ${{ secrets.BACKUP_R2_ACCOUNT_ID }}
+      R2_BUCKET: ${{ secrets.BACKUP_R2_BUCKET }}
+    steps:
+      - name: Check the settings are there
+        env:
+          BACKUP_PRIVKEY: ${{ secrets.BACKUP_PRIVKEY }}
+        run: |
+          missing=()
+          for v in R2_ACCOUNT AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY R2_BUCKET BACKUP_PRIVKEY; do
+            if [ -z "${!v}" ]; then missing+=("$v"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::the restore drill is not set up, so no backup was proven restorable: ${missing[*]} missing (docs/DR-RUNBOOK.md, Monthly restore drill)"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+
+      - name: Install postgresql-client-17 (PGDG)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl ca-certificates gnupg lsb-release
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+            | sudo gpg --dearmor -o /usr/share/keyrings/pgdg.gpg
+          echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch the newest off-site copy from R2
+        run: |
+          set -euo pipefail
+          endpoint="https://${R2_ACCOUNT}.r2.cloudflarestorage.com"
+          night=$(aws s3 ls "s3://${R2_BUCKET}/hookka-erp/" --endpoint-url "$endpoint" \
+            | awk '$1=="PRE"{print $2}' | tr -d '/' | sort | tail -1)
+          [ -n "$night" ] || { echo "::error::the bucket holds no copy under hookka-erp/, nothing to restore"; exit 1; }
+          if [ "$night" \< "$(date -u -d '3 days ago' +%Y-%m-%d)" ]; then
+            echo "::error::the newest off-site copy is from $night, more than 3 days old: the nightly off-site copy has stopped"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/locked"
+          newest=$(aws s3api list-objects-v2 --bucket "$R2_BUCKET" --prefix "hookka-erp/${night}/" \
+            --endpoint-url "$endpoint" --query 'Contents[].Key' --output text | tr '\t' '\n' | grep '\.tgz\.enc$' | sort | tail -1)
+          [ -n "$newest" ] || { echo "::error::no encrypted copy under hookka-erp/${night}/"; exit 1; }
+          for key in "$newest" "${newest%.tgz.enc}.key.enc"; do
+            aws s3api get-object --bucket "$R2_BUCKET" --key "$key" --endpoint-url "$endpoint" \
+              "$RUNNER_TEMP/locked/$(basename "$key")" > /dev/null
+          done
+          echo "fetched the copy of $night (2 encrypted files)"
+
+      - name: Unlock it with the private key
+        env:
+          BACKUP_PRIVKEY: ${{ secrets.BACKUP_PRIVKEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          echo "$BACKUP_PRIVKEY" | base64 -d > drill-private.pem
+          trap 'rm -f drill-private.pem drill-data.key' EXIT
+          openssl pkeyutl -decrypt -inkey drill-private.pem -pkeyopt rsa_padding_mode:oaep \
+            -pkeyopt rsa_oaep_md:sha256 -in locked/*.key.enc -out drill-data.key
+          mkdir unlocked
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass file:drill-data.key -in locked/*.tgz.enc | tar xz -C unlocked
+
+      - name: Restore into the scratch database and compare row counts
+        env:
+          DRILL_DATABASE_URL: postgresql://postgres:only-for-this-job@localhost:5432/drill
+        run: bash scripts/restore-drill.sh "$RUNNER_TEMP/unlocked/offsite"
+
+      - name: Remove the unlocked copy
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/unlocked" "$RUNNER_TEMP/locked" "$RUNNER_TEMP/drill-private.pem" "$RUNNER_TEMP/drill-data.key"
