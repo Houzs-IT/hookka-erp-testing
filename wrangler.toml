@@ -39,8 +39,12 @@ pages_build_output_dir = "dist"
 # in Cloudflare for snapshot-based rollback if needed; if you ever need
 # to re-bind, copy it back from git history.
 
-# Hyperdrive — proxies the Supabase pooler (Singapore) from Workers with
-# edge connection pooling. Without this, postgres wire-protocol round trips
+# Hyperdrive — connects Workers to Supabase Postgres (Singapore) with edge
+# connection pooling. Since 2027-01-01 the production config goes to the
+# database itself (db.<ref>.supabase.co:5432, user postgres; needs the project's
+# IPv4 add-on) and not through Supabase's shared pooler, whose traffic is billed
+# as egress. Hyperdrive is the only pool now: at most 20 connections of the
+# database's 90. Without this, postgres wire-protocol round trips
 # blow through the Workers subrequest budget on the first query.
 # Connection string stored on the Hyperdrive config itself (set at creation).
 #

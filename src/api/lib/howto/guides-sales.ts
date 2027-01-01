@@ -59,6 +59,7 @@ export const GUIDES: HowToGuide[] = [
         differences: [
           "\"Base Price (RM)\" fills from that customer's price list first and only falls back to the product's master price.",
           "A sofa set that matches a combo shows a \"Combo discount\" line in the Summary; a customer-only combo is marked \"customer-specific\".",
+          "The combo price covers the sofa pieces. A special order, leg or height with a price is charged on top of it.",
         ],
       },
       {

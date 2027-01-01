@@ -24,7 +24,7 @@ import { emitAudit } from "../lib/audit";
 import { editSides } from "../lib/audit-lines";
 import { idempotent } from "../lib/idempotency";
 import { availableQty as computeAvailableQty } from "../../lib/convert-chain";
-import { createPurchaseOrderMirror } from "../lib/intercompany-mirror-create";
+import { createPurchaseOrderMirror, mirrorNotMade } from "../lib/intercompany-mirror-create";
 import { openPoIdsDeliveredInFull } from "../lib/po-delivered";
 import { ensureGrnItemPoRef, GRN_OF_PO_SQL } from "./grn";
 import { editConflictMessage } from "../lib/edit-conflict";
@@ -779,6 +779,8 @@ app.post("/", idempotent(), async (c) => {
           console.log(
             `[intercompany-mirror] PO ${poNo} (${poId}) → mirror SO ${mirrorResult.companySOId} (${mirrorResult.mirrorSoId})`,
           );
+        } else {
+          mirrorError = mirrorNotMade(mirrorResult.reason);
         }
       }
     } catch (mirrorErr) {
@@ -1571,7 +1573,7 @@ export async function createPurchaseOrdersAtomic(
     if (!autoCreateMirrorDocs) continue;
     try {
       const s = p.supplier;
-      await createPurchaseOrderMirror(
+      const mirror = await createPurchaseOrderMirror(
         db,
         {
           id: p.id,
@@ -1587,6 +1589,8 @@ export async function createPurchaseOrdersAtomic(
         },
         { autoCreateMirrorDocs },
       );
+      const why = mirror.created ? null : mirrorNotMade(mirror.reason);
+      if (why) mirrorErrors.push(`${poNos[i]}: ${why}`);
     } catch (mirrorErr) {
       mirrorErrors.push(`${poNos[i]}: intercompany mirror not created: ${mirrorErr instanceof Error ? mirrorErr.message : String(mirrorErr)}`);
     }

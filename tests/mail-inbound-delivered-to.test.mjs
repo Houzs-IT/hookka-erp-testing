@@ -34,6 +34,7 @@ function fakeD1() {
       });
       return { bind: (...args) => bound(args), ...bound([]) };
     },
+    batch: async (list) => Promise.all(list.map((s) => s.run())),
   };
 }
 

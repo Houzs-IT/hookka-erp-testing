@@ -15,7 +15,7 @@ export type ListState = {
   label: string | null;
   cat: MailCategory;
   q: string;
-  outboxFilter: "" | "SENT" | "FAILED" | "PENDING";
+  outboxFilter: "" | "OPEN" | "SENT" | "FAILED" | "PENDING";
 };
 const KEY = "hookka-m-mail-view:v1";
 const PANE_KEY = "hookka-m-mail-pane:v1";

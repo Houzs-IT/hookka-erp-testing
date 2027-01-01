@@ -62,7 +62,7 @@ import {
   ocrModelFor,
 } from "../lib/scan-engine";
 import { MISSING_ANTHROPIC_KEY_ERROR } from "../lib/claude-fetch";
-import { isReusableRead } from "../lib/scan-reuse";
+import { isReusableRead, NOT_FINISHED } from "../lib/scan-reuse";
 import { servedType } from "../lib/served-file";
 
 const app = new Hono<Env>();
@@ -77,6 +77,8 @@ const MAX_OCR_ATTEMPTS = 3;
 // Failure text for a row whose worker was killed mid-OCR. Nothing runs when the
 // isolate dies, so the sweeper builds this from the row itself: which attempt,
 // when it started, the file, and any error caught on an earlier attempt.
+/** A file whose upload window has shown no sign of life for this long was left behind. */
+const LEFT_BEHIND_MS = 60 * 60 * 1000;
 const WORKER_DIED_ERROR = `CONCAT(
   'worker died before completing OCR: attempt ', COALESCE(attempts, 0), ' of ${MAX_OCR_ATTEMPTS}',
   ' started ', COALESCE(started_at::text, 'unknown'),
@@ -1580,6 +1582,25 @@ export async function sweepStuckScans(
       .run();
   } catch (e) {
     console.error("[scan-queue sweep] fail-exhausted failed:", (e as Error).message);
+  }
+  // Only an open upload window reads the next file. A file waiting while nothing in its
+  // batch has moved for an hour was left behind: it is closed, and Retry still reads it.
+  const quiet = new Date(Date.now() - LEFT_BEHIND_MS).toISOString();
+  try {
+    await db
+      .prepare(
+        `UPDATE scan_queue
+            SET status = 'failed', completed_at = ?, error = ?
+          WHERE status = 'queued' AND created_at < ?
+            AND NOT EXISTS (
+              SELECT 1 FROM scan_queue b
+               WHERE b.batch_id = scan_queue.batch_id
+                 AND (b.created_at >= ? OR b.started_at >= ? OR b.completed_at >= ?))`,
+      )
+      .bind(nowIso, `${NOT_FINISHED}the upload window was closed before this file was read.`, quiet, quiet, quiet, quiet)
+      .run();
+  } catch (e) {
+    console.error("[scan-queue sweep] left-behind failed:", (e as Error).message);
   }
   // Re-queue the still-retriable stuck rows and re-kick their batches.
   let stuck;

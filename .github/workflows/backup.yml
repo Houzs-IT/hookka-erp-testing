@@ -8,17 +8,21 @@ name: Daily Postgres Backup -> Supabase Storage
 # until WAL shipping replaces the daily floor.
 #
 # DO NOT "fix" the single-vendor risk by adding an upload-artifact step.
-# Dump and store are both Supabase, so this is NOT an off-vendor backup: lose
-# the Supabase account and the database and every copy of it go together. That
-# is a real gap and it is recorded as such in docs/DR-RUNBOOK.md.
+# The Supabase Storage copy is NOT an off-vendor backup: lose the Supabase
+# account and the database and that copy go together.
 #
-# But the obvious fix is the dangerous one. THIS REPOSITORY IS PUBLIC
-# (verified 2026-08-19). Workflow artifacts on a public repo are downloadable
-# by anyone, so uploading a pg_dump would publish the entire production
-# database — customers, prices, payroll — to the open internet. An off-vendor
-# copy needs a destination that is not this repo: a second cloud account, or
-# the repo being made private first (owner decision A1/A2 in
-# docs/OWNER-DECISIONS.md). Until then, the absence is the safe state.
+# THIS REPOSITORY IS PUBLIC (verified 2026-08-19). Workflow artifacts on a
+# public repo are downloadable by anyone, so uploading a pg_dump would publish
+# the entire production database to the open internet.
+#
+# The off-vendor copy is the last two steps (2027-01-01): the dump is encrypted
+# on the runner to the owner's public key and stored in a private Cloudflare R2
+# bucket, then read back and compared (scripts/backup-offsite.sh). It needs
+# five more secrets: BACKUP_R2_ACCOUNT_ID, BACKUP_R2_ACCESS_KEY_ID,
+# BACKUP_R2_SECRET_ACCESS_KEY, BACKUP_R2_BUCKET, BACKUP_PUBKEY
+# (docs/DR-RUNBOOK.md, "Off-site copy"). Until they are set, every scheduled
+# run ends red after the in-project copy is stored. The monthly
+# restore-drill.yml restores the newest off-site copy and checks it.
 #
 # Storage backend was Cloudflare R2 before the storage-supabase-
 # migration refactor; we collapsed onto Supabase Storage to stay on a
@@ -58,11 +62,16 @@ on:
     - cron: '0 18 * * *'   # 02:00 SGT daily
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   backup:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - uses: actions/checkout@v7
+
       # Supabase runs Postgres 17.6; ubuntu-latest ships pg_dump 16, and pg_dump
       # REFUSES to dump a newer server ("aborting because of server version
       # mismatch"). The client major must be >= the server major, so take it
@@ -107,14 +116,48 @@ jobs:
           DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
         run: |
           STAMP=$(date -u +%Y-%m-%d)
+          export BACKUP_FILE="backup-$STAMP.dump"
           # -Fc: custom format (parallel-restore-able via pg_restore --jobs)
           # -Z 9: max zlib compression on the dump itself
           # --no-owner --no-acl: portable across recovery projects
-          pg_dump -Fc -Z 9 --no-owner --no-acl \
-            "$DATABASE_URL" \
-            > "backup-$STAMP.dump"
-          ls -lh "backup-$STAMP.dump"
-          echo "BACKUP_FILE=backup-$STAMP.dump" >> $GITHUB_ENV
+          #
+          # The dump and the row counts beside it (offsite/manifest.tsv, used by
+          # the monthly restore drill) read ONE exported snapshot, so they
+          # describe the same moment. The counts are an extra: if they cannot be
+          # taken, the dump is still made the plain way below and tonight's
+          # in-project copy is kept; the off-site step then says the counts are
+          # missing.
+          mkdir -p offsite
+          if ! psql "$DATABASE_URL" -X -q -At -F "$(printf '\t')" -v ON_ERROR_STOP=1 <<'SQL'
+          begin isolation level repeatable read, read only;
+          set local idle_in_transaction_session_timeout = 0;
+          select pg_export_snapshot() as snap \gset
+          \setenv DUMP_SNAPSHOT :snap
+          \! pg_dump -Fc -Z 9 --no-owner --no-acl --snapshot="$DUMP_SNAPSHOT" --file="$BACKUP_FILE.tmp" "$DATABASE_URL" && mv "$BACKUP_FILE.tmp" "$BACKUP_FILE"
+          \o offsite/manifest.tsv
+          select format('select %L, %L, count(*) from %I.%I', n.nspname, c.relname, n.nspname, c.relname)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+           where c.relkind in ('r', 'p') and n.nspname = 'public'
+             and not exists (select 1 from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e')
+           order by n.nspname, c.relname \gexec
+          \o
+          commit;
+          SQL
+          then
+            echo "::warning::the row counts for the restore drill could not be taken"
+            rm -f offsite/manifest.tsv
+          fi
+          if [ ! -s "$BACKUP_FILE" ]; then
+            rm -f "$BACKUP_FILE.tmp" offsite/manifest.tsv
+            pg_dump -Fc -Z 9 --no-owner --no-acl \
+              "$DATABASE_URL" \
+              > "$BACKUP_FILE"
+          fi
+          psql "$DATABASE_URL" -X -q -At -c "select e.extname || '|' || n.nspname from pg_extension e
+            join pg_namespace n on n.oid = e.extnamespace where e.extname <> 'plpgsql' order by 1" \
+            > offsite/extensions.txt || true
+          ls -lh "$BACKUP_FILE"
+          echo "BACKUP_FILE=$BACKUP_FILE" >> $GITHUB_ENV
           echo "BACKUP_STAMP=$STAMP" >> $GITHUB_ENV
 
       # The dump is ~400 MB and the single-object endpoint rejected it with
@@ -158,45 +201,46 @@ jobs:
           # A manifest so a restorer knows how many parts to expect without
           # trusting a directory listing to be complete.
           printf '%s\n' $PARTS > "${BACKUP_FILE}.manifest"
-          curl -sS -X POST "${BASE}/${BACKUP_FILE}.manifest" \
+          MANIFEST_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" -X POST "${BASE}/${BACKUP_FILE}.manifest" \
             -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
             -H "Content-Type: text/plain" \
             -H "x-upsert: true" \
-            --data-binary "@${BACKUP_FILE}.manifest" > /dev/null
-          echo "BACKUP_FIRST_PART=$(echo "$PARTS" | head -1)" >> $GITHUB_ENV
+            --data-binary "@${BACKUP_FILE}.manifest")
+          if [ "$MANIFEST_STATUS" != "200" ] && [ "$MANIFEST_STATUS" != "201" ]; then
+            echo "::error::Upload of the list of parts failed with status $MANIFEST_STATUS"
+            exit 1
+          fi
 
-      - name: Verify upload (size > 1KB)
+      - name: Verify every uploaded part
         env:
           SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: |
-          # Sentinel sanity check: a successful pg_dump on the current
-          # dataset is at minimum a few MB. If we uploaded a near-empty
-          # file the dump silently truncated and the backup is useless.
-          # We HEAD the object via the Supabase Storage info endpoint and
-          # parse the size out of the metadata.
-          #
-          # The upload is now SPLIT into parts, so verify the FIRST part —
-          # ${BACKUP_FILE} itself is never uploaded and asking for it would
-          # 404 (or worse, pass against a stale object from before the split
-          # and certify a backup that no longer exists).
-          INFO_URL="https://${SUPABASE_PROJECT_REF}.supabase.co/storage/v1/object/info/hookka-files/backups/supabase/${BACKUP_FIRST_PART}"
-          RESP=$(curl -sS -X GET "$INFO_URL" \
-            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY")
-          echo "Object info response:"
-          echo "$RESP"
-          # The info endpoint returns JSON like {"size":12345,...}.
-          # Extract the size with a regex (no jq dependency).
-          size=$(echo "$RESP" | grep -oE '"size":[[:space:]]*[0-9]+' | head -1 | grep -oE '[0-9]+')
-          if [ -z "$size" ]; then
-            echo "::error::Could not parse size from Supabase Storage info response"
+          set -euo pipefail
+          # One missing or short part makes the whole backup useless: each is asked
+          # for, and its size compared with the file that was sent.
+          INFO="https://${SUPABASE_PROJECT_REF}.supabase.co/storage/v1/object/info/hookka-files/backups/supabase"
+          parts=0
+          total=0
+          while read -r P; do
+            want=$(stat -c%s "$P")
+            got=$(curl -sS "${INFO}/${P}" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+              | grep -oE '"size":[[:space:]]*[0-9]+' | head -1 | grep -oE '[0-9]+' || true)
+            if [ "$got" != "$want" ]; then
+              echo "::error::$P is ${got:-missing} in Storage, $want bytes were sent"
+              exit 1
+            fi
+            parts=$((parts + 1))
+            total=$((total + want))
+          done < "${BACKUP_FILE}.manifest"
+          # A dump of this database is many MB; a near-empty one is a silent pg_dump failure.
+          if [ "$total" -lt 1048576 ]; then
+            echo "::error::The backup is only $total bytes"
             exit 1
           fi
-          echo "Uploaded size: $size bytes"
-          if [ "$size" -lt 1024 ]; then
-            echo "::error::Backup size $size bytes < 1KB threshold — likely a silent pg_dump failure"
-            exit 1
-          fi
+          echo "$parts part(s), $total bytes, all in Storage"
+          echo "BACKUP_PARTS=$parts" >> "$GITHUB_ENV"
+          echo "BACKUP_BYTES=$total" >> "$GITHUB_ENV"
 
       - name: Prune backups older than 90 days
         env:
@@ -216,7 +260,7 @@ jobs:
             --request POST \
             --header "Content-Type: application/json" \
             --header "x-cron-secret: $CRON_SECRET" \
-            --data '{}' \
+            --data "{\"parts\": ${BACKUP_PARTS}, \"bytes\": ${BACKUP_BYTES}}" \
             'https://hookka-erp-testing.pages.dev/api/internal/backup-prune')
           status=$(echo "$response" | tail -n1 | sed 's/HTTP_STATUS://')
           body=$(echo "$response" | sed '$d')
@@ -228,6 +272,55 @@ jobs:
             echo "::error::backup-prune failed with HTTP $status"
             exit 1
           fi
+
+      # THE OFF-SITE COPY. Everything above stores the dump inside the project
+      # it protects. These two steps keep a second copy somewhere that survives
+      # losing that project: a private Cloudflare R2 bucket that holds backups
+      # only, under hookka-erp/<date>/. The copy is encrypted on this runner
+      # to a public key (BACKUP_PUBKEY) before it leaves; only the owner's
+      # private key opens it, so neither this public repository nor the
+      # bucket's credentials can read it. It is never a workflow artifact.
+      # After the upload each file is downloaded again and compared byte for
+      # byte. On the nightly schedule a missing setting FAILS the run: a night
+      # with no off-site copy must be seen. They run last so the in-project
+      # copy and its prune are already done when this fails.
+      - name: Off-site copy - look which settings are there
+        id: offsite
+        env:
+          EVENT: ${{ github.event_name }}
+          BACKUP_R2_ACCOUNT_ID: ${{ secrets.BACKUP_R2_ACCOUNT_ID }}
+          BACKUP_R2_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
+          BACKUP_R2_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
+          BACKUP_R2_BUCKET: ${{ secrets.BACKUP_R2_BUCKET }}
+          BACKUP_PUBKEY: ${{ secrets.BACKUP_PUBKEY }}
+        run: |
+          missing=()
+          for v in BACKUP_R2_ACCOUNT_ID BACKUP_R2_ACCESS_KEY_ID BACKUP_R2_SECRET_ACCESS_KEY BACKUP_R2_BUCKET BACKUP_PUBKEY; do
+            if [ -z "${!v}" ]; then missing+=("$v"); fi
+          done
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "state=ready" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "state=unset" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = "schedule" ]; then
+            echo "::error::the off-site copy is not set up, so tonight's backup exists only inside the project it protects: ${missing[*]} missing (docs/DR-RUNBOOK.md, Off-site copy)"
+            exit 1
+          fi
+          echo "::warning::the off-site copy is not set up, nothing stored off-site: ${missing[*]} missing"
+
+      - name: Off-site copy - encrypt, store in R2, read back and compare
+        if: steps.offsite.outputs.state == 'ready'
+        env:
+          BACKUP_R2_ACCOUNT_ID: ${{ secrets.BACKUP_R2_ACCOUNT_ID }}
+          BACKUP_R2_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
+          BACKUP_R2_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
+          BACKUP_R2_BUCKET: ${{ secrets.BACKUP_R2_BUCKET }}
+          BACKUP_PUBKEY: ${{ secrets.BACKUP_PUBKEY }}
+        run: |
+          set -euo pipefail
+          mv "$BACKUP_FILE" offsite/
+          bash scripts/backup-offsite.sh offsite
 
       - name: Print recovery hint
         run: |

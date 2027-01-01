@@ -60,13 +60,14 @@ test("sales + CO edit screens re-price on fabric change", () => {
   }
 });
 
-test("combo preview checks + distributes on PRE-discount totals, like the server", () => {
+test("combo preview checks + distributes on base prices with the server's own function", () => {
+  // No line discount and no surcharge in it: both come after the set price.
   const src = read("src/pages/sales/create.tsx");
-  assert.match(src, /subsetSum = best\.subset\.reduce\(\(s, g\) => s \+ getGrossLineTotal\(g\), 0\)/);
-  assert.match(src, /lineTotalSen: getGrossLineTotal\(l\)/);
-  // and the server still matches on pre-discount line totals
+  assert.match(src, /subsetSum = best\.subset\.reduce\(\(s, g\) => s \+ setBaseTotalSen\(g\), 0\)/);
+  assert.match(src, /baseTotalSen: setBaseTotalSen\(l\)/);
   const combo = read("src/api/lib/sofa-combo.ts");
-  assert.match(combo, /return calculateLineTotal\(unit, l\.quantity\);/);
+  assert.match(combo, /subsetSum = best\.subset\.reduce\(\(s, g\) => s \+ setBaseTotalSen\(g\), 0\)/);
+  assert.match(combo, /return calculateLineTotal\(l\.basePriceSen, l\.quantity\);/);
 });
 
 test("combo rules load as of the ORDER date on SO + CO create and edit", () => {

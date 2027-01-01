@@ -16,7 +16,7 @@
 // ---------------------------------------------------------------------------
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { sendMail, type EmailAttachment } from "./email";
+import { mailSendKey, sendMail, type EmailAttachment } from "./email";
 import { enqueueEmail } from "./email-outbox";
 
 export type MailSendResult =
@@ -64,6 +64,7 @@ export async function sendOrQueueMail(c: Context<Env>, args: MailSendArgs): Prom
     subject: args.subject,
     text: args.text,
     html: args.html,
+    sendKey: await mailSendKey(args.messageRowId),
     ...(args.headers ? { headers: args.headers } : {}),
     ...(args.attachments && args.attachments.length > 0 ? { attachments: args.attachments } : {}),
   });
