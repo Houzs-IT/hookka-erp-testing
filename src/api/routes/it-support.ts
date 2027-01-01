@@ -24,6 +24,7 @@ import type { Env } from "../worker";
 import { hubFileHeaders } from "../lib/hub-file-headers";
 import { HUB_BADGE_TIMEOUT_MS, hubCount, lastHubCount } from "../lib/hub-badge";
 import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
+import { CAME_AT_HEADER } from "../lib/system-upgrade";
 import { DEFAULT_ORG_ID } from "../lib/tenant";
 
 const app = new Hono<Env>();
@@ -382,7 +383,7 @@ export async function recordHubEvent(c: Context<Env>): Promise<Response> {
   )
     .bind(
       `it-hub-${eventId}`, title, message, severity, `/it-support?ticket=${code}`,
-      new Date().toISOString(), user.orgId ?? user.org_id ?? DEFAULT_ORG_ID, reporterId,
+      c.req.header(CAME_AT_HEADER) ?? new Date().toISOString(), user.orgId ?? user.org_id ?? DEFAULT_ORG_ID, reporterId,
     )
     .run();
   return c.json({ ok: true, created: (res.meta?.changes ?? 0) > 0 });

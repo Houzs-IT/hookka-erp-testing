@@ -24,7 +24,7 @@ import {
 import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
 import { NewVersionBar } from "@/components/new-version-bar";
 import { useDay } from "@/pages/worker/use-day";
-import { WORKER_ME_KEY, forgetWorkerCopies } from "@/lib/worker-copies";
+import { WORKER_ME_KEY, WORKER_TOKEN_KEY, forgetWorkerCopies } from "@/lib/worker-copies";
 import { armSound } from "@/lib/scan/feedback";
 import { LoadNotice } from "@/components/layout/load-notice";
 import PwaInstallPrompt from "@/components/pwa-install-prompt";
@@ -32,8 +32,7 @@ import { HighlightFromUrl } from "@/components/HighlightFromUrl";
 
 // Keys used across the portal. Single source of truth so other
 // pages (e.g. login) can clear / set them consistently.
-export const WORKER_TOKEN_KEY = "hookka.worker.token";
-export { WORKER_ME_KEY };
+export { WORKER_ME_KEY, WORKER_TOKEN_KEY };
 
 // A phone on a stand scans for hours without a touch, so a request counts as use for a new version too.
 let askedAt = 0;

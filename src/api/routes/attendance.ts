@@ -50,6 +50,8 @@ import { bumpWorkers } from "../lib/worker-pack-version";
 import { attendanceRow, attendanceRows, ensureAttendanceGeo } from "../lib/attendance-read";
 import { loadScannedWithoutPunch } from "../lib/scanned-without-punch";
 import { todayYmdMY } from "../../lib/utils";
+import { upgradeCode } from "../lib/system-upgrade";
+import { clearRefusedClockIns, refusedClockIns } from "../lib/system-upgrade-held";
 
 const app = new Hono<Env>();
 
@@ -272,6 +274,37 @@ app.get("/scanned-without-punch", async (c) => {
   }
   const data = await loadScannedWithoutPunch(c.var.DB, getOrgId(c), date);
   return c.json({ success: true, date, data, total: data.length });
+});
+
+// ---------------------------------------------------------------------------
+// GET  /api/attendance/refused-clock-ins        → who pressed clock in / out while the
+//      system was under maintenance. Not clock-ins: HR asks the person and keys the time.
+// POST /api/attendance/refused-clock-ins/clear  → { ids } have been dealt with.
+// ---------------------------------------------------------------------------
+app.get("/refused-clock-ins", async (c) => {
+  const denied = await requirePermission(c, "attendance", "read");
+  if (denied) return denied;
+  const code = upgradeCode(c.env, c.req.url);
+  const lines = code ? await refusedClockIns(c.env, code) : [];
+  if (lines.length === 0) return c.json({ success: true, data: [] });
+  const tokens = [...new Set(lines.map((l) => l.who))].slice(0, 500);
+  const found = await c.var.DB.prepare(
+    `SELECT t.token, w.emp_no, w.name FROM worker_tokens t JOIN workers w ON w.id = t.worker_id
+      WHERE t.token IN (${tokens.map(() => "?").join(",")})`,
+  ).bind(...tokens).all<Record<string, string | undefined>>();
+  const people = new Map((found.results ?? []).map((r) => [r.token, { empNo: r.empNo ?? r.emp_no ?? "", name: r.name ?? "" }]));
+  const data = lines.map((l) => ({ id: l.id, at: l.at, out: l.out, empNo: people.get(l.who)?.empNo ?? "", name: people.get(l.who)?.name ?? "" }));
+  return c.json({ success: true, data });
+});
+
+app.post("/refused-clock-ins/clear", async (c) => {
+  const denied = await requirePermission(c, "attendance", "update");
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => null)) as { ids?: unknown } | null;
+  const ids = Array.isArray(body?.ids) ? body.ids.filter((x): x is string => typeof x === "string").slice(0, 200) : [];
+  const code = upgradeCode(c.env, c.req.url);
+  if (code) await clearRefusedClockIns(c.env, code, ids);
+  return c.json({ success: true });
 });
 
 // ---------------------------------------------------------------------------

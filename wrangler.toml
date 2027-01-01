@@ -253,6 +253,9 @@ region = "aws:ap-southeast-1"
 
 [vars]
 ENVIRONMENT = "production"
+# The maintenance switch (docs/MAINTENANCE-SWITCH.md): the code the IT Hub knows this system by. The test site
+# is handed the same value and adds "-TEST" itself (src/api/lib/system-upgrade.ts). Missing = the switch is off.
+SYSTEM_UPGRADE_CODE = "HK"
 
 # CF_ACCOUNT_ID — REQUIRED for /admin/health live data, and it must live HERE.
 #
