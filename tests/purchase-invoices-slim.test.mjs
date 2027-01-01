@@ -30,6 +30,8 @@ CREATE TABLE purchase_invoices (
   amountSen INTEGER, paidAmountSen INTEGER, status TEXT, remarks TEXT,
   created_at TEXT, updated_at TEXT
 );
+CREATE TABLE purchase_invoice_items (id TEXT, pi_id TEXT, material_code TEXT, line_total_sen INTEGER, tax_sen INTEGER);
+CREATE TABLE raw_materials (id TEXT, item_code TEXT, item_group TEXT);
 `;
 
 const pi = (id, piNo, invoiceDate, status, supplierName, over = {}) => ({
@@ -61,6 +63,16 @@ function seededDb() {
       pi("pi4", "PI-2605-001", "2026-05-01", "DRAFT", "Alpha Supplies"),
       pi("pi5", "PI-2603-000", "2026-03-10", "PAID", "Gamma Mills"),
     ],
+    raw_materials: [
+      { id: "r1", item_code: "GUN", item_group: "EQUIPMEN" }, { id: "r2", item_code: "SEAL", item_group: "MAINTENA" },
+      { id: "r3", item_code: "FOAM", item_group: "B.FILLER" },
+    ],
+    purchase_invoice_items: [
+      { id: "i1", pi_id: "pi1", material_code: "GUN", line_total_sen: 3000, tax_sen: 300 },
+      { id: "i2", pi_id: "pi1", material_code: "SEAL", line_total_sen: 200, tax_sen: null },
+      { id: "i3", pi_id: "pi1", material_code: "FOAM", line_total_sen: 6000, tax_sen: 500 },
+      { id: "i4", pi_id: "pi2", material_code: null, line_total_sen: 10000, tax_sen: 0 },
+    ],
   });
 }
 
@@ -79,7 +91,7 @@ test("?slim=1 returns the header summary only; the bare list keeps the full shap
   assert.ok(slim.length >= 5);
   assert.deepEqual(
     Object.keys(slim[0]).sort(),
-    ["amountSen", "dueDate", "id", "invoiceDate", "paidAmountSen", "status", "supplierName", "piNo", "taxSen"].sort(),
+    ["amountSen", "dueDate", "id", "invoiceDate", "paidAmountSen", "status", "supplierName", "piNo", "taxSen", "notMaterialSen"].sort(),
     "slim keys only",
   );
   assert.ok(!("remarks" in slim[0]), "fat fields dropped");
@@ -90,6 +102,8 @@ test("?slim=1 returns the header summary only; the bare list keeps the full shap
   assert.equal(r.status, "CONFIRMED");
   assert.equal(r.invoiceDate, "2026-01-05");
   assert.equal(r.supplierName, "Alpha Supplies");
+  assert.equal(r.notMaterialSen, 3500, "equipment and maintenance with their SST, no material");
+  assert.equal(slim.find((x) => x.id === "pi2").notMaterialSen, 0);
 });
 
 test("structural: the dashboards fetch the slim list, never the bare full list", () => {
