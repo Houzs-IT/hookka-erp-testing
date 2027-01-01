@@ -487,9 +487,11 @@ app.get("/api/pg-ping", async (c) => {
 // Same CRON_SECRET pattern as /api/internal/refresh-mvs.
 // Floor Live daily snapshot (owner 2026-11-10: "每天存一份"). Saves each
 // closed day once into floor_live_snapshots; an existing day is never
-// overwritten. Body: {} = yesterday (Malaysia); {"date":"Y-M-D"}; or
+// overwritten. Body: {} = yesterday (Malaysia) and any of the 6 days before it
+// that was missed; {"date":"Y-M-D"}; or
 // {"from":"Y-M-D","to":"Y-M-D"} to back-fill (max 120 days, never today).
-// Nightly at 00:05 MYT via .github/workflows/floor-live-snapshot.yml.
+// Nightly at 02:15 MYT by agent-heartbeat-worker, after the automatic clock-outs;
+// .github/workflows/floor-live-snapshot.yml is the second chance.
 app.post("/api/internal/floor-live-snapshot", async (c) => {
   const expected = c.env.CRON_SECRET;
   if (!expected || expected.length < 16) {
@@ -503,8 +505,8 @@ app.post("/api/internal/floor-live-snapshot", async (c) => {
   const t0 = Date.now();
   const body = (await c.req.json().catch(() => ({}))) as { date?: string; from?: string; to?: string };
   const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-  const yesterday = new Date(Date.parse(today + "T00:00:00Z") - 86400_000).toISOString().slice(0, 10);
   const YMD = /^\d{4}-\d{2}-\d{2}$/;
+  const { floorLiveDaysToSave, saveFloorLiveSnapshots } = await import("./lib/floor-live-data");
   let dates: string[] = [];
   if (body.from || body.to) {
     if (!YMD.test(body.from ?? "") || !YMD.test(body.to ?? "") || body.from! > body.to!) {
@@ -514,13 +516,13 @@ app.post("/api/internal/floor-live-snapshot", async (c) => {
       dates.push(d);
       d = new Date(Date.parse(d + "T00:00:00Z") + 86400_000).toISOString().slice(0, 10);
     }
+  } else if (body.date) {
+    if (!YMD.test(body.date) || body.date >= today) return c.json({ ok: false, error: "date must be a past day" }, 400);
+    dates = [body.date];
   } else {
-    const d = body.date || yesterday;
-    if (!YMD.test(d) || d >= today) return c.json({ ok: false, error: "date must be a past day" }, 400);
-    dates = [d];
+    dates = floorLiveDaysToSave(today);
   }
   try {
-    const { saveFloorLiveSnapshots } = await import("./lib/floor-live-data");
     const r = await saveFloorLiveSnapshots(c.var.DB, dates);
     return c.json({ ok: true, days: dates.length, written: r.written, existing: r.existing, orgs: r.orgs, elapsedMs: Date.now() - t0 });
   } catch (e) {
@@ -1381,7 +1383,8 @@ app.post("/api/internal/auto-clockout", async (c) => {
 // authMiddleware like the triggers above. Recomputes the open months' DRAFT
 // payslips (current + previous Malaysia month, skipped once approved) so the
 // admin Payroll screen and the worker's My Pay read the same stored numbers.
-// Workflow: .github/workflows/payroll-draft-refresh.yml
+// Started by agent-heartbeat-worker at 03:00 and 05:00 MYT;
+// .github/workflows/payroll-draft-refresh.yml is the second chance.
 app.post("/api/internal/payroll-draft-refresh", async (c) => {
   const expected = c.env.CRON_SECRET;
   if (!expected || expected.length < 16) {

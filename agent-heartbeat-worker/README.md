@@ -20,6 +20,9 @@ Timed jobs (`src/jobs.ts`, times in UTC; all are `POST` with body `{}` unless sh
 | audit replay | every 30 min | `/api/internal/replay-audit-dlq` |
 | daily reports | every 15 min | `/api/internal/reports/due-trigger` |
 | automatic clock-out | 16:30, 18:00 | `/api/internal/auto-clockout` |
+| floor history | 18:15 | `/api/internal/floor-live-snapshot` |
+| payroll drafts, last month | 19:00, 21:00 | `/api/internal/payroll-draft-refresh` body `{"which":"previous"}` |
+| payroll drafts, this month | 19:05, 21:05 | `/api/internal/payroll-draft-refresh` body `{"which":"current"}` |
 | quality checks | 04:00, 08:00 | `/api/qc-pending/trigger` |
 | clock reminder | 00:00 `IN`, 10:00 `OUT` | `/api/push/clock-reminder` |
 

@@ -28,6 +28,12 @@ export const JOBS: readonly Job[] = [
   job("daily reports", "/api/internal/reports/due-trigger", quarterly),
   // 00:30 and 02:00 in Malaysia.
   job("automatic clock-out", "/api/internal/auto-clockout", at("16:30", "18:00")),
+  // 02:15 in Malaysia: a saved day is never changed, so the clock-outs come first.
+  job("floor history", "/api/internal/floor-live-snapshot", at("18:15")),
+  // 03:00 and 05:00 in Malaysia (owner 2026-12-04). One month per call, never
+  // side by side: each works out a whole month of payroll.
+  job("payroll drafts, last month", "/api/internal/payroll-draft-refresh", at("19:00", "21:00"), '{"which":"previous"}'),
+  job("payroll drafts, this month", "/api/internal/payroll-draft-refresh", at("19:05", "21:05"), '{"which":"current"}'),
   // 12:00 and 16:00 in Malaysia.
   job("quality checks", "/api/qc-pending/trigger", at("04:00", "08:00")),
   // 08:00 and 18:00 in Malaysia.
