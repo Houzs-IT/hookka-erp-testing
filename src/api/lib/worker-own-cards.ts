@@ -31,27 +31,44 @@ export function finishedBetween(from: string, to: string): OwnCardFilter {
   };
 }
 
-/** The worker's cards that pass `filter`: by PIC slot first, then by piece only. */
-export async function loadOwnCards<T extends { id: string }>(
-  db: DbLike,
-  workerId: string,
-  filter: OwnCardFilter,
-): Promise<T[]> {
-  const [bySlot, byPiece] = await Promise.all([
-    db
-      .prepare(`SELECT * FROM job_cards WHERE (pic1Id = ? OR pic2Id = ?) AND ${filter.sql}`)
-      .bind(workerId, workerId, ...filter.binds)
-      .all<T>(),
-    db
-      .prepare(
-        `SELECT * FROM job_cards
+/** What the worker home and history read of a card. */
+export type OwnCard = {
+  id: string;
+  productionOrderId: string;
+  departmentCode: string | null;
+  status: string;
+  pic1Id: string | null;
+  pic2Id: string | null;
+  completedDate: string | null;
+  estMinutes: number;
+  actualMinutes: number | null;
+  wipCode: string | null;
+  wipLabel: string | null;
+  wipQty: number | null;
+};
+/** Every field of OwnCard, so that no page can read one that was not asked for. */
+const ASKED: Record<keyof OwnCard, true> = {
+  id: true, productionOrderId: true, departmentCode: true, status: true, pic1Id: true, pic2Id: true, completedDate: true,
+  estMinutes: true, actualMinutes: true, wipCode: true, wipLabel: true, wipQty: true,
+};
+const COLUMNS = Object.keys(ASKED).join(", ");
+
+/**
+ * The worker's cards that pass `filter`: by PIC slot first, then by piece only. Most cards
+ * are his both ways, so the second half leaves out what the first has. One statement: a
+ * scan saved between two would drop its card from both. Not one OR: each half has its index.
+ */
+export async function loadOwnCards(db: DbLike, workerId: string, filter: OwnCardFilter): Promise<OwnCard[]> {
+  const cards = (await db
+    .prepare(
+      `SELECT ${COLUMNS} FROM job_cards WHERE (pic1Id = ? OR pic2Id = ?) AND ${filter.sql}
+        UNION ALL
+       SELECT ${COLUMNS} FROM job_cards
         WHERE id IN (SELECT jobCardId FROM piece_pics WHERE pic1Id = ? OR pic2Id = ?)
-          AND ${filter.sql}`,
-      )
-      .bind(workerId, workerId, ...filter.binds)
-      .all<T>(),
-  ]);
-  const cards = bySlot.results ?? [];
-  const seen = new Set(cards.map((c) => c.id));
-  return [...cards, ...(byPiece.results ?? []).filter((c) => !seen.has(c.id))];
+          AND COALESCE(pic1Id, '') <> ? AND COALESCE(pic2Id, '') <> ? AND ${filter.sql}`,
+    )
+    .bind(workerId, workerId, ...filter.binds, workerId, workerId, workerId, workerId, ...filter.binds)
+    .all<OwnCard>()).results ?? [];
+  const bySlot = (c: OwnCard) => c.pic1Id === workerId || c.pic2Id === workerId;
+  return [...cards.filter(bySlot), ...cards.filter((c) => !bySlot(c))];
 }
