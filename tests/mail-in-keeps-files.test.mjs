@@ -75,8 +75,10 @@ test("a file that could not be saved is listed, and saved when the mail comes ag
   assert.equal((await ingestInboundEmail(db, mail, ENV)).deduped, true);
   assert.deepEqual(files(db), [["a.pdf", true], ["b.pdf", true]]);
   assert.equal(put.slice(before).filter((u) => u.includes("a.pdf")).length, 0, "a saved file is not sent again");
+  const decode = t.mock.method(globalThis, "atob", atob);
   await ingestInboundEmail(db, mail, ENV);
   assert.equal(files(db).length, 2);
+  assert.equal(decode.mock.callCount(), 0, "saved files are not even decoded");
 });
 
 test("a file left out for its size is listed once", async (t) => {

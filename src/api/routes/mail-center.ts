@@ -457,6 +457,13 @@ async function storeAttachments(
     let idx = 0;
     for (const att of files) {
       idx++;
+      // mail-sync repeats every mail of three days at each run: a saved file is known by its length, without decoding it.
+      const b64 = att.contentBase64 ?? "";
+      const same = known.get(fileKey(att.filename ?? safeFilename(att.filename), Math.floor((b64.length * 3) / 4) - (/=*$/.exec(b64)?.[0].length ?? 0)));
+      if (same?.[0]?.saved) {
+        same.shift();
+        continue;
+      }
       const bytes = base64ToBytes(att.contentBase64 ?? "");
       const safe = safeFilename(att.filename);
       const name = att.filename ?? safe;

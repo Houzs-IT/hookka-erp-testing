@@ -29,7 +29,8 @@ async function send(env: NotifyEnv, email: string): Promise<boolean> {
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) console.warn(`[connect] password-changed answered ${res.status}`);
-    return res.ok;
+    // 400 = not an address the chat can know: nobody is signed in with it, and asking again changes nothing.
+    return res.ok || res.status === 400;
   } catch (e) {
     console.warn("[connect] password-changed could not be sent:", e instanceof Error ? e.message : String(e));
     return false;
