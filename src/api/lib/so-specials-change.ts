@@ -14,7 +14,6 @@ import { soPriceEditBlock } from "./so-price-edit";
 import { loadBaseModels } from "./scan-bulk";
 import { coveringFabCut, isMergedFabCut } from "./sequence-lock-scope";
 import { LIVE_INVOICE_SQL, liveInvoiceBinds, soHasLiveInvoice, soRepriceStatements } from "./so-price-writeback";
-import { runSofaComboPass, type ComboPassItem } from "./sofa-combo-pass";
 import { loadSpecialsConfig } from "./specials-config";
 import { abortIf, col, num, onProductionOrder, openOrdersHolding, str, type Row } from "./work-order-tables";
 import { marks } from "./sql-values";
@@ -87,18 +86,6 @@ async function cardsOfLine(db: D1Database, so: SalesOrderRow, line: Row, poIds: 
   return allCards.filter((c) => own.includes(c) || shared.has(c));
 }
 
-/** True when a combo rule prices this line as part of a set. The rule only lowers prices, so they are read as very high. */
-async function soldAsSet(db: D1Database, so: SalesOrderRow, items: Row[], itemId: string): Promise<boolean> {
-  const HIGH = 1e9;
-  const lines: ComboPassItem[] = items.map((i) => ({
-    id: str(i.id), productId: str(col(i, "product_id")), productCode: str(col(i, "product_code")), itemCategory: str(col(i, "item_category")),
-    sizeCode: str(col(i, "size_code")), sizeLabel: str(col(i, "size_label")), fabricCode: str(col(i, "fabric_code")), quantity: num(i.quantity),
-    basePriceSen: HIGH, divanPriceSen: 0, legPriceSen: 0, specialOrderPriceSen: 0, unitPriceSen: HIGH, lineTotalSen: HIGH,
-  }));
-  await runSofaComboPass(db, so.customerId, lines, [], so.companySODate ?? undefined, true);
-  return lines.some((l) => l.id === itemId && l.basePriceSen !== HIGH);
-}
-
 const CHANGED_MEANWHILE = "This order was changed a moment ago. Nothing was saved. Reload and try again.";
 
 export async function changeLineSpecials(
@@ -140,9 +127,6 @@ export async function changeLineSpecials(
   );
   if (!next.changed) return refuse(400, "The special order is the same as before.");
   if (next.unitPriceSen !== req.unitPriceSen) return refuse(409, "The price of this line changed a moment ago. Nothing was saved. Reload and try again.");
-  if (next.unitPriceSen !== oldUnitSen && (await soldAsSet(db, so, items, req.itemId))) {
-    return refuse(409, "This line is part of a sofa set sold at one agreed price, so an option that changes the price can't change here.");
-  }
   // It decides which pieces are made, so it needs new job cards.
   if (isHeadboardOnlySpecial(oldText) !== isHeadboardOnlySpecial(next.specialOrder)) {
     return refuse(409, "\"Headboard Only\" changes which pieces are made, so it can't change once the order is in production.");
