@@ -6,7 +6,8 @@ import { KeepAlive } from "./KeepAlive";
 import { useVisitedTabs } from "./keep-alive";
 import { useInterval } from "@/lib/scheduler";
 import { PeriodPicker } from "./dashboard-shared";
-import { resolvePeriod, opensOnToday, ymd, quarterOfPeriod, widgetPeriod, type Period, type OpsSub, type ServiceSub } from "./dashboard-shared-lib";
+import { resolvePeriod, opensOnToday, monthsForPicker, ymd, quarterOfPeriod, widgetPeriod, type Period, type OpsSub, type ServiceSub } from "./dashboard-shared-lib";
+import { todayYmdMY } from "@/lib/utils";
 import { TAB_SUBS } from "./dashboard-url-state-lib";
 import { useDashboardUrlState } from "./use-dashboard-url-state";
 import { SalesOrdersView } from "./SalesOrdersView";
@@ -130,7 +131,7 @@ export default function DashboardPrototypePage() {
   // genuine earlier book ever arrives, this becomes a per-tab list rather than
   // a wider shared one — a picker cannot serve two coverage sets silently.
   const months = useMemo(
-    () => data?.meta?.monthsWithSales ?? data?.meta?.months ?? [],
+    () => monthsForPicker(data?.meta?.monthsWithSales ?? data?.meta?.months ?? [], todayYmdMY()),
     [data],
   );
 

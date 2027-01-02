@@ -30,6 +30,7 @@ import { useUnreadNotificationCount } from "../../lib/use-unread-count";
 import { visibleModuleGroups, withRoleGates } from "../../nav";
 import { M } from "../../theme";
 import {
+  monthsForPicker,
   monthLabel, quarterKeyOf, quarterPeriod, widgetPeriod, widgetPeriodLabel, yearsWithData, type Period,
 } from "../../../dashboards/dashboard-shared-lib";
 import { DASHBOARD_NAV_HREF } from "./dashboard-m-lib";
@@ -609,7 +610,7 @@ function Dashboard() {
   // The month list drives the period model; it rides in the small summary cut of the prototype feed (shared with the tiles).
   // Not tied to the view on screen: dropped on Finance, a kept view would lose its period and show its loading state on the way back.
   const proto = useCachedJson<ProtoFeed>(base.view || opsView || peopleView || onShared ? SUMMARY_FEED_URL : null, 300, { retryStale: true });
-  const months = useMemo(() => proto.data?.meta?.monthsWithSales ?? proto.data?.meta?.months ?? [], [proto.data]);
+  const months = useMemo(() => monthsForPicker(proto.data?.meta?.monthsWithSales ?? proto.data?.meta?.months ?? [], todayYmdMY()), [proto.data]);
   const { period: rawPeriod, setPeriod } = useDashboardPeriod(months, view ?? "sales", rawSub);
   const period = effectivePeriod(view ?? "sales", rawPeriod);
   const ready = periodResolved(period);
