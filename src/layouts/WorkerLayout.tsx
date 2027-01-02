@@ -12,7 +12,7 @@
 // browser too but isn't optimised for it.
 // ============================================================
 import { Outlet, useLocation, useNavigate, Link } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Home, CalendarDays, Wallet, User, Globe, Users, ScanLine } from "lucide-react";
 import {
   useT,
@@ -162,6 +162,20 @@ export default function WorkerLayout() {
   // but skips the nav (no point showing tabs before login).
   const isLogin = pathname === "/worker/login";
 
+  // The tabs grow with very large text; what rests above them (the update card, "Scan finished item") follows.
+  const tabs = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = tabs.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement.style;
+    const watch = new ResizeObserver(() => root.setProperty("--worker-tabs-h", `${el.offsetHeight}px`));
+    watch.observe(el);
+    return () => {
+      watch.disconnect();
+      root.removeProperty("--worker-tabs-h");
+    };
+  }, [isLogin]);
+
   // Operator Leader gets a 4th tab between Home and Pay so the Department
   // Performance view (same module they have on desktop /employees) is one
   // tap away. Backend /api/worker/department-performance returns isLeader
@@ -239,7 +253,7 @@ export default function WorkerLayout() {
           worker (any dept can scan the Fab Cut / Fab Sew / Packing stickers;
           the completion endpoints enforce which sticker depts are allowed). */}
       {!isLogin && (
-        <nav className="fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-[#D8D2CC] shadow-[0_-2px_8px_rgba(0,0,0,0.04)]">
+        <nav ref={tabs} className="fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-[#D8D2CC] shadow-[0_-2px_8px_rgba(0,0,0,0.04)]">
           <div
             className={`max-w-md mx-auto grid ${isLeader ? "grid-cols-6" : "grid-cols-5"}`}
           >

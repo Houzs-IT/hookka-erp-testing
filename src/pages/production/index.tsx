@@ -8348,7 +8348,7 @@ export default function ProductionPage({
             Date + Clear (Wei Siang 2026-06-03: the Overview needs just these;
             Completion / PIC live on the dept sheet). */}
         {selectedOverviewOrders.length > 0 && (
-          <div className="sticky bottom-3 left-3 right-3 z-30 flex flex-wrap items-center gap-2 rounded-md border border-[#C9A227] bg-[#FFF8E6] px-3 py-2 shadow-md">
+          <div className="sticky bottom-[calc(0.75rem+var(--update-card-h,0px))] left-3 right-3 z-30 flex flex-wrap items-center gap-2 rounded-md border border-[#C9A227] bg-[#FFF8E6] px-3 py-2 shadow-md">
             <span className="text-[12px] font-semibold text-[#5A4500]">
               {selectedOverviewOrders.length} selected
             </span>

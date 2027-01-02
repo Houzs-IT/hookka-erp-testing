@@ -97,7 +97,7 @@ export default function WorkerTasksPage(): JSX.Element {
         </section>
       ) : null}
 
-      <div className="fixed inset-x-0 bottom-[calc(57px+var(--update-card-h,0px))] z-20 border-t border-[#D8D2CC] bg-[#F0ECE9] px-4 py-3">
+      <div className="fixed inset-x-0 bottom-[calc(var(--worker-tabs-h,57px)+var(--update-card-h,0px))] z-20 border-t border-[#D8D2CC] bg-[#F0ECE9] px-4 py-3">
         <Link
           to="/worker/scan?camera=1"
           className="mx-auto flex h-14 max-w-md items-center justify-center gap-3 rounded-xl bg-[#6B5C32] text-lg font-bold text-white shadow-md active:translate-y-px"

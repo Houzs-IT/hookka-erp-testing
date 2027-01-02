@@ -50,7 +50,7 @@
 [data-full-page] table[data-cards] tr[data-card-open]::after { content: "Show less"; }
 
 /* The bar of actions for ticked rows sits above the phone's bottom tabs. */
-body[data-phone-full-page] [data-bulk-bar] { bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important; max-width: calc(100vw - 16px); flex-wrap: wrap; }
+body[data-phone-full-page] [data-bulk-bar] { bottom: calc(96px + env(safe-area-inset-bottom, 0px) + var(--update-card-h, 0px)) !important; max-width: calc(100vw - 16px); flex-wrap: wrap; }
 /* The round bar is as wide as its words; a page's own full-width button (MRP, Proceed PO) keeps its width. */
 body[data-phone-full-page] [data-bulk-bar="round"] { width: max-content; }
 

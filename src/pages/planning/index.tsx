@@ -2661,7 +2661,7 @@ export default function PlanningPage() {
               row is a whole order spanning up to 8 dept job cards, so the
               operator chooses which department's due date to set (or all). */}
           {selectedTrackerOrders.length > 0 && (
-            <div className="sticky bottom-[68px] left-3 right-3 z-30 flex items-center gap-2 rounded-md border border-[#C9A227] bg-[#FFF8E6] px-3 py-2 shadow-md">
+            <div className="sticky bottom-[calc(68px+var(--update-card-h,0px))] left-3 right-3 z-30 flex items-center gap-2 rounded-md border border-[#C9A227] bg-[#FFF8E6] px-3 py-2 shadow-md">
               <span className="text-[12px] font-semibold text-[#5A4500]">Due Date department:</span>
               <select
                 value={trackerBatchDept}

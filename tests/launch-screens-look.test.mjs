@@ -56,6 +56,10 @@ test("the posting rules are ticked lines that keep every sentence", () => {
   assert.equal(text, POSTING_RULES);
 });
 
+test("a report being sent keeps its sheet open, so a failure is seen", () => {
+  assert.match(read("src/components/report-content.tsx"), /const close = \(\) => \{[^}]*if \(busy\) return;/);
+});
+
 test("a report says who receives it", () => {
   assert.equal(REPORT_WORDS.to, "Your report goes to the management.");
 });
@@ -72,4 +76,10 @@ test("the new words are in all four languages", async () => {
   for (const id of ["update.ready", "update.refresh", "update.title", "report.to", "me.removal.sentTitle", "me.removal.done", "login.resetDesc"]) {
     assert.deepEqual(missingLangs(id), [], id);
   }
+});
+
+test("Escape over the AI panel closes the report sheet first", () => {
+  const code = read("src/components/assistant/AssistantSlideOver.tsx");
+  assert.match(code, /useEscapeClose\(onClose, open\)/);
+  assert.doesNotMatch(code, /addEventListener\("keydown"/);
 });

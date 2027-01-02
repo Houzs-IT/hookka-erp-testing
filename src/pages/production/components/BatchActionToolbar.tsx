@@ -55,7 +55,7 @@ export function BatchActionToolbar({
   if (count === 0) return null;
   const hrs = (prodTimeTotalMin / 60).toFixed(1);
   return (
-    <div className="sticky bottom-3 left-3 right-3 z-30 flex items-center gap-2 rounded-md border border-[#C9A227] bg-[#FFF8E6] px-3 py-2 shadow-md">
+    <div className="sticky bottom-[calc(0.75rem+var(--update-card-h,0px))] left-3 right-3 z-30 flex items-center gap-2 rounded-md border border-[#C9A227] bg-[#FFF8E6] px-3 py-2 shadow-md">
       <div className="text-[12px] font-semibold text-[#5A4500]">
         {count} job card{count === 1 ? "" : "s"} selected
       </div>

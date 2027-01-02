@@ -380,12 +380,17 @@ test("the card rests above the tabs, and the page and its docked buttons keep cl
     renderToStaticMarkup(React.createElement(ConfirmProvider, null, React.createElement(NewVersionBar, props)));
   assert.match(draw({}), /Update ready.*Update now.*aria-label="Later"/s);
   assert.match(draw({ place: "phoneApp" }), /bottom-\[calc\(var\(--m-tabbar-bottom\)\+var\(--m-tabbar-h\)\+8px\)\]/);
-  assert.match(draw({ place: "worker" }), /bottom-\[calc\(65px/);
+  assert.match(draw({ place: "worker" }), /bottom-\[calc\(var\(--worker-tabs-h,57px\)\+8px\)\]/);
   assert.match(read("src/components/new-version-bar.tsx"), /setProperty\("--update-card-h"/);
   assert.match(read("src/pages/m/theme-vars.css"), /--m-tabbar-top: [^;]*var\(--update-card-h, 0px\)/);
   assert.match(read("src/pages/m/MobileLayout.tsx"), /paddingBottom: [\s\S]{0,600}<NewVersionBar place=/);
   assert.match(read("src/layouts/WorkerLayout.tsx"), /\[padding-bottom:calc\(7rem\+var\(--update-card-h,0px\)\)\][\s\S]*<NewVersionBar\s+place="worker"/);
-  assert.match(read("src/pages/worker/tasks.tsx"), /bottom-\[calc\(57px\+var\(--update-card-h,0px\)\)\]/);
+  assert.match(read("src/pages/worker/tasks.tsx"), /bottom-\[calc\(var\(--worker-tabs-h,57px\)\+var\(--update-card-h,0px\)\)\]/);
+  // Every bar of actions that rests at the bottom of a page stands above the card.
+  for (const f of ["src/components/ui/bulk-action-bar.tsx", "src/pages/bom.tsx", "src/pages/planning/index.tsx", "src/pages/planning/mrp-phone.tsx", "src/pages/production/index.tsx", "src/pages/production/components/BatchActionToolbar.tsx"]) {
+    assert.match(read(f), /(fixed|sticky) [^"]*bottom-\[calc\([^"]*var\(--update-card-h,0px\)\)\]/, f);
+  }
+  assert.match(read("src/pages/m/card-tables.css"), /\[data-bulk-bar\] \{ bottom: calc\([^;]*var\(--update-card-h, 0px\)\)/);
 });
 
 test("the pages that keep a draft only in memory declare it", () => {

@@ -70,6 +70,8 @@ export function ReportContent({
   }
 
   const close = () => {
+    // While it is being sent the sheet stays, so a failure is always seen.
+    if (busy) return;
     setAbout(null);
     setError("");
   };

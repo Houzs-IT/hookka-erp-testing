@@ -82,7 +82,9 @@ export function TaskSheet({
 
   const keepFocusInside = (e: React.KeyboardEvent) => {
     if (e.key !== "Tab" || !panel.current) return;
-    const all = Array.from(panel.current.querySelectorAll<HTMLElement>(FOCUSABLE));
+    const all = Array.from(panel.current.querySelectorAll<HTMLElement>(FOCUSABLE))
+      // Tab stops only at the ticked one of a set of choices.
+      .filter((el) => !(el instanceof HTMLInputElement && el.type === "radio" && !el.checked));
     const first = all[0];
     const last = all[all.length - 1];
     if (!first) return e.preventDefault();

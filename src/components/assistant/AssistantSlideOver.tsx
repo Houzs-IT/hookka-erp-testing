@@ -31,6 +31,7 @@ import { ReportContent } from "@/components/report-content";
 import { REPORT_WORDS } from "@/lib/content-report";
 import { humanizeError } from "@/lib/humanize-error";
 import { responseErrorMessage } from "@/lib/response-error";
+import { useEscapeClose } from "@/lib/escape-stack";
 import { useUnsaved } from "@/lib/use-nav-guard";
 
 // File upload limits — these match the server-side guard in
@@ -737,20 +738,8 @@ export function AssistantSlideOver({ open, onClose }: AssistantSlideOverProps) {
     }
   }, [messages]);
 
-  // Escape closes the panel. Only attach the listener while open so we
-  // don't fight other esc-handlers on the page (modals, dropdowns) when
-  // the panel isn't even up.
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  // Escape closes the panel, but first what is open over it (the report sheet).
+  useEscapeClose(onClose, open);
 
   // Abort any in-flight stream when the panel is closed — otherwise the
   // SSE fetch keeps running in the background and bills tokens for a
