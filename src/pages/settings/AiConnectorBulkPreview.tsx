@@ -6,6 +6,7 @@ import { humanizeError } from "@/lib/humanize-error";
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { hasBefore, niceField, niceValue, plainDates } from "@/lib/ai-approval-view";
+import { PhoneChange } from "@/pages/m/components/PhoneChange";
 import { downloadBulkExcel, type BulkPair, type BulkRowOutcome } from "@/lib/ai-approvals-excel";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]";
@@ -22,6 +23,7 @@ export function AiConnectorBulkPreview({
   progress,
   onRepropose,
   onContinue,
+  phone = false,
 }: {
   title: string;
   rows: number;
@@ -31,6 +33,8 @@ export function AiConnectorBulkPreview({
   progress?: Progress;
   onRepropose?: () => void;
   onContinue?: () => void;
+  /** Rows one under the other: on a phone the table hid Before and After off the right edge. */
+  phone?: boolean;
 }) {
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
@@ -88,7 +92,23 @@ export function AiConnectorBulkPreview({
           )}
         </div>
       )}
-      {pairs.length > 0 && (
+      {phone && pairs.length > 0 && (
+        <ol className="max-h-80 overflow-auto rounded-lg border border-[#EFEBE2]">
+          {pairs.map((p, i) => {
+            const r = byRecord.get(p.doc);
+            return (
+              <li key={i} className="flex gap-3 border-t border-[#EFEBE2] px-3 py-2 text-[13px] first:border-t-0">
+                <span className="tabular-nums text-[#5A5550]">{i + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <PhoneChange p={p} title="" short={false} />
+                  {r && <div className={`text-xs font-semibold ${r.ok ? "text-[#15803D]" : "text-[#B42318]"}`}>{r.ok ? "Done" : r.text}</div>}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      {!phone && pairs.length > 0 && (
         <div className="max-h-80 overflow-auto rounded-lg border border-[#EFEBE2]">
           <table className="w-full min-w-[560px] border-collapse text-[13px]">
             <thead className="sticky top-0 bg-[#FAF8F3]">

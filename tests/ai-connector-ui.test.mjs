@@ -130,7 +130,7 @@ test("phone: /m/ai-approvals with before → after first and big buttons; header
   assert.match(mLayout, /<Route path="ai-approvals" element=\{<AiApprovalsScreen \/>\} \/>/);
   assert.match(phone, /Waiting for your approval/);
   assert.match(read("src/pages/m/components/PhoneChange.tsx"), /textDecoration: "line-through"/);
-  assert.match(phone, /height: 40/);
+  assert.match(phone, /height: 44, borderRadius: 14/);
   assert.ok(phone.indexOf("<PhoneChange") < phone.indexOf('onDecide(r.id, "approve")'), "before / after come before the buttons");
   assert.match(mHeader, /<AiApprovalsMobileBadge \/>/);
   assert.match(mBadge, /navigate\(AI_APPROVALS_MOBILE_HREF\)/);
@@ -160,6 +160,7 @@ test("bulk change card: every row before -> after, Excel download, per-row resul
   assert.match(read("src/lib/ai-approvals.ts"), /state === "approved" \|\| state === "failed" \|\| state === "running" \|\| state === "interrupted"/);
   assert.match(preview, /Download Excel/);
   assert.match(preview, /downloadBulkExcel\(title, pairs, res\)/);
+  for (const f of ["AiApprovalsScreen", "AiApprovalsPast"]) assert.match(read(`src/pages/m/screens/${f}.tsx`), /<AiConnectorBulkPreview phone /, "a phone shows every row without scrolling sideways");
   assert.match(preview, /line-through">\{hasBefore\(p\.before\) \? plainDates\(niceValue\(p\.before, false, p\.field\)\) : ""\}/);
   const xl = await import("../src/lib/ai-approvals-excel.ts");
   const pairs = [

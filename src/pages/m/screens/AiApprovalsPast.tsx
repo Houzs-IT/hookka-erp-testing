@@ -43,7 +43,7 @@ function PastCard({ c }: { c: Card }) {
       {open && (
         <>
           <div style={SMALL}>{c.meta}</div>
-          {c.bulkRows ? <AiConnectorBulkPreview title={c.title} rows={c.bulkRows} pairs={c.pairs} results={c.bulk?.rowResults} running={c.bulk?.state === "running"} progress={c.bulk?.state === "running" || c.bulk?.state === "interrupted" ? c.bulk.bulkProgress : undefined} onRepropose={c.onRepropose} /> : c.pairs.map((p, i) => <PhoneChange key={i} p={p} title={c.title} short={false} />)}
+          {c.bulkRows ? <AiConnectorBulkPreview phone title={c.title} rows={c.bulkRows} pairs={c.pairs} results={c.bulk?.rowResults} running={c.bulk?.state === "running"} progress={c.bulk?.state === "running" || c.bulk?.state === "interrupted" ? c.bulk.bulkProgress : undefined} onRepropose={c.onRepropose} /> : c.pairs.map((p, i) => <PhoneChange key={i} p={p} title={c.title} short={false} />)}
           {c.result ? <div style={{ ...SMALL, wordBreak: "break-word" }}>{plainDates(c.result)}</div> : null}
         </>
       )}

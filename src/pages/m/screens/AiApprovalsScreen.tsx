@@ -267,7 +267,7 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
   const first = headlinePair(pairs);
   const small = { fontSize: 12, color: M.ink } as const;
   return (
-    <div style={{ background: selected ? "#FBF7EC" : M.card, border: "1px solid #EADFC2", borderRadius: 16, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+    <div style={{ background: selected ? "#FBF7EC" : M.card, border: `1px solid ${M.border}`, borderRadius: 16, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
         {onSelect && <RowTick name={r.title} checked={selected} busy={busy !== null} onSelect={onSelect} />}
         <div style={{ minWidth: 0, flex: 1, fontSize: 14, fontWeight: 600, color: M.raisin, lineHeight: 1.35 }}>
@@ -287,7 +287,7 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
       {open && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 13, color: M.ink, wordBreak: "break-word" }}>
           <div style={small}>{[r.module ? niceModule(r.module) : "", `Expires ${expiresClock(r.expiresAt)} on ${dayOf(r.expiresAt)}`, requestedByText(r.requestedBy)].filter(Boolean).join(" · ")}</div>
-          {(r.bulkRows ?? 0) > 0 ? <AiConnectorBulkPreview title={r.title} rows={r.bulkRows!} pairs={pairs} /> : pairs.map((p, i) => <PhoneChange key={i} p={p} title={r.title} short={false} />)}
+          {(r.bulkRows ?? 0) > 0 ? <AiConnectorBulkPreview phone title={r.title} rows={r.bulkRows!} pairs={pairs} /> : pairs.map((p, i) => <PhoneChange key={i} p={p} title={r.title} short={false} />)}
           {!pairs.length && r.lines.map((l, i) => <div key={i}>{plainDates(l)}</div>)}
           {!r.plain && r.notes.length > 0 && <div>{plainDates(noteLine(r.notes, pairs.length > 0))}</div>}
           {(r.sent?.length ?? 0) > 0 && (
@@ -320,13 +320,13 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
         </div>
       )}
       <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr) minmax(0, 1fr)", gap: 6 }}>
-        <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} style={{ minHeight: 44, height: 40, padding: "0 10px", borderRadius: 14, border: 0, background: "transparent", color: "#6B5C32", fontFamily: "inherit", fontSize: 13, fontWeight: 600 }}>
+        <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} style={{ height: 44, padding: "0 10px", borderRadius: 14, border: 0, background: "transparent", color: "#6B5C32", fontFamily: "inherit", fontSize: 13, fontWeight: 600 }}>
           {open ? "Less" : "More"}
         </button>
-        <button type="button" disabled={busy !== null} onClick={() => onDecide(r.id, "reject")} style={{ minHeight: 44, height: 40, borderRadius: 14, border: "1px solid #D9D4C7", background: "#fff", color: M.raisin, fontFamily: "inherit", fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
+        <button type="button" disabled={busy !== null} onClick={() => onDecide(r.id, "reject")} style={{ height: 44, borderRadius: 14, border: `1px solid ${M.border}`, background: "#fff", color: M.raisin, fontFamily: "inherit", fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
           Reject
         </button>
-        <button type="button" disabled={busy !== null || !!r.blocked} onClick={() => onDecide(r.id, "approve")} style={{ minHeight: 44, height: 40, borderRadius: 14, border: 0, background: "#6B5C32", color: "#fff", fontFamily: "inherit", fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
+        <button type="button" disabled={busy !== null || !!r.blocked} onClick={() => onDecide(r.id, "approve")} style={{ height: 44, borderRadius: 14, border: 0, background: "#6B5C32", color: "#fff", fontFamily: "inherit", fontSize: 14, fontWeight: 600, cursor: r.blocked ? "default" : "pointer", opacity: r.blocked ? 0.5 : 1 }}>
           {busy === r.id ? "Working…" : "Approve"}
         </button>
       </div>
