@@ -273,6 +273,16 @@ export function opensOnToday(tab: string | undefined): boolean {
   return !MONTHLY_TABS.has(tab ?? "");
 }
 
+/**
+ * The months the picker offers: the ones with sales, plus the current Malaysia
+ * month, so a new month can be opened before its first order. An empty list
+ * stays empty: resolvePeriod reads that as "the feed has not loaded".
+ */
+export function monthsForPicker(months: string[], today: string): string[] {
+  const now = today.slice(0, 7);
+  return months.length === 0 || months.includes(now) ? months : [...months, now].sort();
+}
+
 // ---- Period picker logic (pure: tests/dashboard-period.test.mjs) ----------
 // Shared by the desktop PeriodPicker and the /m PeriodChip so a phone and a
 // desktop step, preset and highlight identically.

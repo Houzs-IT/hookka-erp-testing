@@ -135,6 +135,7 @@ const scoreColour = (v: number | null) =>
 function monthsBack(n: number): string[] {
   const out: string[] = [];
   const d = new Date();
+  d.setDate(1); // from the 31st, "one month back" can land in the same month
   for (let i = 0; i < n; i++) {
     out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
     d.setMonth(d.getMonth() - 1);
