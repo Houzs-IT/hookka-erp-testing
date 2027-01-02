@@ -12,7 +12,7 @@
 // ---------------------------------------------------------------------------
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { keyOfNoAnswer, mailSendKey, sendMail, type EmailAttachment } from "./email";
+import { keyOfNoAnswer, mailSendKey, sendMail, type EmailAttachment, type SendEmailResult } from "./email";
 import { memoizeSelfApply, runSelfApply, selfApplyForRead } from "./self-apply";
 import { tryGetOrgId } from "./tenant";
 import { DEFAULT_BUCKET, getFile, putFile } from "./supabase-storage";
@@ -743,8 +743,8 @@ export async function processOutbox(
       const tooBig = droppedFiles(full?.attachmentsJson ?? null);
       const waitsFor = unreadable.slice(tooBig.length);
 
-      const send = waitsFor.length
-        ? { ok: false as const, error: `Not sent: its file could not be read (${waitsFor.join(", ")})` }
+      const answer: SendEmailResult = waitsFor.length
+        ? { ok: false, error: `Not sent: its file could not be read (${waitsFor.join(", ")})` }
         : await sendMail(env, envelope?.from ?? from, {
         to: envelope?.to ?? row.toAddress,
         ...(envelope
@@ -763,6 +763,11 @@ export async function processOutbox(
         // / Brevo `attachment`); rows without a value behave exactly as before.
         attachments,
       });
+      // The key stays in the error. In front, not behind: the provider forgets a key (Brevo
+      // after 30 minutes), so this mail must not read as "503: ..." and be tried for longer.
+      const send: SendEmailResult = !answer.ok && mayHaveGone && keyOfNoAnswer(answer.error) === null
+        ? { ok: false, error: `An earlier try may have gone out (key ${sendKey}). This try: ${answer.error ?? "unknown"}` }
+        : answer;
 
       if (send.ok) {
         await db
@@ -791,12 +796,6 @@ export async function processOutbox(
         continue;
       }
 
-      // In front, not behind: the provider keeps a key for 30 minutes (Brevo), so this
-      // mail must not read as "503: ..." and get more than the usual three tries.
-      const error = mayHaveGone && keyOfNoAnswer(send.error) === null
-        ? `An earlier try may have gone out (key ${sendKey}). This try: ${send.error ?? "unknown"}`
-        : send.error ?? "unknown";
-
       if (outboxStatusAfterAttempt(newAttempts, false) === "FAILED") {
         await db
           .prepare(
@@ -804,7 +803,7 @@ export async function processOutbox(
                 SET status = 'FAILED', attempts = ?, last_attempt_at = ?, last_error = ?
               WHERE id = ?`,
           )
-          .bind(newAttempts, nowIso, error, row.id)
+          .bind(newAttempts, nowIso, send.error ?? "unknown", row.id)
           .run();
         result.failed++;
       } else {
@@ -814,7 +813,7 @@ export async function processOutbox(
                 SET status = 'RETRYING', attempts = ?, last_attempt_at = ?, last_error = ?
               WHERE id = ?`,
           )
-          .bind(newAttempts, nowIso, error, row.id)
+          .bind(newAttempts, nowIso, send.error ?? "unknown", row.id)
           .run();
         result.retrying++;
       }
