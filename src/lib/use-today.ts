@@ -1,6 +1,6 @@
 // "Today" for a screen that stays open. Working the day out once (module constant,
 // useState, useMemo with []) kept yesterday's last day after midnight: the Next
-// button stayed off and the new month was not offered (BUG_ID).
+// button stayed off and the new month was not offered (BUG-2027-01-02-172139).
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { todayYmdMY } from "./utils";
 

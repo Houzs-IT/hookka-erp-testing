@@ -17,7 +17,6 @@
 // the boxes — and both doors step the financial year here (`period`). Done
 // goes back to the view that opened it, where there is one (`onClose`).
 // ---------------------------------------------------------------------------
-import { useTodayMY } from "@/lib/use-today";
 import { humanizeError } from "@/lib/humanize-error";
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Save, X } from "lucide-react";
@@ -29,6 +28,7 @@ import { caretEdges, nextCell, type CellPos } from "@/lib/grid-keys";
 import { buildTsv, extendFocus, isBlockText, isMultiCell, parsePasteBlock, pastedSel, placePaste, selRange, type GridPos, type GridSel } from "@/lib/forecast-sheet-clipboard";
 import { COMPANY } from "@/lib/constants";
 import { useNavGuard } from "@/lib/use-nav-guard";
+import { todayYmdMY } from "@/lib/utils";
 import { invalidateCachePrefix } from "@/lib/cached-fetch";
 import { fmtAmt, foldStatementRows, plMonthHeads } from "@/lib/finance-reports";
 import { firstMoneyFieldError, moneyFieldToSen } from "@/lib/money-field";
@@ -260,7 +260,11 @@ export function MonthlyPlForecastEditor({
 
   // The months ahead shown: as the route, only when the year shown is the
   // current one, up to the last forecast month within twelve.
-  const curYm = useTodayMY().slice(0, 7);
+  // "Now" is read when a year is opened, not while it is keyed: on the 1st the months
+  // ahead would close under the person typing in them.
+  const [opened, setOpened] = useState(() => ({ anchor, curYm: todayYmdMY().slice(0, 7) }));
+  if (opened.anchor !== anchor) setOpened({ anchor, curYm: todayYmdMY().slice(0, 7) });
+  const curYm = opened.curYm;
   const futureYms = useMemo(() => {
     if (anchor !== curYm) return [] as string[];
     const reach = Object.keys(sheet).filter((ym) => /^\d{4}-\d{2}$/.test(ym) && ym > curYm && ym <= addMonthsYm(curYm, 12)).sort().pop();

@@ -229,3 +229,44 @@ test("before 8 in the morning it is already the new day in Malaysia", async () =
   assert.equal(page.text().trim(), "2027-01-01");
   page.close();
 });
+
+test("Forecast P&L: the months ahead stay open under somebody typing over midnight, and are saved as keyed", async () => {
+  const { RouterProvider, createMemoryRouter } = await import("react-router-dom");
+  const { ToastProvider } = await import("../src/components/ui/toast.tsx");
+  const { ConfirmProvider } = await import("../src/components/ui/confirm-dialog.tsx");
+  const { forecastPnlWindow } = await import("../src/lib/pnl-forecast.ts");
+  const { forecastLineGroups } = await import("../src/lib/forecast-pnl.ts");
+  const ForecastPage = (await import("../src/pages/forecast.tsx")).default;
+  const acc = forecastPnlWindow(undefined, forecastLineGroups([], {}, []), { override: {}, mappedAccounts: new Set(), deptAccount: () => null, accountOf: () => undefined });
+  const month = (salesSen) => ({ salesSen, pct: {} });
+  const answers = [
+    ["/pl-monthly", { fyLabel: "FY", columns: [{ ym: "2026-12", label: "Dec 2026" }], edit: { windows: { acc, "2026-12": acc }, months: ["2026-12"] } }],
+    ["/section-map", { map: {} }], ["/departments", { departments: [], mappedAccounts: [] }], ["/coa", []], ["/api/customers", []], ["/suppliers", {}],
+    ["-actuals", { months: {} }], ["/api/accounting/forecast", { months: { "2026-12": month(100000), "2027-01": month(200000) } }],
+  ];
+  let saved;
+  const was = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === "PUT") saved = JSON.parse(init.body).months;
+    return Response.json({ success: true, data: answers.find(([part]) => String(url).includes(part))?.[1] ?? null });
+  };
+  clock("2026-12-31T23:59:00+08:00");
+  const box = new El("div");
+  const page = React.createElement(ToastProvider, null, React.createElement(ConfirmProvider, null, React.createElement(ForecastPage)));
+  const root = createRoot(box);
+  root.render(React.createElement(RouterProvider, { router: createMemoryRouter([{ path: "*", element: page }]) }));
+  await settle();
+  const props = (el) => el[Object.keys(el).find((k) => k.startsWith("__reactProps"))];
+  const january = () => box.all().find((e) => e.tagName === "INPUT" && /^Jan 2027/.test(e.attrs["aria-label"] ?? ""));
+  const type = async (value) => { assert.ok(january(), "January's box is on the screen"); props(january()).onChange({ target: { value } }); await settle(); };
+  await type("77");
+  await pass(2 * 60_000);
+  await type("7777");
+  assert.ok(january(), "still there after the next key");
+  props(box.all().find((e) => e.tagName === "BUTTON" && /^\s*Save/.test(e.textContent))).onClick({});
+  await settle();
+  assert.equal(saved["2027-01"].salesSen, 777700);
+  assert.equal(saved["2026-12"].salesSen, 100000);
+  root.unmount();
+  globalThis.fetch = was;
+});
