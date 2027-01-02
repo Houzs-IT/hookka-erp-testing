@@ -116,7 +116,7 @@ To add a new counter, call `emitCounter(c, "your.kind", { resource, action })` w
 
 ## P6.4 — `/api/admin/health/*`
 
-The page moved to IT Support (owner, 2027-01-01): `/admin/health` only says so. `src/api/lib/health-hub.ts` sends the report and `src/api/lib/health-details.ts` the lists behind it, every 5 minutes. The addresses stay, SUPER_ADMIN only, and the daily check reads them. `GET /kpis` gives, over the last 24 hours:
+The page moved to IT Support (owner, 2027-01-01): `/admin/health` only says so. `src/api/lib/health-hub.ts` sends the report and `src/api/lib/health-details.ts` the lists behind it, every 5 minutes. Jobs on GitHub that have been failing for 2 hours or more, the off-site copy among them, are a check of the report (`github_jobs`). The addresses stay, SUPER_ADMIN only, and the daily check reads them. `GET /kpis` gives, over the last 24 hours:
 
 - `p50`, `p75`, `p95` of `req` `double1` (request duration)
 - `longTaskCount` — count of `req` events with `double1 >= 200`, shown as a share of requests. Information only: the banner judges waiting by what people felt (waits over 3 s: at least 20 in the day AND more than 5% of page openings, `src/lib/health-status.ts`)
