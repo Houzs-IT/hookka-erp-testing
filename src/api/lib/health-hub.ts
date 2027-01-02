@@ -85,13 +85,26 @@ export function errorFigures(hours: { at: string; errors: number }[], nowMs: num
 }
 
 export type BannerMeasure =
-  | { live: true; inputs: HealthInputs; status: { tone: HealthTone; detail: string }; recent?: RecentFigures | null }
+  | {
+      live: true;
+      inputs: HealthInputs;
+      status: { tone: HealthTone; detail: string };
+      recent?: RecentFigures | null;
+      /** Requests per hour of the last day, oldest first; left out = not read. */
+      hourly?: number[] | null;
+      /** Every 4xx/5xx the server answered in the last day, by code; left out = not read. */
+      statuses?: { status: string; count: number }[] | null;
+    }
   | { live: false; reason: string };
 
 export interface EndpointRow {
   route: string;
   hits: number;
   p95: number;
+  p50?: number;
+  avgDur?: number;
+  avgDb?: number;
+  dbPct?: number;
 }
 
 /** null in any field means "could not be read", never "nothing there". */
@@ -133,7 +146,7 @@ const EMAIL_LATE_MIN = 20;
 const EMAIL_STUCK_MIN = 60;
 const SCAN_LATE_MIN = 60;
 // Same figure that turns the verdict red on its own (health-status.ts).
-const SLOW_MS = 2000;
+export const SLOW_MS = 2000;
 /** Addresses of the timer jobs: nobody waits for them. The one condition for every figure that says "people". */
 export const TIMER_JOBS = "/api/internal/";
 /** A timer job this slow (p95) is still worth a warning. */
@@ -515,6 +528,9 @@ export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthRepor
     counts.p95_ms_24h = s.banner.inputs.p95;
     counts.server_errors_24h = s.banner.inputs.fiveXX;
     counts.screen_errors_24h = s.banner.inputs.feErrCount;
+    counts.requests_24h = s.banner.inputs.requests ?? null;
+    // Already counted for the dashboard's sparkline, so the hub gets it for free.
+    if (s.banner.hourly?.length) counts.requests_by_hour = s.banner.hourly.map((n) => Math.round(n)).join(",");
   }
   return {
     ok: s.db.ok && !checks.some((c) => c.status === "critical"),

@@ -1,5 +1,6 @@
 # Observability — what we emit and where
 
+> **Last verified: 2027-01-03** (branch `feat/health-gaps-round2`, to `main`): only the P6.4 health-report paragraphs, against `src/api/lib/health-hub.ts`, `src/api/lib/health-jobs.ts`, `src/api/lib/health-details.ts` and `measureHealthBanner` in `src/api/routes/admin-health.ts`. Nothing else re-checked.
 > **Last verified: 2026-12-25** (branch `fix/hk-0225-reload-every-load`, to `main`): only the Sentry rows, against `src/lib/monitoring.ts`, `src/api/worker.ts:1873` and `.github/workflows/deploy.yml`. From the code, neither side can send to Sentry, whatever the older stamps below say.
 > **Last verified: 2026-10-16** (branch `fix/po-list-cache-main`, to `main`): only the `src/api/worker.ts` / `production-orders.ts` line refs, shifted by the list ETag change and re-read at their new lines. Nothing else re-checked.
 > **Last verified: 2026-08-14** (branch `docs/docs-vs-code-audit`) — corrected against the
@@ -117,6 +118,8 @@ To add a new counter, call `emitCounter(c, "your.kind", { resource, action })` w
 ## P6.4 — `/api/admin/health/*`
 
 The page moved to IT Support (owner, 2027-01-01): `/admin/health` only says so. `src/api/lib/health-hub.ts` sends the report and `src/api/lib/health-details.ts` the lists behind it, every 5 minutes. Jobs on GitHub that have been failing for 2 hours or more, the off-site copy among them, are a check of the report (`github_jobs`). The addresses stay, SUPER_ADMIN only, and the daily check reads them. `GET /kpis` gives, over the last 24 hours:
+
+Round 2 of the gaps (2027-01-03, branch `feat/health-gaps-round2`): the report's `counts` carry `requests_24h` and `requests_by_hour` (the sparkline the dashboard already queries); the clock-record push to Houzs HRMS has its own light `hrms_clock_push` (`src/api/lib/health-jobs.ts`, read from the last `agent_runs` row of `hrms-attendance-push`; off without `HRMS_ATTENDANCE_KEY`); and the details gain the sections `status_codes` (every 4xx/5xx by code, plus the pages' own calls with the "0" no-answer class) and `endpoints` (the whole by-endpoint speed table), with the fe_perf figures (LCP, FCP, TTFB) opening the `errors` section. Tests: `tests/health-gaps-round2.test.mjs`, `tests/health-details.test.mjs`.
 
 - `p50`, `p75`, `p95` of `req` `double1` (request duration)
 - `longTaskCount` — count of `req` events with `double1 >= 200`, shown as a share of requests. Information only: the banner judges waiting by what people felt (waits over 3 s: at least 20 in the day AND more than 5% of page openings, `src/lib/health-status.ts`)

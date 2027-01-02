@@ -9,8 +9,18 @@
 // ---------------------------------------------------------------------------
 import type { HubCheck } from "./health-hub";
 import { waitingNotices } from "./connect-notify";
+import { HRMS_MIN_KEY_LENGTH } from "./hrms-push";
 import { findMirrorsMissing } from "./intercompany-mirror-create";
 import { readJob, readPush, type JobNote, type PushDay } from "./job-notes";
+
+/** The last clock-record push to Houzs HRMS, as agent_runs noted it (routes/hrms-sync.ts). */
+export interface HrmsPushRun {
+  /** When the last run started; null = it has never run since the key was set. */
+  at: string | null;
+  status: "ok" | "error" | "running" | string;
+  summary: string | null;
+  error: string | null;
+}
 
 /** null in any field means "could not be read", never "nothing there". */
 export interface JobSignals {
@@ -22,6 +32,8 @@ export interface JobSignals {
   push: { reminder: JobNote | null; today: PushDay } | "off" | null;
   /** `off`: switched off; `unused`: no order was ever copied to a sister company. */
   sister: { missing: number } | "off" | "unused" | null;
+  /** Clock records to Houzs HRMS; left out = an older caller that did not read it. */
+  hrmsPush?: HrmsPushRun | "off" | null;
 }
 
 const HOUR = 3_600_000;
@@ -43,6 +55,8 @@ const PUSH_FAILED_MIN = 5;
 const LEDGER_GRACE_H = 36;
 /** Older orders are not looked at: they may be from before the company was set up as a sister. */
 export const SISTER_DAYS = 30;
+// The push runs every 30 minutes from the agent heartbeat: four missed runs is no blip.
+const HRMS_PUSH_LATE_MIN = 120;
 
 export function age(minutes: number): string {
   if (minutes < 120) return `${minutes} min`;
@@ -173,13 +187,68 @@ function sisterCheck(s: JobSignals["sister"]): HubCheck {
     : { ...base, value: "All there", status: "ok", summary: `Every purchase order to a sister company in the last ${SISTER_DAYS} days has its sales order.` };
 }
 
+/** "sent 12: saved 3, updated 1, already there 8, rejected 0" (hrmsPushSummary) read back as figures. */
+export function hrmsPushFigures(summary: string | null): { saved: number; updated: number; rejected: number } | null {
+  const m = /saved (\d+), updated (\d+), already there \d+, rejected (\d+)/.exec(summary ?? "");
+  return m ? { saved: Number(m[1]), updated: Number(m[2]), rejected: Number(m[3]) } : null;
+}
+
+function hrmsPushCheck(s: JobSignals["hrmsPush"], nowMs: number): HubCheck | null {
+  if (s === undefined) return null;
+  const base = { key: "hrms_clock_push", label: "Clock records to HRMS" };
+  if (s === "off") return { ...base, value: "Not set up", status: "off", summary: "The key for sending clock records to Houzs HRMS is not set, so no clock record leaves here." };
+  if (!s) return unread(base.key, base.label);
+  if (!s.at) return { ...base, value: "Not measured", status: "off", summary: "Not measured yet: the push has not run since this check was added." };
+  const since = Math.round((nowMs - Date.parse(s.at)) / 60_000);
+  if (since > HRMS_PUSH_LATE_MIN) {
+    return {
+      ...base,
+      value: `Last run ${age(since)} ago`,
+      status: "warning",
+      summary: "The clock-record push to Houzs HRMS runs every 30 minutes and has stopped. IT: look at the agent heartbeat worker and its hrms-attendance-push run.",
+    };
+  }
+  if (s.status === "error") {
+    return {
+      ...base,
+      value: "Failed",
+      status: "warning",
+      summary: `The last push to Houzs HRMS failed${s.error ? `: ${s.error.slice(0, 120)}` : ""}. IT: check the HRMS key and whether HRMS answers.`,
+    };
+  }
+  const f = hrmsPushFigures(s.summary);
+  if (f && f.rejected > 0) {
+    return {
+      ...base,
+      value: `${f.rejected} rejected`,
+      status: "warning",
+      summary: `HRMS rejected ${f.rejected} clock record(s) in the last push. HR: check the workers' HRMS employee numbers; the reasons are on the Agents page.`,
+    };
+  }
+  return {
+    ...base,
+    value: f ? `Saved ${f.saved}, updated ${f.updated}` : "Running",
+    status: "ok",
+    summary: "Clock records go to Houzs HRMS every 30 minutes, and HRMS rejected none in the last push.",
+  };
+}
+
 /** Nothing when the caller did not ask for these (a test, or an older caller). */
 export function jobChecks(s: JobSignals | undefined, nowMs: number): HubCheck[] {
   if (!s) return [];
-  return [mailInCheck(s.mailIn, nowMs), noticesCheck(s.chatNotices), ledgerCheck(s.ledger, nowMs), backupCheck(s.backup, nowMs), pushCheck(s.push, nowMs), sisterCheck(s.sister)];
+  const hrms = hrmsPushCheck(s.hrmsPush, nowMs);
+  return [
+    mailInCheck(s.mailIn, nowMs),
+    noticesCheck(s.chatNotices),
+    ledgerCheck(s.ledger, nowMs),
+    backupCheck(s.backup, nowMs),
+    pushCheck(s.push, nowMs),
+    sisterCheck(s.sister),
+    ...(hrms ? [hrms] : []),
+  ];
 }
 
-type JobEnv = { SESSION_CACHE: KVNamespace; CONNECT_LOGIN_KEY?: string; VAPID_PUBLIC_KEY?: string; VAPID_PRIVATE_KEY?: string; MAIL_INBOUND_SECRET?: string; PUSH_CRON_SECRET?: string };
+type JobEnv = { SESSION_CACHE: KVNamespace; CONNECT_LOGIN_KEY?: string; VAPID_PUBLIC_KEY?: string; VAPID_PRIVATE_KEY?: string; MAIL_INBOUND_SECRET?: string; PUSH_CRON_SECRET?: string; HRMS_ATTENDANCE_KEY?: string };
 
 async function attempt<T>(name: string, read: () => Promise<T>): Promise<T | null> {
   try {
@@ -236,6 +305,16 @@ export async function readJobSignals(db: D1Database, env: JobEnv, now: Date): Pr
       // A minute for the copy that is being made right now.
       const missing = await findMirrorsMissing(db, before(SISTER_DAYS * 24), new Date(now.getTime() - 60_000).toISOString());
       return typeof missing === "string" ? missing : { missing };
+    }),
+    // The same key rule as the push itself (hrms-push.ts): shorter keys never send.
+    hrmsPush: (env.HRMS_ATTENDANCE_KEY ?? "").trim().length < HRMS_MIN_KEY_LENGTH ? "off" : await attempt("clock records to HRMS", async () => {
+      const r = await db
+        .prepare("SELECT started_at, status, summary, error FROM agent_runs WHERE agent = 'hrms-attendance-push' ORDER BY started_at DESC LIMIT 1")
+        .first<Record<string, unknown>>();
+      if (!r) return { at: null, status: "none", summary: null, error: null };
+      const s = (v: unknown) => (v === null || v === undefined ? null : String(v));
+      // The adapter may hand the row back camelCased; read both spellings.
+      return { at: s(r.started_at ?? r.startedAt), status: s(r.status) ?? "", summary: s(r.summary), error: s(r.error) };
     }),
   };
 }
