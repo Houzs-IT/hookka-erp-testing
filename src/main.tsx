@@ -71,6 +71,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   })
 }
 
+document.documentElement.dataset.releaseProbe = '1'
 // Ten seconds of a live app: the start went well.
 setTimeout(() => {
   sessionStorage.removeItem('hookka-boot-attempts') // index.html
