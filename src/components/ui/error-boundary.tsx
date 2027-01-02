@@ -1,6 +1,8 @@
 import React from "react";
+import { TriangleAlert } from "lucide-react";
 import { useLocation, useNavigationType } from "react-router-dom";
 import { MissingPage, WayOut } from "@/components/missing-page";
+import { SheetButton } from "@/components/ui/task-sheet";
 import { reportPageBroken } from "@/lib/fe-rum";
 import { humanizeError } from "@/lib/humanize-error";
 import { dropCopiesAfterCrash } from "@/lib/local-store";
@@ -91,62 +93,18 @@ export function ErrorFallback({ error, errorInfo, onReset, reset }: ErrorFallbac
 
   return (
     <div className="min-h-[60vh] flex items-center justify-center p-6 bg-[#FAF9F7]">
-      <div className="w-full max-w-md">
-        {/* Icon */}
-        <div className="flex justify-center mb-6">
-          <div className="rounded-2xl bg-red-50 border border-red-100 p-4">
-            <svg
-              className="h-10 w-10 text-red-400"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={1.5}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"
-              />
-            </svg>
-          </div>
+      <div className="w-full max-w-[440px]">
+        <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#9A3A2D]/10 text-[#9A3A2D]" aria-hidden="true">
+          <TriangleAlert className="h-7 w-7" />
         </div>
+        <h1 className="text-[22px] font-bold leading-tight text-[#1F1D1B]">Something went wrong</h1>
+        <p className="mt-2 text-[15px] leading-relaxed text-[#5A5550]">
+          {handleReset ? "Try again, or go back to the home page." : "Go back to the home page."}
+        </p>
 
-        {/* Heading */}
-        <div className="text-center mb-6">
-          <h1 className="text-[22px] font-[800] tracking-[-0.5px] text-[#1F1D1B] mb-1">
-            Something went wrong
-          </h1>
-          <p className="text-sm text-[#5A5550]">An error occurred</p>
-          <p className="text-sm text-[#6B7280] mt-3 leading-relaxed">
-            An unexpected error occurred. You can try again or go back to the
-            dashboard.
-          </p>
-        </div>
-
-        {/* Actions */}
-        <div className="flex flex-col sm:flex-row gap-3 justify-center mb-6">
-          {handleReset && (
-            <button
-              onClick={handleReset}
-              className="inline-flex items-center justify-center gap-2 h-10 px-5 rounded-md text-sm font-medium bg-[#1F1D1B] text-white hover:bg-[#1F1D1B]/90 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]"
-            >
-              <svg
-                className="h-4 w-4"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth={2}
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99"
-                />
-              </svg>
-              Try Again
-            </button>
-          )}
-          <WayOut />
+        <div className="mt-6 mb-6 space-y-1">
+          {handleReset && <SheetButton onClick={handleReset}>Try Again</SheetButton>}
+          <WayOut quiet />
         </div>
 
         {/* Error details — collapsed by default in prod so the screen

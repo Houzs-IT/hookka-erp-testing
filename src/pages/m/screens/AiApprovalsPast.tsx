@@ -7,11 +7,12 @@ import { useToast } from "@/components/ui/toast";
 import { stoppableIds } from "@/lib/ai-approval-select";
 import { humanizeError } from "@/lib/humanize-error";
 import { expiresClock, inFilter, niceModule, raisedByParts, timeLeft, type ApprovalFilter } from "@/lib/ai-approvals";
-import { PAGE, ago, doneLabel, hasBefore, headlinePair, niceField, niceValue, pairDoc, shownPairs } from "@/lib/ai-approval-view";
+import { PAGE, ago, dayOf, doneLabel, headlinePair, plainDates, shownPairs } from "@/lib/ai-approval-view";
 import { AiConnectorBulkPreview } from "@/pages/settings/AiConnectorBulkPreview";
 import { everyoneStatus, useEveryoneApprovals } from "@/pages/settings/useEveryoneApprovals";
 import { usePicks } from "@/pages/settings/ai-pick";
 import type { Approval } from "@/pages/settings/useAiApprovals";
+import { PhoneChange } from "../components/PhoneChange";
 import { PickAll, PickFrame, PickRoom, RowTick, SelectButton } from "../components/PhonePick";
 import { M } from "../theme";
 import { ErrorCard } from "./procurement/parts";
@@ -20,20 +21,6 @@ type Pair = { doc: string; field: string; before: string; after: string };
 const SMALL = { fontSize: 12, color: M.ink } as const;
 const LINK = { alignSelf: "flex-start", minHeight: 40, padding: 0, border: 0, background: "transparent", color: "#6B5C32", fontFamily: "inherit", fontSize: 13, fontWeight: 600 } as const;
 const QUIET = { height: 40, padding: "0 16px", borderRadius: 8, border: "1px solid #D9D4C7", background: "#fff", color: M.raisin, fontFamily: "inherit", fontSize: 14, fontWeight: 600 } as const;
-
-function Change({ p, title, short }: { p: Pair; title: string; short?: boolean }) {
-  return (
-    <div style={{ ...SMALL, wordBreak: "break-word" }}>
-      {[short ? "" : pairDoc(p.doc, title), niceField(p.field)].filter(Boolean).join(" · ")}:{" "}
-      {hasBefore(p.before) && (
-        <>
-          <span style={{ textDecoration: "line-through" }}>{niceValue(p.before, !!short, p.field)}</span> →{" "}
-        </>
-      )}
-      <b style={{ color: "#4D4224" }}>{niceValue(p.after, !!short, p.field)}</b>
-    </div>
-  );
-}
 
 type Card = { id: string; title: string; high: boolean; status: { text: string; cls: string }; who?: string; meta: string; pairs: Pair[]; result?: string; bulkRows?: number; bulk?: Approval; onRepropose?: () => void; action?: { label: string; run: () => void; busy: boolean }; tick?: { on: boolean; press: () => void; busy: boolean } };
 
@@ -52,12 +39,12 @@ function PastCard({ c }: { c: Card }) {
         </div>
       </div>
       <div className={c.status.cls} style={{ fontSize: 12, fontWeight: 600 }}>{c.status.text}</div>
-      {first && !open ? <Change p={first} title={c.title} short /> : null}
+      {first && !open ? <PhoneChange p={first} title={c.title} short /> : null}
       {open && (
         <>
           <div style={SMALL}>{c.meta}</div>
-          {c.bulkRows ? <AiConnectorBulkPreview title={c.title} rows={c.bulkRows} pairs={c.pairs} results={c.bulk?.rowResults} running={c.bulk?.state === "running"} progress={c.bulk?.state === "running" || c.bulk?.state === "interrupted" ? c.bulk.bulkProgress : undefined} onRepropose={c.onRepropose} /> : c.pairs.map((p, i) => <Change key={i} p={p} title={c.title} />)}
-          {c.result ? <div style={{ ...SMALL, wordBreak: "break-word" }}>{c.result}</div> : null}
+          {c.bulkRows ? <AiConnectorBulkPreview phone title={c.title} rows={c.bulkRows} pairs={c.pairs} results={c.bulk?.rowResults} running={c.bulk?.state === "running"} progress={c.bulk?.state === "running" || c.bulk?.state === "interrupted" ? c.bulk.bulkProgress : undefined} onRepropose={c.onRepropose} /> : c.pairs.map((p, i) => <PhoneChange key={i} p={p} title={c.title} short={false} />)}
+          {c.result ? <div style={{ ...SMALL, wordBreak: "break-word" }}>{plainDates(c.result)}</div> : null}
         </>
       )}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
@@ -154,7 +141,7 @@ export function EveryoneApprovals({ filter }: { filter: ApprovalFilter }) {
           const waiting = r.state === "waiting";
           return {
             id: r.id, title: r.title, high: r.tier === "high", status: everyoneStatus(r), who: by.name || "Not recorded", result: r.result, pairs: shownPairs(r.pairs),
-            meta: [r.module ? niceModule(r.module) : "", ago(r.waitingSince), waiting ? `Expires ${expiresClock(r.expiresAt)} (${timeLeft(r.expiresAt)})` : ""].filter(Boolean).join(" · "),
+            meta: [r.module ? niceModule(r.module) : "", ago(r.waitingSince), waiting ? `Expires ${expiresClock(r.expiresAt)} on ${dayOf(r.expiresAt)} (${timeLeft(r.expiresAt)})` : ""].filter(Boolean).join(" · "),
             action: waiting && !r.mine ? {
               label: ev.busy === r.id ? "Stopping…" : "Stop", busy: ev.busy !== null,
               run: () => void ev.stop(r.id).then((m) => toast.success(m), (e: unknown) => toast.error(humanizeError(e))),

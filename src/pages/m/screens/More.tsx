@@ -30,7 +30,7 @@ export default function MobileMore() {
   return (
     <>
       <MobileHeader title="More" menu />
-      <div style={{ padding: "12px 18px 0", display: "grid", gap: 0 }}>
+      <div style={{ padding: "12px 18px 0", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 0 }}>
         <ProfileCard />
         <ThemeToggleCard />
         <ChangePasswordCard />

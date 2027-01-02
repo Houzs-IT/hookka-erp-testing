@@ -100,9 +100,9 @@ export default function WorkerTasksPage(): JSX.Element {
       <div className="fixed inset-x-0 bottom-[calc(var(--worker-tabs-h,57px)+var(--update-card-h,0px))] z-20 border-t border-[#D8D2CC] bg-[#F0ECE9] px-4 py-3">
         <Link
           to="/worker/scan?camera=1"
-          className="mx-auto flex h-14 max-w-md items-center justify-center gap-3 rounded-xl bg-[#6B5C32] text-lg font-bold text-white shadow-md active:translate-y-px"
+          className="mx-auto flex min-h-14 max-w-md items-center justify-center gap-3 rounded-2xl bg-[#6B5C32] px-4 py-2 text-center text-lg font-bold leading-snug text-white shadow-md active:translate-y-px"
         >
-          <ScanLine className="h-6 w-6" aria-hidden />
+          <ScanLine className="h-6 w-6 shrink-0" aria-hidden />
           {t("tasks.scanFinished")}
         </Link>
       </div>

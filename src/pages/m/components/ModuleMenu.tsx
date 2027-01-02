@@ -78,9 +78,7 @@ export function ProfileCard({ marginBottom = 18 }: { marginBottom?: number }) {
           style={{
             fontSize: 12.5,
             color: M.muted,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
+            overflowWrap: "anywhere",
           }}
         >
           {[role, company].filter(Boolean).join(" · ")}

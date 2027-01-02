@@ -35,7 +35,8 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   return j.data as T;
 }
 
-export function AiDelegationPanel() {
+/** `phone`: the screen already has its side padding, and the button is a full-width quiet second choice. */
+export function AiDelegationPanel({ phone = false }: { phone?: boolean }) {
   const { toast } = useToast();
   const [st, setSt] = useState<State | null>(null);
   const [open, setOpen] = useState(false);
@@ -100,7 +101,7 @@ export function AiDelegationPanel() {
 
   if (!st) return null;
   return (
-    <div className="flex flex-col gap-3 px-5 pt-3.5" data-testid="ai-delegation">
+    <div className={`flex flex-col gap-3 pt-3.5 ${phone ? "" : "px-5"}`} data-testid="ai-delegation">
       <div className="flex flex-wrap items-center justify-end gap-2">
         {st.forOthers.map((f) => (
           <span key={f.ownerId} className="inline-flex items-center rounded-full bg-[#6B5C32]/10 px-3 py-1 text-[13px] font-semibold text-[#4D4224]">
@@ -108,7 +109,7 @@ export function AiDelegationPanel() {
           </span>
         ))}
         {!st.mine && !open && (
-          <button type="button" className={MINI} onClick={openForm}>
+          <button type="button" className={phone ? `min-h-11 w-full rounded-2xl px-4 py-2 text-center text-sm font-semibold text-[#6B5C32] ${FOCUS}` : MINI} onClick={openForm}>
             Away? Let someone approve for you
           </button>
         )}

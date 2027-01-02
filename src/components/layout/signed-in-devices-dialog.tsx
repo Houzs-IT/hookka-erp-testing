@@ -210,7 +210,7 @@ export function SignedInDevicesDialog({ onClose }: { onClose: () => void }) {
           </ul>
         </div>
 
-        <div className="flex flex-wrap justify-end gap-2 border-t border-[#E2DDD8] bg-[#FAF9F7] p-3">
+        <div className="flex flex-wrap justify-end gap-2 border-t border-[#E2DDD8] bg-[#FAF9F7] rounded-b-[inherit] p-3">
           <Button variant="outline" size="sm" onClick={onClose}>
             Close
           </Button>

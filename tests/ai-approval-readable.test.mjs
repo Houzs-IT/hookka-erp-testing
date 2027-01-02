@@ -27,7 +27,8 @@ test("the list names customers and the screens use the helpers", () => {
   assert.match(read("api/routes/mcp-admin.ts"), /await nameCustomers\(c, out\);\n  await nameProducts\(c, out\);/);
   for (const f of ["pages/settings/AiConnectorApprovals.tsx", "pages/m/screens/AiApprovalsScreen.tsx"]) {
     assert.match(read(f), /headlinePair\(/);
-    assert.match(read(f), /hasBefore\(/);
+    // The phone draws each change in its own component.
+    assert.match(read(f.includes("/m/") ? "pages/m/components/PhoneChange.tsx" : f), /hasBefore\(/);
   }
 });
 
@@ -100,4 +101,12 @@ test("a failed change says why, a card completed since says so, and saved ones c
   assert.deepEqual(res.rows.map((r) => [r.state, r.module, !!r.doneSince]), [["failed", "production-orders", true], ["failed", "production-orders", false], ["approved", "production-orders", false]]);
   assert.match(res.rows[0].result, /Foam Bonding\) must be completed first/);
   assert.equal(res.rows[2].result, "");
+});
+
+test("phone: stored days read as 2 Jan 2027, and a code with a date in it stays as it is", () => {
+  assert.equal(v.plainDates("2027-01-08"), "8 Jan 2027");
+  assert.equal(v.plainDates("2027-01-08 2027-01-09"), "8 Jan 2027 9 Jan 2027");
+  assert.equal(v.plainDates("Deliver 2027-01-15, ref PO-2027-01-02"), "Deliver 15 Jan 2027, ref PO-2027-01-02");
+  assert.equal(v.dayOf("2027-01-02T17:00:00.000Z"), "3 Jan 2027");
+  assert.equal(v.sentenceCase(v.niceField("customerDeliveryDate")), "Customer delivery date");
 });
