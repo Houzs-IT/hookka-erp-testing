@@ -8,8 +8,8 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CalendarDays, CameraOff, ChevronRight, UserRound } from "lucide-react";
+import { useTodayMY } from "@/lib/use-today";
 import { useCachedJson } from "@/lib/cached-fetch";
-import { todayYmdMY } from "@/lib/utils";
 import { RefusedClockIns } from "@/components/maintenance-leftovers";
 import { noPunchDetail, noPunchHeadline, noPunchPeople, noPunchUrl } from "@/lib/scanned-without-punch";
 import { M } from "../../theme";
@@ -45,7 +45,7 @@ const PILL: Record<RowLoc, { bg: string; fg: string }> = {
 
 export default function AttendanceSection() {
   const [params, setParams] = useSearchParams();
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const { period, loc } = parseAttendanceParams((k) => params.get(k), today);
   const allowed = useCanReadAttendance();
   const { data, loading, error } = useCachedJson<unknown>(allowed ? attendanceUrl(period) : null, 60);

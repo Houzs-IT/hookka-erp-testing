@@ -16,6 +16,8 @@
 //
 // An ordinary user has only the third, so they never see the strip.
 // ---------------------------------------------------------------------------
+import { shiftMonth } from "@/pages/dashboards/dashboard-shared-lib";
+import { useTodayMY } from "@/lib/use-today";
 import { monthYmdMY } from "@/lib/utils";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { statusLabel } from "@/lib/status-labels";
@@ -132,17 +134,6 @@ const fmt = (v: number | null, unit: string): string => {
 const scoreColour = (v: number | null) =>
   v == null ? "#9CA3AF" : v >= 90 ? "#3B6D11" : v >= 70 ? "#B5701A" : "#9A3A2D";
 
-function monthsBack(n: number): string[] {
-  const out: string[] = [];
-  const d = new Date();
-  d.setDate(1); // from the 31st, "one month back" can land in the same month
-  for (let i = 0; i < n; i++) {
-    out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
-    d.setMonth(d.getMonth() - 1);
-  }
-  return out;
-}
-
 const BADGE: Record<string, string> = {
   AUTO: "border-[#BFD9AE] bg-[#F2F7EE] text-[#3B6D11]",
   CHECKLIST: "border-[#AECBD9] bg-[#EEF4F7] text-[#11566D]",
@@ -167,7 +158,8 @@ export default function KpiPage() {
   const { confirm } = useConfirm();
   const isSuperAdmin = (me?.role ?? "").toUpperCase() === "SUPER_ADMIN";
   const [period, setPeriod] = useState(() => monthYmdMY());
-  const months = useMemo(() => monthsBack(12), []);
+  const thisMonth = useTodayMY().slice(0, 7);
+  const months = useMemo(() => Array.from({ length: 12 }, (_, i) => shiftMonth(thisMonth, -i)), [thisMonth]);
 
   type Tab = "library" | "people" | "mine";
   const [tab, setTab] = useState<Tab>(isSuperAdmin ? "library" : "mine");

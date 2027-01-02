@@ -55,7 +55,7 @@ Two unrelated report worlds share the name **Reports**:
 | `ReportsPage` | `src/pages/reports.tsx:2059` | Tab router + `?tab=` sync (default export) |
 | `SalesReportTab` … `EmployeeReportTab` | `reports.tsx:428 / 663 / 922 / 1090 / 1552` | The 5 client-side tabs (Sales/Prod/Inv/Fin/Emp) |
 | `TABS` | `reports.tsx:406` | Tab definitions |
-| `DailyReportPage` | `src/pages/daily-report.tsx:1032` | Compliance exceptions page |
+| `DailyReportPage` | `src/pages/daily-report.tsx:1017` | Compliance exceptions page |
 | `ForecastPage` | `src/pages/analytics/forecast.tsx:50` | Forecast vs historical-sales view |
 | `GET /compliance.json` | `src/api/routes/reports.ts:782` | Daily Report JSON (cached) |
 | `buildComplianceCached` | `reports.ts:672` | SWR snapshot wrapper (serve-stale) |

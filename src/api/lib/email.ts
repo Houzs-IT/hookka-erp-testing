@@ -63,6 +63,10 @@ function noAnswer(err: unknown, sendKey: string | undefined): SendEmailResult {
   return { ok: false, error: sendKey ? `No answer from the mail provider (key ${sendKey}): ${why}` : why };
 }
 
+/** 502, 504, 520, 524: the gateway in front got no answer from the provider's server, which may have taken the mail. */
+const refusedOrNoAnswer = (status: number, body: string, sendKey: string | undefined): SendEmailResult =>
+  [502, 504, 520, 524].includes(status) ? noAnswer(new Error(`${status}: ${body}`), sendKey) : { ok: false, error: `${status}: ${body}` };
+
 /** The key of a try that may have gone out, from its error; null when the provider refused it. */
 export const keyOfNoAnswer = (error: string | null | undefined): string | null =>
   /\(key ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)/.exec(error ?? "")?.[1] ?? null;
@@ -195,7 +199,7 @@ export async function sendEmail(
 
     const bodyText = await res.text();
     if (!res.ok) {
-      return { ok: false, error: `${res.status}: ${bodyText}` };
+      return refusedOrNoAnswer(res.status, bodyText, args.sendKey);
     }
     let id: string | undefined;
     try {
@@ -299,7 +303,7 @@ export async function sendEmailViaBrevo(
     // Brevo already has a mail with this key: the try that got no answer did go out.
     if (args.sendKeyUsed && res.status === 400 && bodyText.includes("duplicate_parameter")) return { ok: true };
     if (!res.ok) {
-      return { ok: false, error: `${res.status}: ${bodyText}` };
+      return refusedOrNoAnswer(res.status, bodyText, args.sendKey);
     }
     let id: string | undefined;
     try {

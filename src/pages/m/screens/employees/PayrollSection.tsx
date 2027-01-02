@@ -10,6 +10,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { CalendarDays, ChevronDown, ChevronRight, DollarSign, Lock, Search, ArrowUpDown } from "lucide-react";
+import { useTodayMY } from "@/lib/use-today";
 import { buildCalcGuide } from "@/lib/calc-guide";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { DEFAULT_PAY_RULES, type PayRulesConfig } from "@/lib/pay-rules";
@@ -43,7 +44,7 @@ import {
   type PayFilters,
 } from "./payroll-model";
 import { usePayroll } from "./use-payroll";
-import { formatRM, todayYmdMY } from "@/lib/utils";
+import { formatRM } from "@/lib/utils";
 
 const PREVIEW = 5;
 
@@ -61,7 +62,7 @@ const DriftBanner = ({ title, body }: { title: string; body: string }) => (
 );
 
 export default function PayrollSection() {
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const month = parseMonth(params.get("pm"), today);

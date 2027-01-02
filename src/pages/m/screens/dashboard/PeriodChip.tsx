@@ -10,11 +10,11 @@
 // devices to /m, so this chip is the only period control an iPhone gets.
 import { useState } from "react";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { useTodayMY } from "@/lib/use-today";
 import {
   calendarCells, monthLabel, periodLabel, periodPresets, presetActive, shiftMonth, stepDay, stepPeriod,
   quarterOfPeriod, quarterPeriod, quarterKeyOf, stepQuarter,
-  yearsWithData, ymd,
-  type Period,
+  yearsWithData, type Period,
 } from "../../../dashboards/dashboard-shared-lib";
 import { Sheet } from "../../components";
 import { M } from "../../theme";
@@ -89,7 +89,7 @@ export function PeriodChip({
   }
 
   const disabled = months.length === 0;
-  const today = ymd(new Date());
+  const today = useTodayMY();
 
   // Which of the three views the CURRENT period reads as - same rule as the
   // desktop PeriodPicker. A range preset (Last 7 Days) has no calendar

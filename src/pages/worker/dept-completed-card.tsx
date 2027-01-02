@@ -6,6 +6,7 @@
 // asked again after each saved scan (dept-count-saves.ts).
 import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useTodayMY } from "@/lib/use-today";
 import { workerFetch } from "@/layouts/WorkerLayout";
 import { useWorkerAnswer } from "./use-worker-answer";
 import { COUNT_PATH, countUrl, onCountDue } from "./dept-count-saves";
@@ -138,7 +139,9 @@ function DeptHistory({ first, onClose }: { first: DeptCompletedData; onClose: ()
   const rows = data.days.filter((x) => x.dept === d.code).sort((a, b) => (a.date < b.date ? 1 : -1));
   const bedTotal = rows.reduce((s, r) => s + r.bedframeUnits, 0);
   const sofaTotal = rows.reduce((s, r) => s + r.sofaSets, 0);
-  const canNext = month < data.today.slice(0, 7);
+  // The list may have been loaded yesterday; the server gives the new month when asked.
+  const today = useTodayMY();
+  const canNext = month < (data.today > today ? data.today : today).slice(0, 7);
   return (
     <div role="dialog" aria-modal="true" aria-label={t("deptDone.historyTitle")} className="fixed inset-0 z-50 flex flex-col bg-[#F0ECE9]">
       <div className="flex h-14 flex-none items-center gap-2 bg-[#1F1D1B] px-2 text-white">

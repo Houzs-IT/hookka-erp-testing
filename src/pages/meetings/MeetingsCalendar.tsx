@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useTodayMY } from "@/lib/use-today";
 import { cn } from "./kit";
 import {
   DAY, DAY_NAMES, countLabel, GRID_FROM, GRID_TO, HOUR, MIN, MONTH_NAMES, WEEK_DAY_NAMES, addDays, atHour, dragRangeToSlot, fmtDay, fmtDayHeading, fmtMinutes, fmtRange, fmtTime,
@@ -35,7 +36,7 @@ export function MiniMonth({ anchor, onPick, week }: { anchor: number; onPick: (d
   if (shownAnchor !== anchor) { setShownAnchor(anchor); setMonth(new Date(new Date(anchor).getFullYear(), new Date(anchor).getMonth(), 1).getTime()); }
   const first = startOfWeek(month);
   const cells = Array.from({ length: 42 }, (_, i) => addDays(first, i));
-  const [today] = useState(() => startOfDay(Date.now()));
+  const today = new Date(`${useTodayMY()}T00:00:00`).getTime();
   const weekStart = startOfWeek(anchor);
   const shownMonth = new Date(month);
   const step = (monthDelta: number) => { const shifted = new Date(month); shifted.setMonth(shifted.getMonth() + monthDelta); setMonth(shifted.getTime()); };

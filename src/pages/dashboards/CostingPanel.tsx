@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from "react";
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useTodayMY } from "@/lib/use-today";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import { formatCurrency } from "@/lib/utils";
@@ -57,7 +58,7 @@ function addTo(m: Map<string, Bucket>, key: string, k: keyof Bucket, v: number) 
 function CostingPanelImpl({ period, onPeriodChange }: { period: Period; onPeriodChange: (p: Period) => void }) {
   const { hasPermission } = usePermissions();
   const canLabour = hasPermission("payroll", "read");
-  const today = ymd(new Date());
+  const today = useTodayMY();
   const ytd = period.mode === "ytd";
   const focusMonth = period.mode === "range" ? (period.to ?? today).slice(0, 7) : period.month;
   // Months the summary and the trend need: the focus month, the three before

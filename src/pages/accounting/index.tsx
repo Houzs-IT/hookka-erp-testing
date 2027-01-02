@@ -1,4 +1,5 @@
 ﻿import * as React from "react";
+import { useTodayMY, useMonthChoice } from "@/lib/use-today";
 import { InfoNote } from "@/components/ui/info-note";
 import { onPhonePage } from "@/lib/phone-page";
 import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -34,7 +35,7 @@ import type { OpeningCredits } from "@/lib/aging-opening-credits";
 import { useVirtualRows } from "@/components/ui/virtual-rows";
 import { DeferredBlock } from "@/components/ui/deferred-block";
 import { useIncrementalList } from "@/components/ui/incremental-list";
-import { formatDateTime, formatCurrency, formatDateDMY, formatRM, roundSen, todayYmdMY, monthYmdMY } from "@/lib/utils";
+import { formatDateTime, formatCurrency, formatDateDMY, formatRM, roundSen, todayYmdMY } from "@/lib/utils";
 import { docNoFromDescription, monthLabel as drillMonthLabel, shortBankName } from "@/lib/ledger-drill";
 import { comboCandidates, pickAction, pickCandidates, pickState, suggestionFor, PICK_MAX } from "@/lib/bank-pick";
 import { COA_SECTIONS, COA_SECTION_BAND, codeCheck, coaSectionOf, defaultCashFlowFor, groupParentsIn, isPnlType, nextFreeCode, normalBalanceOf } from "@/lib/coa-form";
@@ -1739,7 +1740,8 @@ function StockTakeTab() {
   const { confirm } = useConfirm();
   const [groups, setGroups] = useState<string[] | null>(null);
   const [entries, setEntries] = useState<{ itemGroup: string; ym: string; valueSen: number }[]>([]);
-  const [ym, setYm] = useState(() => monthYmdMY());
+  const today = useTodayMY();
+  const [ym, setYm] = useState(() => today.slice(0, 7));
   // Edits keyed by `${ym}::${itemGroup}` (not by group alone) so switching the
   // month never needs an effect to reset stale values from another month — the
   // displayed value is derived straight from state + `entries` on every render.
@@ -2199,7 +2201,7 @@ function StockTakeTab() {
       {/* Finance v2: the month and the same buttons on the title row. */}
       <FinanceTitleActions>
         <ReportToolbar>
-          <PeriodStepper value={ym} options={monthOptions(todayYmdMY().slice(0, 7), 18)} onChange={setYm} />
+          <PeriodStepper value={ym} options={monthOptions(today.slice(0, 7), 18)} onChange={setYm} />
           <Button
             variant="outline"
             size="sm"
@@ -4336,8 +4338,8 @@ type ArControlData = {
 // documents by the server (`?asOf=`). `pastKey` changes with the date and the
 // company, so a reply for an older pick is never shown for a newer one.
 function useAgingAsAt() {
-  const today = todayYmdMY();
-  const [ym, setYm] = useState(() => today.slice(0, 7));
+  const today = useTodayMY();
+  const [ym, setYm] = useMonthChoice();
   const asOf = asAtDate(ym, today);
   const isPast = asOf < today;
   const ymOptions = useMemo(() => monthOptions(today.slice(0, 7), 18), [today]);
@@ -6357,7 +6359,7 @@ type PlMonthlyData = { fyLabel: string; line: string; anchor: string; forecast?:
 // src/lib/finance-reports.ts since 2026-11-10, shared with the Edit forecast.
 
 function MonthlyPlTab({ line }: { line: PlLine }) {
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const thisMonth = today.slice(0, 7);
   const [anchor, setAnchor] = useState(thisMonth);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -6919,8 +6921,8 @@ function ReceiptShiftsNote({ shifts }: { shifts: ReceiptShift[] }) {
 }
 
 function PLStatementTab({ line }: { line: PlLine }) {
-  const today = todayYmdMY();
-  const [period, setPeriod] = useState(() => today.slice(0, 7));
+  const today = useTodayMY();
+  const [period, setPeriod] = useMonthChoice();
   const [level, setLevel] = useState(4);
   // Lines opened in the inline drill, keyed by period + account so a new
   // period starts with everything closed.
@@ -8298,7 +8300,7 @@ const CORR_KIND: Record<CorrRow["kind"], { label: string; tone: FinTone }> = {
 };
 const corrDocLabel = (t: string) => t.replace(/_/g, " ");
 function CorrectionsTab() {
-  const today = todayYmdMY();
+  const today = useTodayMY();
   // "" = the last 90 days (the default); a month = that month only.
   const [month, setMonth] = useState("");
   const [data, setData] = useState<{ since: string; rows: CorrRow[] } | null>(null);
@@ -10414,10 +10416,10 @@ type GlRow = {
 // statement, no inquiry attached.
 function TrialBalanceTab() {
   const navigate = useNavigate();
-  const today = todayYmdMY();
+  const today = useTodayMY();
   // Finance v2: a month stepper; a closed month reads as at its last day, the
   // running month as at today ("Oct 2026 · so far").
-  const [ym, setYm] = useState(() => today.slice(0, 7));
+  const [ym, setYm] = useMonthChoice();
   const asOf = asAtDate(ym, today);
   const ymOptions = useMemo(() => monthOptions(today.slice(0, 7), 24), [today]);
   // Multi-company (Phase 2): "" = All companies (group). trial-balance accepts
@@ -14644,8 +14646,8 @@ function FundTransferTab({ accounts }: { accounts: ChartOfAccount[] }) {
 // real check possible, but choosing that basis is an owner/finance decision.
 
 function StockSummaryTab() {
-  const today = todayYmdMY();
-  const [month, setMonth] = useState(() => today.slice(0, 7));
+  const today = useTodayMY();
+  const [month, setMonth] = useMonthChoice();
   const monthOpts = useMemo(() => monthOptions(today.slice(0, 7), 18), [today]);
   const report = useReport<StockSummaryData>(`/api/accounting/stock-summary?period=${month}`);
   const data = report.current ? report.data : null;
@@ -14842,7 +14844,7 @@ const wipLineLabel = (cat: string | null) => {
 };
 
 function WipDetailCard({ month }: { month: string }) {
-  const today = todayYmdMY();
+  const today = useTodayMY();
   // Answered from the kept copy, asked again when that one was behind (useReport).
   const wip = useReport<WipDetail>(`/api/accounting/wip-detail?asOf=${month}`).data;
   // A month still loading shows nothing rather than the last month's orders.
@@ -14948,7 +14950,7 @@ function WipDetailCard({ month }: { month: string }) {
 function LaborTab({ accounts }: { accounts: ChartOfAccount[] }) {
   const { toast } = useToast();
   const { confirm } = useConfirm();
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const [month, setMonth] = useState(() => today.slice(0, 7));
   const [data, setData] = useState<{
     posted: boolean;
@@ -15387,7 +15389,7 @@ function FixedAssetsTab({ accounts }: { accounts: ChartOfAccount[] }) {
   const [rows, setRows] = useState<FaRow[] | null>(null);
   const [migrationMissing, setMigrationMissing] = useState(false);
   const [showForm, setShowForm] = useState(false);
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const [runMonth, setRunMonth] = useState(() => today.slice(0, 7));
   // Re-read the month's preview after a run (finance v2: the preview loads
   // with the month — a read; Post stays the owner's click).
@@ -15999,7 +16001,7 @@ function CashPosPartyPanel({ title, rows, amountOf, scopeLabel, scopeAlt, scope,
 function DailyCashTab() {
   const { toast } = useToast();
   const { confirm } = useConfirm();
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const [date, setDate] = useState(today);
   const [data, setData] = useState<CashPosData | null>(null);
   const [reload, setReload] = useState(0);
@@ -16506,7 +16508,7 @@ function CashBookTab({ accounts }: { accounts: ChartOfAccount[] }) {
   // Monthly session view (owner 2026-09-01 「每个月我upload文件自动对账」+
   // 「现在太乱了」): one month at a time, with earlier unmatched leftovers
   // pulled in so last month's in-transit cheques can still be ticked off.
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const [month, setMonth] = useState(() => today.slice(0, 7));
   const [includeEarlier, setIncludeEarlier] = useState(true);
   const [data, setData] = useState<{ migrationMissing: boolean; openingDate?: string | null; finalizedMonths?: string[]; legs: RecoLeg[]; statementLines: RecoLine[] } | null>(null);
@@ -18649,8 +18651,8 @@ function BsHubTab() {
 }
 
 function BalanceSheetTab() {
-  const today = todayYmdMY();
-  const [period, setPeriod] = useState(() => today.slice(0, 7));
+  const today = useTodayMY();
+  const [period, setPeriod] = useMonthChoice();
   // Multi-company (Phase 2): "" = All companies (group) → URL unchanged =
   // today's consolidated sheet. A company code scopes /pl via &orgId=.
   const [company, setCompany] = useState("");
@@ -19618,7 +19620,7 @@ const SECTION_CATEGORIES: { value: string; label: string }[] = [
 
 function CashFlowTab() {
   const { toast } = useToast();
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const [period, setPeriod] = useState(() => today.slice(0, 7));
   const [level, setLevel] = useState(3);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());

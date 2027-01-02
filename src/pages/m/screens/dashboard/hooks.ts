@@ -1,10 +1,10 @@
 // Hooks every /m dashboard tab uses. A tab needs nothing else to get data.
 import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useCachedJson } from "@/lib/cached-fetch";
+import { useTodayMY, useOnNewDay } from "@/lib/use-today";
+import { invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
 import { SUMMARY_FEED_URL } from "@/lib/dashboard-feed-urls";
-import { todayYmdMY } from "@/lib/utils";
-import { monthsForPicker, opensOnToday, type Period } from "../../../dashboards/dashboard-shared-lib";
+import { monthsForPicker, opensOnToday, rollPeriod, type Period } from "../../../dashboards/dashboard-shared-lib";
 import { LEGACY, TAB_SUBS } from "../../../dashboards/dashboard-url-state-lib";
 import { useFrozenWhileHidden } from "../../../dashboards/keep-alive";
 import { readPeriod, resolvePeriod, writePeriod } from "./dashboard-m-lib";
@@ -18,9 +18,10 @@ import type { DashboardFeed } from "./types";
 export function useDashboardFeed() {
   const r = useCachedJson<DashboardFeed>(SUMMARY_FEED_URL, 300, { retryStale: true });
   const feed = r.data;
+  const today = useTodayMY();
   const months = useMemo(
-    () => monthsForPicker(feed?.meta?.monthsWithSales ?? feed?.meta?.months ?? [], todayYmdMY()),
-    [feed],
+    () => monthsForPicker(feed?.meta?.monthsWithSales ?? feed?.meta?.months ?? [], today),
+    [feed, today],
   );
   return { feed, months, latestDay: feed?.summary?.latestDay ?? "", loading: r.loading, error: r.error, refresh: r.refresh };
 }
@@ -36,11 +37,18 @@ export function useDashboardFeed() {
 export function useDashboardPeriod(months: string[], tab?: string, sub?: string) {
   const [params, setParams] = useSearchParams();
   const raw = useMemo(() => readPeriod(params), [params]);
-  const period = useMemo(() => resolvePeriod(raw, months, todayYmdMY(), opensOnToday(tab) || (tab === "operations" && sub === "floor")), [raw, months, tab, sub]);
+  const today = useTodayMY();
+  const period = useMemo(() => resolvePeriod(raw, months, today, opensOnToday(tab) || (tab === "operations" && sub === "floor")), [raw, months, today, tab, sub]);
   const setPeriod = useCallback(
     (p: Period) => setParams((prev) => writePeriod(prev, p), { replace: true, preventScrollReset: true }),
     [setParams],
   );
+  // Left open over midnight: today's figures, and the new month when it is the 1st.
+  useOnNewDay((was, now) => {
+    invalidateCachePrefix("/api/dashboard/", { byTimer: true });
+    const next = rollPeriod(raw, was, now);
+    if (next !== raw) setPeriod(next);
+  });
   return { period, setPeriod };
 }
 

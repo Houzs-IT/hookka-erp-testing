@@ -8,6 +8,7 @@
 // (period scheme = the desktop's, so a phone link and a desktop link agree).
 // Old /m/dashboard[/:tab] links are redirected here by LegacyDashboardRedirect.
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useTodayMY } from "@/lib/use-today";
 import { lazyPage as lazy } from "@/lib/missing-file";
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
@@ -15,7 +16,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
-import { todayYmdMY } from "@/lib/utils";
 import { usePermissions } from "@/lib/use-permission";
 import { useInterval } from "@/lib/scheduler";
 import { useCachedJson } from "@/lib/cached-fetch";
@@ -610,14 +610,14 @@ function Dashboard() {
   // The month list drives the period model; it rides in the small summary cut of the prototype feed (shared with the tiles).
   // Not tied to the view on screen: dropped on Finance, a kept view would lose its period and show its loading state on the way back.
   const proto = useCachedJson<ProtoFeed>(base.view || opsView || peopleView || onShared ? SUMMARY_FEED_URL : null, 300, { retryStale: true });
-  const months = useMemo(() => monthsForPicker(proto.data?.meta?.monthsWithSales ?? proto.data?.meta?.months ?? [], todayYmdMY()), [proto.data]);
+  // Malaysia date, the clock the server uses for "today" (not the phone's own zone).
+  const today = useTodayMY();
+  const months = useMemo(() => monthsForPicker(proto.data?.meta?.monthsWithSales ?? proto.data?.meta?.months ?? [], today), [proto.data, today]);
   const { period: rawPeriod, setPeriod } = useDashboardPeriod(months, view ?? "sales", rawSub);
   const period = effectivePeriod(view ?? "sales", rawPeriod);
   const ready = periodResolved(period);
   const periodKey = ready ? widgetPeriod(period) : "";
   const periodText = ready ? widgetPeriodLabel(period) : "";
-  // Malaysia date, the clock the server uses for "today" (not the phone's own zone).
-  const today = todayYmdMY();
   useSummaryRefresh(view);
   // The built view on screen, once it may be opened and its period is known (no fetch runs off an unresolved period).
   const canFinance = hasPermission("accounting", "read");

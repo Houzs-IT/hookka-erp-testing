@@ -15,8 +15,8 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CalendarRange, CalendarX, CloudOff, ListTree, Table2, TrendingUp } from "lucide-react";
+import { useTodayMY, useMonthChoice } from "@/lib/use-today";
 import { useCachedJson } from "@/lib/cached-fetch";
-import { todayYmdMY } from "@/lib/utils";
 import { monthOptions, periodLabel } from "@/lib/finance-reports";
 import { cashFlowAoa } from "@/lib/finance-report-exports";
 import { cfCleanRows, cfColumnIndex, monthsBefore } from "./m-finance-lib";
@@ -38,14 +38,13 @@ type DashResp = { success?: boolean; data?: { rows: DashFullRow[] } };
 export function CashFlowScreen() {
   const finBack = useBack("/m/finance");
   const cfBack = useBack("/m/finance/cashflow");
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const months = useMemo(() => monthOptions(today.slice(0, 7), 18), [today]);
   // ?period=YYYY-MM (the Finance Dashboard's "Open Cash Flow") opens that month; anything else opens the latest.
   const [qs, setQs] = useSearchParams();
-  const [at, setAt] = useState(() => Math.max(0, months.indexOf(qs.get("period") ?? "")));
+  const [period, setPeriod] = useMonthChoice(months.find((m) => m === qs.get("period")));
   const v0 = qs.get("view");
   const mode: View = v0 === "range" || v0 === "statement" ? v0 : "month";
-  const period = months[at];
   const [forecast, setForecast] = useState(false);
   const cfUrl = `/api/accounting/cashflow-statement?period=${period}`;
   const { data, loading, error, updating, refresh } = useCachedJson<CfResp>(cfUrl, undefined, { retryStale: true });
@@ -120,7 +119,7 @@ export function CashFlowScreen() {
           { key: "view", opts: [{ k: "month", l: "Month" }, { k: "range", l: "Six months" }] },
           { key: "month", label: v.view === "range" ? "Up to" : "Month", opts: months.map((k) => ({ k, l: monYear(k) })) },
         ]}
-        onShow={(v) => { setAt(Math.max(0, months.indexOf(v.month))); if ((v.view === "range") !== (mode === "range")) go(v.view as View); }} />
+        onShow={(v) => { setPeriod(v.month); if ((v.view === "range") !== (mode === "range")) go(v.view as View); }} />
       <MoreSheet open={sheet === "more"} onClose={() => setSheet(null)} items={more} />
     </FinScreen>
   );

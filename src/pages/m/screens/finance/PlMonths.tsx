@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 import { useState } from "react";
 import { CalendarRange, CloudOff, EyeOff, ListTree, TrendingUp } from "lucide-react";
-import { todayYmdMY } from "@/lib/utils";
+import { useTodayMY } from "@/lib/use-today";
 import { monthOptions } from "@/lib/finance-reports";
 import { plMonthlyAoa } from "@/lib/finance-report-exports";
 import { monthsBefore } from "./m-finance-lib";
@@ -28,7 +28,7 @@ export function PlMonths({ line, setLine, basis, setBasis, openMonth }: {
   line: Line; setLine: (l: Line) => void; basis: PurchaseBasis; setBasis: (b: PurchaseBasis) => void; openMonth: (ym: string) => void;
 }) {
   const back = useBack("/m/finance/pl");
-  const thisMonth = todayYmdMY().slice(0, 7);
+  const thisMonth = useTodayMY().slice(0, 7);
   const ends = monthOptions(thisMonth, 18);
   const [end, setEnd] = useState(ends[0]);
   const [span, setSpan] = useState<"six" | "year">("six");

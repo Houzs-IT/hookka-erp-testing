@@ -1,4 +1,5 @@
 import { memo, useMemo, useState } from "react";
+import { useTodayMY } from "@/lib/use-today";
 import { useSeriesToggle } from "./use-series-toggle";
 import { Area, Bar, CartesianGrid, ComposedChart, Legend, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useCachedJson } from "@/lib/cached-fetch";
@@ -121,7 +122,7 @@ function EmployeesDashboardImpl({ period }: { period: Period }) {
   const canSalary = hasPermission("payroll", "read");
   const employee = data?.employee;
   const target = data?.meta?.config?.efficiencyTargetPct ?? 100;
-  const today = ymd(new Date());
+  const today = useTodayMY();
 
   const workers = useMemo(() => employee?.workers ?? [], [employee]);
   const workerById = useMemo(() => new Map(workers.map((w) => [w.id, w])), [workers]);

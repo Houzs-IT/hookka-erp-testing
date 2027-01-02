@@ -42,7 +42,8 @@ import {
   Printer,
   X,
 } from "lucide-react";
-import { todayYmdMY } from "@/lib/utils";
+import { useTodayMY } from "@/lib/use-today";
+import { stepReportAnchor } from "./daily-report-period";
 import { statusLabel, deptLabel } from "@/lib/status-labels";
 
 // ── API response types (mirror src/api/lib/compliance-report.ts) ────────────
@@ -1013,22 +1014,6 @@ function ArticleRecords({ records, total, moreTo }: { records: NewsRecord[]; tot
   );
 }
 
-// Period navigation helpers for the Weekly/Monthly editions (Daily is always
-// "today" — its SOP exceptions are live state, not a historical snapshot).
-function ymdToday(): string {
-  return todayYmdMY();
-}
-function shiftYmd(ymd: string, days: number): string {
-  const d = new Date(ymd + "T00:00:00Z");
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-function shiftMonth(ymd: string, months: number): string {
-  const d = new Date(ymd + "T00:00:00Z");
-  d.setUTCMonth(d.getUTCMonth() + months);
-  return d.toISOString().slice(0, 10);
-}
-
 export default function DailyReportPage() {
   // ── KPI drill-down ────────────────────────────────────────────────────
   // Two KPI cards link here and both were landing on the wrong thing:
@@ -1092,36 +1077,28 @@ export default function DailyReportPage() {
   // would open the CURRENT month's operations report next to a card showing
   // June's efficiency — the exact class of disagreement this whole change is
   // about.
-  const [anchorYmd, setAnchorYmd] = useState(() => {
+  // null = today: a page left open moves on with the calendar.
+  const today = useTodayMY();
+  const [picked, setPicked] = useState<string | null>(() => {
     const p = searchParams.get("period") ?? "";
     if (/^\d{4}-(0[1-9]|1[0-2])$/.test(p)) return `${p}-01`;
     const d = searchParams.get("date") ?? "";
-    if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d <= ymdToday()) return d;
-    return ymdToday();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d < today) return d;
+    return null;
   });
+  const anchorYmd = picked ?? today;
+  const setAnchorYmd = (day: string) => setPicked(day === today ? null : day);
 
   if (edition !== "daily") {
-    const today = ymdToday();
-    const stepBack = () =>
-      setAnchorYmd(
-        edition === "monthly" ? shiftMonth(anchorYmd, -1) : shiftYmd(anchorYmd, -7),
-      );
-    const stepFwd = () => {
-      const next =
-        edition === "monthly" ? shiftMonth(anchorYmd, 1) : shiftYmd(anchorYmd, 7);
-      if (next <= today) setAnchorYmd(next);
-    };
-    const atToday =
-      edition === "monthly"
-        ? anchorYmd.slice(0, 7) >= today.slice(0, 7)
-        : anchorYmd >= today;
+    const back = stepReportAnchor(edition, anchorYmd, -1, today);
+    const fwd = stepReportAnchor(edition, anchorYmd, 1, today);
     return (
       <div className="space-y-6">
         <EditionToggle edition={edition} onChange={setEdition} />
         <div className="flex items-center justify-center gap-2 print:hidden">
           <button
             type="button"
-            onClick={stepBack}
+            onClick={() => back && setAnchorYmd(back)}
             className="rounded border border-[#1F1D1B] px-2.5 py-1 font-serif text-sm hover:bg-[#F0ECE9]"
             title="Previous period"
           >
@@ -1146,8 +1123,8 @@ export default function DailyReportPage() {
           )}
           <button
             type="button"
-            onClick={stepFwd}
-            disabled={atToday}
+            onClick={() => fwd && setAnchorYmd(fwd)}
+            disabled={!fwd}
             className="rounded border border-[#1F1D1B] px-2.5 py-1 font-serif text-sm hover:bg-[#F0ECE9] disabled:opacity-30"
             title="Next period"
           >

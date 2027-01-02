@@ -1,10 +1,11 @@
 import { memo, useMemo, useState } from "react";
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useTodayMY } from "@/lib/use-today";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { NOT_OUR_FAULT_CAUSES, defectRates } from "../../api/lib/service-issue-stats";
 import { monthsOf } from "./use-production-revenue";
 import { useSeriesToggle } from "./use-series-toggle";
-import { CC_AXIS_LINE, CC_TICK, fmtN, monthLabel, shiftMonth, ymd, type Period } from "./dashboard-shared-lib";
+import { CC_AXIS_LINE, CC_TICK, fmtN, monthLabel, shiftMonth, type Period } from "./dashboard-shared-lib";
 
 // ---------------------------------------------------------------------------
 // Defect rate (owner 2026-10-17: "defects rate 在 service, 根据出货的数量, 根据
@@ -23,7 +24,7 @@ const NAME: Record<string, string> = { BEDFRAME: "Bedframe", SOFA: "Sofa", ACCES
 
 function DefectRateCardImpl({ cases, shipped, period }: { cases: Case[]; shipped: Shipped[] | undefined; period: Period }) {
   const t = useSeriesToggle();
-  const today = ymd(new Date());
+  const today = useTodayMY();
   const months = useMemo(() => monthsOf(period, today), [period, today]);
   // Default = our defects (owner 2026-11-04): Transport / 3PL and Customer cases
   // are not the factory's. "All cases" is one click away.

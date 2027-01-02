@@ -26,7 +26,7 @@ import { OverviewBody } from "./OverviewScreen";
 import { Lock } from "lucide-react";
 
 type Tab = "dash" | "ov";
-type Saved = { tab?: Tab; mode?: DashMode; pick?: number | null; scroll?: Record<Tab, number> };
+type Saved = { tab?: Tab; mode?: DashMode; pick?: string | null; scroll?: Record<Tab, number> };
 function readSaved(key: string): Saved {
   try { return JSON.parse(sessionStorage.getItem(key) ?? "{}") as Saved; } catch { return {}; }
 }
@@ -44,8 +44,10 @@ export function FinanceTabs({ initial = "dash", home = false }: { initial?: Tab;
   const first: Tab = want === "ov" && can.ov ? "ov" : can.dash ? "dash" : "ov";
   const [tab, setTab] = useState<Tab>(first);
   const [mode, setMode] = useState<DashMode>(sv.mode === "q" ? "q" : "m");
-  const [pick, setPick] = useState<number | null>(typeof sv.pick === "number" ? sv.pick : null);
+  // The period itself, not its place in the list: the list moves on with the calendar. null = the newest.
+  const [pick, setPicked] = useState<string | null>(typeof sv.pick === "string" ? sv.pick : null);
   const d = useDashPeriods(mode, pick, can.dash);
+  const setPick = (i: number) => setPicked(i === d.periods.length - 1 ? null : d.periods[i]?.key ?? null);
   const scrolls = useRef<Record<Tab, number>>({ dash: sv.scroll?.dash ?? 0, ov: sv.scroll?.ov ?? 0 });
   const write = useCallback(() => {
     try { sessionStorage.setItem(KEY, JSON.stringify({ tab, mode, pick, scroll: scrolls.current })); } catch { /* storage unavailable: the selection is simply not kept */ }
@@ -115,7 +117,7 @@ export function FinanceTabs({ initial = "dash", home = false }: { initial?: Tab;
               {arrow("next", goNext)}
             </div>}
             <div style={{ marginTop: home ? 0 : 10 }}>
-              <FinSeg opts={[{ k: "m", l: "Month" }, { k: "q", l: "Quarter" }]} cur={mode} set={(k) => { setMode(k); setPick(null); }} aria="Period" h={46} />
+              <FinSeg opts={[{ k: "m", l: "Month" }, { k: "q", l: "Quarter" }]} cur={mode} set={(k) => { setMode(k); setPicked(null); }} aria="Period" h={46} />
             </div>
           </>
         ) : null}

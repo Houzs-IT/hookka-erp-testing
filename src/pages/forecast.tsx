@@ -13,13 +13,13 @@
 // ---------------------------------------------------------------------------
 import { useMemo, useState } from "react";
 import { TrendingUp } from "lucide-react";
+import { useTodayMY } from "@/lib/use-today";
 import { FinancePageTitle } from "@/components/finance/page-title";
 import { MonthlyPlForecastEditor } from "@/pages/accounting/monthly-pl-forecast-editor";
 import { monthOptions } from "@/lib/finance-reports";
-import { todayYmdMY } from "@/lib/utils";
 
 export default function ForecastPage() {
-  const thisMonth = todayYmdMY().slice(0, 7);
+  const thisMonth = useTodayMY().slice(0, 7);
   const [anchor, setAnchor] = useState(thisMonth);
   // The months the Monthly P&L steps through; each stands for its financial year.
   const periodOptions = useMemo(() => monthOptions(thisMonth, 18), [thisMonth]);

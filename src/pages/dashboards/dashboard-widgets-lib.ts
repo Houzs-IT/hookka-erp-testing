@@ -12,7 +12,7 @@
 // (owner: no rounding in the new widgets).
 // ---------------------------------------------------------------------------
 
-import { monthYmdMY } from "../../lib/utils";
+import { monthYmdMY, todayYmdMY } from "../../lib/utils";
 
 export type SoStats = {
   success?: boolean;
@@ -248,21 +248,17 @@ export type ComplianceResp = {
   };
 };
 
-/** The current "YYYY-MM" — /dashboard's default period. */
-export const CUR_YM = monthYmdMY();
-
 // Date range for a selected "YYYY-MM": [1st .. month end]. The current
 // month is capped at today; a past month runs to its last calendar day.
-export function monthWindow(ym: string, curYm: string = CUR_YM): { from: string; to: string } {
+export function monthWindow(ym: string, curYm: string = monthYmdMY()): { from: string; to: string } {
   const iso = (d: Date) =>
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const yr = Number(ym.slice(0, 4));
   const mo = Number(ym.slice(5, 7)); // 1-12
   const from = iso(new Date(yr, mo - 1, 1));
   const lastDay = new Date(yr, mo, 0); // day 0 of next month
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const to = ym === curYm && today < lastDay ? iso(today) : iso(lastDay);
+  const today = todayYmdMY();
+  const to = ym === curYm && today < iso(lastDay) ? today : iso(lastDay);
   return { from, to };
 }
 

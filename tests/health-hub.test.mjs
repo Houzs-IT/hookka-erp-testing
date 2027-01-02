@@ -208,6 +208,25 @@ const deps = (db) => ({
   now: new Date(NOW),
 });
 
+test("a job on GitHub that keeps failing is in the report, one that failed a moment ago is not", async (t) => {
+  let body;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    body = JSON.parse(init.body);
+    return new Response("{}", { status: 201 });
+  });
+  const send = async (read) => {
+    await sendHealthToHub(ENV, { ...deps(fakeDb()), readGithub: async () => read });
+    return body.checks.find((c) => c.key === "github_jobs");
+  };
+  const old = { name: "ZZTEST off-site copy", consecutive: 3, since: "2026-12-23T18:00:00Z" };
+  const fresh = { name: "ZZTEST five minutes", consecutive: 1, since: "2026-12-26T03:30:00Z" };
+  const bad = await send({ configured: true, failing: [old, fresh] });
+  assert.deepEqual([bad.status, bad.value, bad.detail], ["warning", "1 failing", "ZZTEST off-site copy, failing since 2026-12-23"]);
+  assert.equal((await send({ configured: true, failing: [fresh] })).status, "ok");
+  assert.equal((await send({ configured: false })).status, "off");
+  assert.equal(await send({ configured: true, error: "GitHub API 502" }), undefined, "not read is not shown as fine");
+});
+
 test("reads the queues and posts the report with the hub key", async (t) => {
   let call;
   t.mock.method(globalThis, "fetch", async (url, init) => {

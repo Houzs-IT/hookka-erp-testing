@@ -283,6 +283,18 @@ export function monthsForPicker(months: string[], today: string): string[] {
   return months.length === 0 || months.includes(now) ? months : [...months, now].sort();
 }
 
+/**
+ * The day turned while the dashboard was open. Somebody on today, this month, this
+ * quarter or this year moves on with it; any other period stays as picked.
+ */
+export function rollPeriod(p: Period, was: string, now: string): Period {
+  const [wasYm, nowYm] = [was.slice(0, 7), now.slice(0, 7)];
+  if (p.day) return p.day === was ? { mode: "monthly", month: nowYm, day: now } : p;
+  if (wasYm === nowYm) return p;
+  if (p.mode === "range") return quarterOfPeriod(p) === quarterKeyOf(wasYm) ? quarterPeriod(quarterKeyOf(nowYm), now) : p;
+  return p.month === wasYm ? { mode: p.mode, month: nowYm } : p;
+}
+
 // ---- Period picker logic (pure: tests/dashboard-period.test.mjs) ----------
 // Shared by the desktop PeriodPicker and the /m PeriodChip so a phone and a
 // desktop step, preset and highlight identically.

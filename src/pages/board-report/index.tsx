@@ -14,6 +14,7 @@
 // Page 13 (notes) is no longer rendered (owner review 2026-11-15); notes stay stored in
 // kv_config `board_report_notes:<YYYY-MM>` via PUT /api/reports/board/notes.
 // ---------------------------------------------------------------------------
+import { useTodayMY } from "@/lib/use-today";
 import { humanizeError } from "@/lib/humanize-error";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -21,7 +22,6 @@ import { FileDown, RefreshCw } from "lucide-react";
 import { FinancePageTitle } from "@/components/finance/page-title";
 import { addMonths, lastClosedMonth, longMonth, YM_RE } from "@/lib/board-report";
 import { onPhonePage } from "@/lib/phone-page";
-import { todayYmdMY } from "@/lib/utils";
 import { CoverPage, IncomePage, LabourPage, MaterialsPage, TrendPage, BalancePage, CashFlowPage } from "./pages-finance";
 import { CashForecastPage, CustomersPage, NewModelsPage, OperationsPage, OutlookPage } from "./pages-business";
 import { Appendices } from "./appendix";
@@ -30,7 +30,7 @@ import "./board-report.css";
 
 export default function BoardReportPage() {
   const [params, setParams] = useSearchParams();
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const fallback = lastClosedMonth(today);
   const q = params.get("month") ?? "";
   const month = YM_RE.test(q) && q <= today.slice(0, 7) ? q : fallback;

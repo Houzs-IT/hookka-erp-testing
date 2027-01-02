@@ -63,7 +63,7 @@ test("the smooth line, the cash sections, the share bar", () => {
 test("one month for every card, chosen by a tap; the latest at first", () => {
   // Batch 3: the prototype's period chips and bars choose the month for every card.
   assert.match(scr, /: phoneDashMonths\(rows\);/);
-  assert.match(scr, /const sel = pick !== null && pick < periods\.length \? pick : periods\.length - 1;/);
+  assert.match(scr, /const at = pick === null \? -1 : periods\.findIndex\(\(p\) => p\.key === pick\);\s+const sel = at >= 0 \? at : periods\.length - 1;/);
   assert.match(scr, /<IncomeCard months=\{periods\} sel=\{sel\} onSel=\{setPick\}/);
   assert.match(scr, /<SalaryCard title="Production Salary" months=\{periods\} sel=\{sel\}/);
   assert.match(scr, /<CashFlowCard month=\{last\}/);

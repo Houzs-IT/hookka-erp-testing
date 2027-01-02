@@ -18,8 +18,9 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowDownLeft, ArrowUpRight, Banknote, CalendarClock, CircleCheck, CloudOff, Globe, Hourglass, Landmark, Share2, TriangleAlert, Wallet } from "lucide-react";
+import { useTodayMY } from "@/lib/use-today";
 import { useCachedJson } from "@/lib/cached-fetch";
-import { formatCurrency, todayYmdMY } from "@/lib/utils";
+import { formatCurrency } from "@/lib/utils";
 import { fmtDocDate, pendingReceiptsFirst } from "@/lib/finance-daily";
 import { cashAvailableForDate, cashScopedTotals, drawCashPositionImage, plannedDueByDate, tfDueByMonthEnd, type CashImageAccount, type CashImageTotals } from "@/lib/cash-position-image";
 import { shareWidths } from "./m-finance-lib";
@@ -61,7 +62,7 @@ const dayLabel = (ymd: string) => new Date(`${ymd}T00:00:00Z`).toLocaleString("e
 
 export function CashScreen() {
   const navigate = useNavigate();
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const [date, setDate] = useState(today);
   const [open, setOpen] = useState<string | null>(null);
   // The desktop's three panel toggles, each on its own.

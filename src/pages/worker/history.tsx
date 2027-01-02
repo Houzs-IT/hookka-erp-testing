@@ -6,8 +6,8 @@
 // from the bottom of the Pay page (owner 2026-10-05) so it has its own tab
 // right after Home.
 // ============================================================
+import { useTodayMY, useMonthChoice } from "@/lib/use-today";
 import { WorkerNotLoaded, WorkerSlowLoad } from "@/components/worker/slow-load";
-import { useState } from "react";
 import { useT } from "@/lib/worker-i18n";
 import { useWorkerAnswer } from "./use-worker-answer";
 import { asMonthHistory, fmtHours, isStillIn, type MonthHistory } from "./hours-model";
@@ -28,11 +28,9 @@ function monthLabel(period: string): string {
   if (!m) return period;
   return `${MONTH_NAMES[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
 }
-// The current month in Malaysia time, then the 11 before it, newest first.
-function last12Months(): string[] {
-  const now = new Date(Date.now() + 8 * 3600000);
-  const y = now.getUTCFullYear();
-  const m = now.getUTCMonth();
+// The month of `today`, then the 11 before it, newest first.
+function last12Months(today: string): string[] {
+  const [y, m] = [Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1];
   return Array.from({ length: 12 }, (_, i) => {
     const d = new Date(Date.UTC(y, m - i, 1));
     return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
@@ -45,8 +43,8 @@ type Translate = (key: string) => string;
 // ============================================================
 export default function WorkerHistoryPage() {
   const t = useT();
-  const [months] = useState(last12Months);
-  const [period, setPeriod] = useState(months[0]);
+  const months = last12Months(useTodayMY());
+  const [period, setPeriod] = useMonthChoice();
   const [yy, mm] = period.split("-").map(Number);
   const last = String(new Date(yy, mm, 0).getDate()).padStart(2, "0");
   const { data: hist, loading, lost, again } = useWorkerAnswer(

@@ -1,4 +1,5 @@
 import { memo, useMemo, useState } from "react";
+import { useTodayMY } from "@/lib/use-today";
 import { useSeriesToggle } from "./use-series-toggle";
 import { DashModal } from "./DashModal";
 import {
@@ -22,7 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency } from "@/lib/utils";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import {
-  GREEN, AMBER, TEAL, fmtN, fmtRMAxis, ymd,
+  GREEN, AMBER, TEAL, fmtN, fmtRMAxis,
   CHART_AXIS, CARD_BORDER, CARD_BG, CHART_SERIES, CHART_INK,
   inPeriod, inFocus, periodLabel, monthLabel, quarterOfPeriod, quarterKeyOf, type Period, CC_TICK, CC_AXIS_LINE } from "./dashboard-shared-lib";
 import { LiveBadge } from "./dashboard-shared";
@@ -37,7 +38,6 @@ import { usePermissions } from "@/lib/use-permission";
 // Today, in the app's own local date. Used to cap the zero-fill: a future day
 // has no rows because it has not happened, which is not the same as a day that
 // recorded nothing.
-const todayYmd = ymd(new Date());
 
 // Hoisted so the memoised CommandCenterSections instances keep one `sections`
 // identity across renders and bail out of re-rendering.
@@ -136,10 +136,11 @@ function SalesOrdersViewImpl({
   // window is generated here and missing ones default to 0, so a quiet day
   // reads as a real zero rather than vanishing. The fill stops at today: days
   // that have not happened yet are not zeros, they are unknown.
+  const todayYmd = useTodayMY();
   const baseTrend = useMemo(
     () => buildSalesTrend(byDay, period, todayYmd),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [byDay, period.mode, period.month, period.from, period.to],
+    [byDay, period.mode, period.month, period.from, period.to, todayYmd],
   );
 
   // The day series only backs a highlighted day (period.day, set from the
@@ -228,7 +229,7 @@ function SalesOrdersViewImpl({
     if (fcUnit !== "month") return out;
     const at = out.findIndex((r) => r.inProgress);
     return out.slice(Math.max(0, at - 6), at + 7);
-  }, [invResp, fcResp, fcUnit]);
+  }, [invResp, fcResp, fcUnit, todayYmd]);
   const fcNoAccess = !rightsLoading && (!mayForecast || fcFailure?.status === 403);
   const fcLost = !fcNoAccess && !fcResp && fcFailure != null;
   const fcNone = !!fcResp && forecast.every((r) => r.Target == null);
