@@ -510,9 +510,11 @@ interface OutboxRow {
 }
 
 /**
- * After a try that got no answer the same key is used again, so the provider
- * sends the mail once. After an answer that refused it, a new one: the provider
- * may have kept the old key, and would then call the mail sent when it is not.
+ * Once a try may have gone out (no answer, or the server stopped before the row was
+ * marked) every later try uses the same key, whatever happens in between, so the
+ * provider sends the mail once: the key stands in last_error. While every try was
+ * refused, each gets a new one: the provider may have kept the old key, and would
+ * then call the mail sent when it is not.
  */
 export async function outboxSendKey(row: { id: string; attempts: number; lastError: string | null }): Promise<string> {
   return keyOfNoAnswer(row.lastError) ?? (await mailSendKey(`${row.id}#${row.attempts}`));
@@ -681,16 +683,18 @@ export async function processOutbox(
     // serialises the UPDATEs on the row, so only the winner sees a pickable
     // status → changes=1; everyone else no-ops and skips. The OR clause mirrors
     // the SELECT so a crashed claim is re-grabbable. Same meta.changes race
-    // pattern as edit-lock-override.ts / po-cost-cascade.ts.
+    // pattern as edit-lock-override.ts / po-cost-cascade.ts. `attempts` must be what
+    // was picked: after another drain's try the key in `row` is no longer the right one.
     const claim = await db
       .prepare(
         `UPDATE outbox_emails
             SET status = 'SENDING', last_attempt_at = ?
           WHERE id = ?
+            AND attempts = ?
             AND (status IN ('PENDING','RETRYING')
                  OR (status = 'SENDING' AND last_attempt_at < ?))`,
       )
-      .bind(new Date().toISOString(), row.id, staleThreshold)
+      .bind(new Date().toISOString(), row.id, row.attempts, staleThreshold)
       .run();
     if (
       ((claim as unknown as { meta?: { changes?: number } }).meta?.changes ??
@@ -703,6 +707,7 @@ export async function processOutbox(
     const newAttempts = row.attempts + 1;
     const nowIso = new Date().toISOString();
     const sendKey = await outboxSendKey(row);
+    const mayHaveGone = row.status === "SENDING" || keyOfNoAnswer(row.lastError) !== null;
 
     // Per-row isolation: a single poison row (oversize body, malformed
     // attachment, a transient DB/provider blip) must NEVER throw out of the
@@ -739,7 +744,7 @@ export async function processOutbox(
       const waitsFor = unreadable.slice(tooBig.length);
 
       const send = waitsFor.length
-        ? { ok: false as const, error: `Not sent: its file could not be read (${waitsFor.join(", ")})${keyOfNoAnswer(row.lastError) ? ` (key ${sendKey})` : ""}` }
+        ? { ok: false as const, error: `Not sent: its file could not be read (${waitsFor.join(", ")})` }
         : await sendMail(env, envelope?.from ?? from, {
         to: envelope?.to ?? row.toAddress,
         ...(envelope
@@ -751,7 +756,7 @@ export async function processOutbox(
           : {}),
         subject: row.subject,
         sendKey,
-        sendKeyUsed: row.status === "SENDING" || keyOfNoAnswer(row.lastError) !== null,
+        sendKeyUsed: mayHaveGone,
         html: full?.bodyHtml ?? "",
         text: full?.bodyText ?? undefined,
         // Stored attachments ride along to the provider (Resend `attachments`
@@ -786,6 +791,12 @@ export async function processOutbox(
         continue;
       }
 
+      // In front, not behind: the provider keeps a key for 30 minutes (Brevo), so this
+      // mail must not read as "503: ..." and get more than the usual three tries.
+      const error = mayHaveGone && keyOfNoAnswer(send.error) === null
+        ? `An earlier try may have gone out (key ${sendKey}). This try: ${send.error ?? "unknown"}`
+        : send.error ?? "unknown";
+
       if (outboxStatusAfterAttempt(newAttempts, false) === "FAILED") {
         await db
           .prepare(
@@ -793,7 +804,7 @@ export async function processOutbox(
                 SET status = 'FAILED', attempts = ?, last_attempt_at = ?, last_error = ?
               WHERE id = ?`,
           )
-          .bind(newAttempts, nowIso, send.error ?? "unknown", row.id)
+          .bind(newAttempts, nowIso, error, row.id)
           .run();
         result.failed++;
       } else {
@@ -803,7 +814,7 @@ export async function processOutbox(
                 SET status = 'RETRYING', attempts = ?, last_attempt_at = ?, last_error = ?
               WHERE id = ?`,
           )
-          .bind(newAttempts, nowIso, send.error ?? "unknown", row.id)
+          .bind(newAttempts, nowIso, error, row.id)
           .run();
         result.retrying++;
       }
