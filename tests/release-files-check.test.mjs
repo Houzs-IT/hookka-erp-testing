@@ -1,5 +1,5 @@
-// After a release Cloudflare answers some requests with its own 404 for about a
-// minute, and keeps one under /assets/ for 3 minutes. The release's own look at the
+// After a release Cloudflare could answer some requests with its own 404 for about a
+// minute, and keep one under /assets/ for 3 minutes. The release's own look at the
 // live site must not be the request that plants it there.
 import test from "node:test";
 import assert from "node:assert/strict";

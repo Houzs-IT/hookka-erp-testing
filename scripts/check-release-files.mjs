@@ -4,10 +4,10 @@
 //
 //   node scripts/check-release-files.mjs <address of this deployment> <live address>
 //
-// For about a minute after a release Cloudflare answers some requests with its own
-// "Deployment Not Found" (404). Under /assets/ its cache keeps that for 3 minutes, so
-// the live site is only ever asked under a throw-away name here (?check=...): asking
-// for the real name in that minute is what makes Cloudflare remember it as missing.
+// Until 3 Jan 2027 Cloudflare answered some of them with its own "Deployment Not Found"
+// for about a minute, and its cache kept that for 3 minutes (BUG-2027-01-03-010153).
+// The live site is only asked under throw-away names here (?check=...): asking for the
+// real name in such a minute is what makes Cloudflare remember it as missing.
 // ---------------------------------------------------------------------------
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
