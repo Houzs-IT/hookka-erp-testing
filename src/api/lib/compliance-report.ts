@@ -362,6 +362,8 @@ export interface ComplianceCheckFailure {
 export interface ComplianceData {
   generatedAtIso: string;
   today: string;
+  /** Price Checks here counts every line. Absent on reports saved before January 2027, when it was cut (read by kpi-metrics.ts). */
+  pricingCountsAll?: true;
   counts: ComplianceCounts;
   groups: ComplianceGroups;
   /**
@@ -1553,6 +1555,7 @@ export async function collectComplianceData(
   return {
     generatedAtIso: new Date().toISOString(),
     today: todayYmd,
+    pricingCountsAll: true,
     counts,
     unavailable,
     groups: {
