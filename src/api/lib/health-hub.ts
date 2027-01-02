@@ -114,6 +114,8 @@ export interface HubSignals {
   slowTimes: SlowTimes | null;
   scanTimes?: ScanTimes | null;
   jobs?: JobSignals;
+  /** Jobs on GitHub whose last finished run failed; null or left out = not read, and then no check is made of it. */
+  github?: { configured: boolean; failing: { name: string; since: string }[] } | null;
   problems: HubProblem[];
   /** What was not sent, told apart by transfer, for the details (health-details.ts); left out = not read. */
   transferItems?: (HubProblem & { transfer: "email" | "history" | "scans" })[];
@@ -125,7 +127,7 @@ export const MAX_PROBLEMS = 30;
 /** As much as the hub keeps of one check. */
 const MAX_DETAIL = 2000;
 
-// The mail drain runs every 5 minutes and gives a mail 3 tries, so an hour of
+// The mail drain runs every 5 minutes and gives a mail 3 tries (more while the provider is down), so an hour of
 // waiting means mail is not going out.
 const EMAIL_LATE_MIN = 20;
 const EMAIL_STUCK_MIN = 60;
@@ -452,6 +454,25 @@ function slowPageProblems(t: SlowTimes | null): HubProblem[] {
     }));
 }
 
+/** A job that runs every few minutes is often good again at once. */
+const GITHUB_FAILING_MS = 2 * 3_600_000;
+
+/** The copy outside our database provider, its monthly trial, and every other job on GitHub that has not finished since it failed. */
+function githubCheck(g: HubSignals["github"], nowMs: number): HubCheck | null {
+  if (!g) return null;
+  const base = { key: "github_jobs", label: "Jobs on GitHub" };
+  if (!g.configured) return { ...base, value: "Not connected", status: "off", summary: "The key for reading GitHub is not set." };
+  const bad = g.failing.filter((w) => !(nowMs - Date.parse(w.since) < GITHUB_FAILING_MS));
+  if (!bad.length) return { ...base, value: "OK", status: "ok", summary: "No job on GitHub has been failing for 2 hours or more." };
+  return {
+    ...base,
+    value: `${bad.length} failing`,
+    status: "warning",
+    summary: `${bad[0]!.name}: has not finished since it failed${bad.length > 1 ? `, and ${bad.length - 1} more` : ""}. IT: open its last run on GitHub, which says why.`,
+    detail: bad.map((w) => `${w.name}${w.since ? `, failing since ${w.since.slice(0, 10)}` : ""}`).join("; "),
+  };
+}
+
 export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthReport {
   const slow = slowTimesCheck(s.slowTimes);
   const checks = [
@@ -467,6 +488,7 @@ export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthRepor
     slow,
     scanTimesCheck(s.scanTimes),
     ...jobChecks(s.jobs, Date.parse(nowIso)),
+    githubCheck(s.github, Date.parse(nowIso)),
   ]
     .filter((c): c is HubCheck => c !== null)
     .slice(0, MAX_CHECKS)
@@ -558,6 +580,7 @@ export interface HealthHubDeps {
   readJobs?: () => Promise<JobSignals>;
   /** The last run of the five-minute job (background-run.ts). */
   readBackground?: () => Promise<BackgroundRun | null>;
+  readGithub?: () => Promise<{ configured: boolean; error?: string; failing?: { name: string; since: string }[] }>;
   now?: Date;
 }
 
@@ -576,14 +599,18 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
     ? { ok: true, latency_ms: Date.now() - t0 }
     : { ok: false, latency_ms: null, error: "database did not answer" };
 
-  const [banner, endpoints, slowTimes, errorPlaces, scanTimes] = await Promise.all([
+  const [banner, endpoints, slowTimes, errorPlaces, scanTimes, github] = await Promise.all([
     attempt("speed and errors", deps.measureBanner),
     attempt("endpoints", deps.measureEndpoints),
     attempt("slow times", deps.measureSlowTimes),
     attempt("error places", deps.measureErrorPlaces),
     attempt("scan times", async () => deps.measureScanTimes?.() ?? null),
+    attempt("jobs on GitHub", async () => {
+      const read = await deps.readGithub?.();
+      return read && !read.error ? { configured: read.configured, failing: read.failing ?? [] } : null;
+    }),
   ]);
-  const signals: HubSignals = { db: dbState, emails: null, history: null, scans: null, goodsLeft: null, dbSizeBytes: null, banner, endpoints, slowTimes, scanTimes, problems: [] };
+  const signals: HubSignals = { db: dbState, emails: null, history: null, scans: null, goodsLeft: null, dbSizeBytes: null, banner, endpoints, slowTimes, scanTimes, github, problems: [] };
   if (deps.readBackground) {
     const read = deps.readBackground;
     const answer = await attempt("background work", async () => ({ run: await read() }));

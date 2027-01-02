@@ -530,7 +530,7 @@ test("outbox: attachments_json stored on enqueue and read back by the drain", ()
   // provider wants — still from the per-row `full` fetch.
   assert.match(
     outboxSrc,
-    /attachments: await resolveStoredAttachments\(\s*env,\s*full\?\.attachmentsJson/,
+    /const attachments = await resolveStoredAttachments\(\s*env,\s*full\?\.attachmentsJson/,
     "drain sendMail call must pass the stored attachments (per-row fetch)",
   );
   assert.match(
