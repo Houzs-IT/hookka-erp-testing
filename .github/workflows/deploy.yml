@@ -299,6 +299,7 @@ jobs:
 
       - name: Deploy to Cloudflare Pages (main / branch push)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        id: publish
         uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -311,6 +312,16 @@ jobs:
         with:
           path: .asset-history
           key: asset-history-${{ github.ref_name }}-${{ github.run_id }}
+
+      # For about a minute after a release Cloudflare answers some requests with
+      # its own "Deployment Not Found". Publishing twice (first the old page with
+      # the new files) would not help: in that minute files that were always there
+      # are missing too, and there would be two such minutes (BUG-2027-01-03-010153).
+      # This says how long it lasted, and turns red when a file never arrives.
+      - name: Check that the new start-up files arrive
+        if: github.ref == 'refs/heads/main'
+        timeout-minutes: 4
+        run: node scripts/check-release-files.mjs "${{ steps.publish.outputs.deployment-url }}" https://erp.hookka.com
 
       # The proof, not the intention. Take the entry chunk the PREVIOUS
       # deployment served and ask the live site for it: 200 with a JS

@@ -90,18 +90,18 @@ test("a first visit that meets such a file starts the service worker before it r
       document: { querySelectorAll: () => [{ src: url }], getElementById: () => null },
       setTimeout: (f, ms) => { if (ms < 8000) f(); },
       addEventListener: (n, f) => { if (n === "error") fail = f; },
-      removeEventListener() {}, fetch: async () => page(), Promise,
-      navigator: sw && { serviceWorker: { ...sw, addEventListener: (n, f) => { did.push(n); sw.takesOver = f; }, register: async (u) => { did.push(u); if (sw.refuses) throw new Error("no"); } } },
+      removeEventListener() {}, fetch: async () => page(), Promise, Date,
+      navigator: sw && { serviceWorker: { ...sw, addEventListener: (n, f) => { did.push(n); sw.takesOver = f; }, register: async (u) => { did.push(u.replace(/\d+$/, "N")); if (sw.refuses) throw new Error("no"); } } },
     });
     fail({ target: { tagName: "SCRIPT", src: url } });
     await new Promise((r) => setTimeout(r, 20));
     return did;
   };
   const first = { controller: null };
-  assert.deepEqual(await visit(first), ["controllerchange", "/sw.js?v=start"], "waits for it");
+  assert.deepEqual(await visit(first), ["controllerchange", "/sw.js?v=start-N"], "waits for it");
   first.takesOver();
   assert.deepEqual(await visit({ controller: {} }), ["reload"]);
-  assert.deepEqual(await visit({ controller: null, refuses: true }), ["controllerchange", "/sw.js?v=start", "reload"]);
+  assert.deepEqual(await visit({ controller: null, refuses: true }), ["controllerchange", "/sw.js?v=start-N", "reload"]);
   assert.deepEqual(await visit(undefined), ["reload"], "a browser without one");
 });
 

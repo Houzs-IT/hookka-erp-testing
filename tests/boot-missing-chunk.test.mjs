@@ -58,7 +58,7 @@ test("a second miss straight after the reload is retried too, waiting longer", (
   assert.ok(second.delays[0] > first.delays[0]);
 });
 
-test("a file missing for 90 s is waited out; one that never appears stops and tells the user", () => {
+test("a file Cloudflare keeps as missing for 3 minutes is waited out; one that never appears stops and tells the user", () => {
   const store = {};
   let waited = 0;
   let page;
@@ -69,7 +69,7 @@ test("a file missing for 90 s is waited out; one that never appears stops and te
     waited += page.delays[0];
   }
   assert.equal(page.reloads, 0, "never stops reloading");
-  assert.ok(waited >= 90_000, `gave up after ${waited} ms`);
+  assert.ok(waited >= 200_000, `gave up after ${waited} ms`);
   assert.match(page.message, /refresh/i);
 
   const refreshed = openPage(store);
@@ -106,7 +106,7 @@ test("a run that stays up 10 s gives the next deploy a fresh count", () => {
 test("System Health is told at the first miss and when the page gives up, not at every reload", () => {
   const store = {};
   const told = [];
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 40; i++) {
     const page = openPage(store);
     page.fail(ENTRY);
     told.push(...page.told);
