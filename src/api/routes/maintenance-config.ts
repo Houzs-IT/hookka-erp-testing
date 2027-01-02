@@ -225,10 +225,10 @@ app.post("/changes", async (c) => {
   const configStr = JSON.stringify(body.config);
   await c.var.DB.prepare(
     `INSERT INTO maintenance_config_history
-       (id, scope, config, effectiveFrom, notes, createdBy)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+       (id, scope, config, effectiveFrom, notes, createdAt, createdBy)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(id, scope, configStr, effectiveFrom, body.notes ?? null, null)
+    .bind(id, scope, configStr, effectiveFrom, body.notes ?? null, new Date().toISOString(), null)
     .run();
   return c.json({
     success: true,
