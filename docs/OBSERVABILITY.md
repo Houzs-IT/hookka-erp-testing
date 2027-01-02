@@ -18,14 +18,14 @@ This document describes the observability surface added in Phase 6 (P6.1 → P6.
 |---|---|---|
 | `console.log` | Per-request `[req] ...` and `[slow-req] ...` lines | `wrangler pages deployment tail` |
 | Server-Timing | `app;dur`, `db;dur`, `cf-country` headers | Browser DevTools Network panel → Timing |
-| Analytics Engine | Per-request timing + per-resource counter events | `/admin/health` page or direct AE SQL |
+| Analytics Engine | Per-request timing + per-resource counter events | IT Support (https://support.houzscentury.com/health), `/api/admin/health/*` or direct AE SQL |
 | Sentry | Nothing yet (see below) | Sentry project `o4511302465814528` |
 
 ### Sentry (wired, not working)
 
 - Worker side: `wrangler.toml [vars] SENTRY_DSN` is set, and `src/api/worker.ts:1873` calls `reportWorkerError(err, c.env.SENTRY_DSN, …)` from the global `onError` (via `src/api/lib/monitoring.ts`). It never sends: the import uses a variable, so toucan-js is not bundled, and the code calls the package's default export, which is not a class. Worker errors are in the `[worker]` console logs.
 - Client side: off. `src/lib/monitoring.ts` loads `@sentry/react` only when the build has `VITE_SENTRY_DSN`, and `deploy.yml` does not set it. It was set until 2026-12-25, but the SDK never loaded (BUG-2026-12-25-921). Browser errors go to `/api/fe-rum/event`. Setting the variable starts sending them to Sentry too.
-- Why a page froze for over 1 s (Chrome and Edge only, `long-animation-frame`): `src/lib/freeze-cause.ts` sends our build file, function, position and what started it, with no person and with ids masked. Stored as `fe_freeze` rows, read by `GET /api/admin/health/fe-perf` (`freezes`), shown under the Front-End perf table. A React click or redraw names the React file, not our function (measured 2027-01-01 in headless Chromium). Build files are minified with no source maps: to read a position, build the same commit with `build.sourcemap`.
+- Why a page froze for over 1 s (Chrome and Edge only, `long-animation-frame`): `src/lib/freeze-cause.ts` sends our build file, function, position and what started it, with no person and with ids masked. Stored as `fe_freeze` rows, read by `GET /api/admin/health/fe-perf` (`freezes`), and sent to IT Support ("Page froze"). A React click or redraw names the React file, not our function (measured 2027-01-01 in headless Chromium). Build files are minified with no source maps: to read a position, build the same commit with `build.sourcemap`.
 - The DSN lives in plaintext deliberately — a Sentry DSN grants event submission only.
 
 ## P6.1 — `traceparent`
@@ -114,9 +114,9 @@ Currently emitted:
 
 To add a new counter, call `emitCounter(c, "your.kind", { resource, action })` where appropriate — there's nothing to register elsewhere.
 
-## P6.4 — `/admin/health`
+## P6.4 — `/api/admin/health/*`
 
-SUPER_ADMIN-only page rendering five KPIs over the last 24 hours:
+The page moved to IT Support (owner, 2027-01-01): `/admin/health` only says so. `src/api/lib/health-hub.ts` sends the report and `src/api/lib/health-details.ts` the lists behind it, every 5 minutes. The addresses stay, SUPER_ADMIN only, and the daily check reads them. `GET /kpis` gives, over the last 24 hours:
 
 - `p50`, `p75`, `p95` of `req` `double1` (request duration)
 - `longTaskCount` — count of `req` events with `double1 >= 200`, shown as a share of requests. Information only: the banner judges waiting by what people felt (waits over 3 s: at least 20 in the day AND more than 5% of page openings, `src/lib/health-status.ts`)
@@ -129,7 +129,7 @@ Two operational traps, both learned the hard way:
 - `CF_ACCOUNT_ID` **must** live in `wrangler.toml [vars]`, not as a Pages dashboard var. Once `[vars]` exists in the toml, a deploy syncs bindings and DELETES dashboard-only vars — that silently dropped prod health back to mock on 2026-08-01. `AE_QUERY_TOKEN` is the real secret and stays in Pages secrets.
 - Enabling the `ERP_METRICS` binding before Analytics Engine is enabled on the account caused 30 consecutive CI deploy failures on 2026-04-26. AE was enabled on the account 2026-05-27.
 
-`GET /api/admin/health/kpis-diag` (`admin-health.ts:382-392`) reports whether each credential is set, its length, and a short prefix — use it before assuming the page is lying.
+`GET /api/admin/health/kpis-diag` (`admin-health.ts:382-392`) reports whether each credential is set, its length, and a short prefix — use it before assuming the figures are lying.
 
 ## Verifying writes (when AE is enabled)
 

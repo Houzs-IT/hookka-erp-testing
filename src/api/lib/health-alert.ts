@@ -1,13 +1,13 @@
 // ---------------------------------------------------------------------------
-// health-alert.ts — email management when System Health turns red.
+// health-alert.ts — email management when the health check turns red.
 //
 // Cross-system review P4, ported from Conts#420 / #424. Rides the 5-minute
 // email-outbox drain (POST /api/internal/process-email-outbox), so it needs no
 // cron of its own, and enqueues into the same outbox the drain then sends.
 //
-// The verdict is the System Health page's own banner (measureHealthBanner in
+// The verdict is the one the IT Hub gets too (measureHealthBanner in
 // routes/admin-health.ts -> computeHealthStatus in src/lib/health-status.ts),
-// over the page's default 24 h window. Rules:
+// over the last 24 hours. Rules:
 //   - red on TWO checks in a row (about 10 minutes) before anyone is told —
 //     one slow minute is not an incident;
 //   - one email per problem, however long it stays red;
@@ -25,6 +25,8 @@
 // whichever isolate measured it.
 // ---------------------------------------------------------------------------
 import { tooManyWaits, type DayWaits } from "../../lib/slow-times";
+import { within } from "./health-details";
+import { maskRoute, TIMER_JOBS } from "./health-hub";
 
 export const HEALTH_ALERT_RECIPIENTS_KEY = "health_alert_recipients";
 export const HEALTH_ALERT_FALLBACK_RECIPIENTS_KEY = "daily_report_recipients";
@@ -86,6 +88,26 @@ export function mytStamp(iso: string): string {
   return `${t.slice(8, 10)}/${t.slice(5, 7)} ${t.slice(11, 16)}`;
 }
 
+/** One place where it goes wrong, already without personal data (error-places.ts). */
+export type AlertPlace = { what: string; where?: string | null; error?: string | null };
+const MAX_PLACES = 10;
+const MAX_SLOW = 4;
+/** The mails wait for this check, so the places get no more time than this. */
+const PLACES_MS = 8_000;
+// From here on the verdict names the speed as a problem (health-status.ts).
+const SLOW_MS = 1500;
+
+/** The errors, and the slowest addresses people wait for: a red for slowness has no error to show. */
+export function alertPlaces(errors: AlertPlace[] | null, addresses: { route: string; p95: number }[] | null): AlertPlace[] {
+  const slow = new Map<string, number>();
+  for (const a of [...(addresses ?? [])].sort((x, y) => y.p95 - x.p95)) {
+    const where = maskRoute(a.route);
+    if (a.p95 >= SLOW_MS && !a.route.startsWith(TIMER_JOBS) && !slow.has(where)) slow.set(where, a.p95);
+  }
+  const slowest = [...slow].slice(0, MAX_SLOW).map(([where, p95]) => ({ where, what: `slow, 1 in 20 takes ${(p95 / 1000).toFixed(1)} seconds or longer` }));
+  return [...(errors ?? []).slice(0, MAX_PLACES - slowest.length), ...slowest];
+}
+
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -94,20 +116,22 @@ export function healthAlertEmail(
   state: { since: string; detail?: string },
   nowIso: string,
   pageUrl: string,
+  places: AlertPlace[] = [],
 ): { subject: string; text: string; html: string } {
   const subject =
     kind === "alert" ? "Hookka ERP: System Health is red" : "Hookka ERP: System Health is working again";
   const lines =
     kind === "alert"
       ? [
-          `System Health has been red on two checks in a row, since ${mytStamp(state.since)} (Malaysia time).`,
+          `The health check of Hookka ERP has been red two times in a row, since ${mytStamp(state.since)} (Malaysia time). People may not be able to work.`,
           state.detail ? `What is wrong: ${state.detail}.` : "",
-          `See ${pageUrl}`,
+          ...(places.length ? ["Where it goes wrong:", ...places.slice(0, MAX_PLACES).map((p) => `- ${p.where ?? "Place not known"}: ${p.what}${p.error ? `. The message: ${p.error}` : ""}`)] : []),
+          `What to do: tell IT if they have not written to you yet. This email holds the whole problem; you do not need to open anything. IT sees more at ${pageUrl}`,
           "You get one email per problem, and another when it is working again.",
         ]
       : [
-          `System Health is back to normal at ${mytStamp(nowIso)} (Malaysia time), after it turned red at ${mytStamp(state.since)}.`,
-          `See ${pageUrl}`,
+          `Hookka ERP is back to normal at ${mytStamp(nowIso)} (Malaysia time), after it turned red at ${mytStamp(state.since)}. Nothing more to do.`,
+          `IT sees more at ${pageUrl}`,
         ];
   const text = lines.filter(Boolean).join("\n\n");
   const html = lines
@@ -128,7 +152,7 @@ type Db = {
 
 export interface HealthAlertDeps {
   db: Db;
-  /** The page's banner, measured now (measureHealthBanner). */
+  /** The verdict, measured now (measureHealthBanner). */
   measure: () => Promise<
     | { live: true; inputs: { waits: DayWaits | null }; status: { tone: string; detail: string } }
     | { live: false; reason: string }
@@ -136,6 +160,8 @@ export interface HealthAlertDeps {
   /** Queue one email (enqueueEmail in production; a recorder in tests). */
   send: (to: string, mail: { subject: string; text: string; html: string }) => Promise<void>;
   pageUrl: string;
+  /** Where it goes wrong, read only when an alert goes out: many who get it cannot open IT Support. */
+  readPlaces?: () => Promise<AlertPlace[] | null>;
   now?: () => string;
 }
 
@@ -178,7 +204,9 @@ export async function runHealthAlertCheck(deps: HealthAlertDeps): Promise<{
       if (!recipients.length) {
         recipients = parseRecipientList(await kvGet(deps.db, HEALTH_ALERT_FALLBACK_RECIPIENTS_KEY));
       }
-      const mail = healthAlertEmail(send, send === "alert" ? next : (prev as HealthAlertState), nowIso, deps.pageUrl);
+      // An alert without the places is better than none.
+      const places = send === "alert" && recipients.length && deps.readPlaces ? await within(deps.readPlaces(), PLACES_MS).catch(() => null) : null;
+      const mail = healthAlertEmail(send, send === "alert" ? next : (prev as HealthAlertState), nowIso, deps.pageUrl, places ?? []);
       for (const to of recipients) await deps.send(to, mail);
     }
 

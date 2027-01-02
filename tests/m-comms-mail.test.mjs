@@ -162,7 +162,7 @@ test("acknowledgements: per message, 1 day / 2 days (default) / 3 days / 1 week,
 test("auto-sent: desktop labels and filters; the time line fits the status", () => {
   assert.equal(outboxStatusLabel("RETRYING"), "Retrying");
   assert.equal(outboxStatusLabel("weird"), "Pending");
-  assert.deepEqual(OUTBOX_FILTERS.map((f) => f.key), ["", "SENT", "FAILED", "PENDING"]);
+  assert.deepEqual(OUTBOX_FILTERS.map((f) => f.key), ["", "OPEN", "SENT", "FAILED", "PENDING"]);
   assert.equal(outboxWhen({ status: "SENT", sentAt: "s", createdAt: "c" }).label, "Sent");
   assert.equal(outboxWhen({ status: "FAILED", sentAt: null, createdAt: "c", lastAttemptAt: "l" }).label, "Last tried");
   assert.equal(outboxWhen({ status: "PENDING", sentAt: null, createdAt: "c" }).label, "Queued");

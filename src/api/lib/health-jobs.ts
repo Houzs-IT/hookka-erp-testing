@@ -14,19 +14,24 @@ import { readJob, readPush, type JobNote, type PushDay } from "./job-notes";
 
 /** null in any field means "could not be read", never "nothing there". */
 export interface JobSignals {
-  mailIn: { note: JobNote; filesNotSaved: number } | null;
+  mailIn: { note: JobNote; filesNotSaved: number } | "off" | null;
   chatNotices: { waiting: number; oldestMinutes: number } | "off" | null;
   ledger: { note: JobNote; missing: number } | null;
   backup: JobNote | null;
-  push: { reminder: JobNote; today: PushDay } | "off" | null;
-  /** `off`: copying orders to a sister company is switched off. */
-  sister: { missing: number } | "off" | null;
+  /** `reminder` null: the key of the clock reminder is not set, so nobody uses it. */
+  push: { reminder: JobNote | null; today: PushDay } | "off" | null;
+  /** `off`: switched off; `unused`: no order was ever copied to a sister company. */
+  sister: { missing: number } | "off" | "unused" | null;
 }
 
 const HOUR = 3_600_000;
-// mail-sync hands over every mail of the last three days at each run, so a quiet day still
-// leaves a note. GitHub starts its timers up to hours late.
-const MAIL_IN_LATE_H = 8;
+// Cloudflare hands over each mail as it comes, so a quiet day leaves no note. Silence says
+// something only while people are at work: two full office days, so that a night, a weekend
+// or one public holiday stays quiet.
+const MAIL_IN_QUIET_OFFICE_H = 18;
+const MYT_MS = 8 * HOUR;
+const OFFICE_FROM_H = 9;
+const OFFICE_TO_H = 18;
 // Both run once a night: one missed night and half a day.
 const NIGHTLY_LATE_H = 36;
 // 08:00 and 18:00 in Malaysia: the longest normal gap is 14 hours.
@@ -64,8 +69,22 @@ function lateness(base: Base, note: JobNote, limitH: number, late: string, nowMs
   return note.at ? null : { ...base, value: "Not measured", status: "off", summary: "Not measured yet: it has not run since this check was added." };
 }
 
+/** Hours between two moments that fall on Monday to Friday, 9 am to 6 pm in Malaysia. */
+export function officeHours(fromMs: number, toMs: number): number {
+  const from = fromMs + MYT_MS;
+  const to = toMs + MYT_MS;
+  let total = 0;
+  for (let day = Math.floor(from / (24 * HOUR)) * 24 * HOUR; day < to; day += 24 * HOUR) {
+    const weekday = new Date(day).getUTCDay();
+    if (weekday === 0 || weekday === 6) continue;
+    total += Math.max(0, Math.min(to, day + OFFICE_TO_H * HOUR) - Math.max(from, day + OFFICE_FROM_H * HOUR));
+  }
+  return total / HOUR;
+}
+
 function mailInCheck(s: JobSignals["mailIn"], nowMs: number): HubCheck {
   const base = { key: "mail_in", label: "Incoming email" };
+  if (s === "off") return { ...base, value: "Not set up", status: "off", summary: "The key for incoming email is not set, so no email comes into Mail Center." };
   if (!s) return unread(base.key, base.label);
   if (s.filesNotSaved > 0) {
     return {
@@ -75,8 +94,18 @@ function mailInCheck(s: JobSignals["mailIn"], nowMs: number): HubCheck {
       summary: "A file that came with an email is not in the system. Open the email in Mail Center, get the file from the mailbox or the sender, then archive the email.",
     };
   }
-  return lateness(base, s.note, MAIL_IN_LATE_H, "No email has been brought in from the mailboxes. IT: look at the Mail Sync run on GitHub.", nowMs)
-    ?? { ...base, value: "Coming in", status: "ok", summary: "Email is being brought in, and every file that came with it is saved." };
+  const last = Date.parse(s.note.at ?? s.note.since);
+  const ago = age(Math.round((nowMs - last) / 60_000));
+  if (officeHours(last, nowMs) > MAIL_IN_QUIET_OFFICE_H) {
+    return {
+      ...base,
+      value: s.note.at ? `Last email ${ago} ago` : `None for ${ago}`,
+      status: "warning",
+      summary: "No email has come in for two office days. Over a long holiday this is normal. Otherwise send a test email to a company address; if it does not show in Mail Center, IT looks at Email Routing in Cloudflare.",
+    };
+  }
+  if (!s.note.at) return { ...base, value: "Not measured", status: "off", summary: "No email has come in since this check was added." };
+  return { ...base, value: `Last email ${ago} ago`, status: "ok", summary: "Email comes in, and every file that came with it is saved." };
 }
 
 function noticesCheck(s: JobSignals["chatNotices"]): HubCheck {
@@ -125,13 +154,14 @@ function pushCheck(s: JobSignals["push"], nowMs: number): HubCheck {
   if (failed >= PUSH_FAILED_MIN && failed >= sent) {
     return { ...base, value: `${failed} failed, ${sent} sent`, status: "warning", summary: "Most phone notices failed today. IT: look for \"push/send\" in the server log and check the keys for phone notices." };
   }
-  return lateness(base, s.reminder, REMINDER_LATE_H, "The clock-in and clock-out reminder did not run. IT: look at the timer worker and its key for phone notices.", nowMs)
-    ?? { ...base, value: `${sent} sent, ${failed} failed`, status: "ok", summary: "The clock reminders run, and phone notices go out." };
+  return (s.reminder && lateness(base, s.reminder, REMINDER_LATE_H, "The clock-in and clock-out reminder did not run. IT: look at the timer worker and its key for phone notices.", nowMs))
+    || { ...base, value: `${sent} sent, ${failed} failed`, status: "ok", summary: s.reminder ? "The clock reminders run, and phone notices go out." : "Phone notices go out. The clock reminder is not set up." };
 }
 
 function sisterCheck(s: JobSignals["sister"]): HubCheck {
   const base = { key: "sister_orders", label: "Orders to a sister company" };
   if (s === "off") return { ...base, value: "Off", status: "off", summary: "Copying a purchase order to the sister company is switched off in Settings." };
+  if (s === "unused") return { ...base, value: "Not in use", status: "off", summary: "No purchase order was ever copied to a sister company. This starts to be watched with the first one." };
   if (!s) return unread(base.key, base.label);
   return s.missing > 0
     ? {
@@ -149,7 +179,7 @@ export function jobChecks(s: JobSignals | undefined, nowMs: number): HubCheck[] 
   return [mailInCheck(s.mailIn, nowMs), noticesCheck(s.chatNotices), ledgerCheck(s.ledger, nowMs), backupCheck(s.backup, nowMs), pushCheck(s.push, nowMs), sisterCheck(s.sister)];
 }
 
-type JobEnv = { SESSION_CACHE: KVNamespace; CONNECT_LOGIN_KEY?: string; VAPID_PUBLIC_KEY?: string; VAPID_PRIVATE_KEY?: string };
+type JobEnv = { SESSION_CACHE: KVNamespace; CONNECT_LOGIN_KEY?: string; VAPID_PUBLIC_KEY?: string; VAPID_PRIVATE_KEY?: string; MAIL_INBOUND_SECRET?: string; PUSH_CRON_SECRET?: string };
 
 async function attempt<T>(name: string, read: () => Promise<T>): Promise<T | null> {
   try {
@@ -172,7 +202,7 @@ export async function readJobSignals(db: D1Database, env: JobEnv, now: Date): Pr
   const before = (hours: number) => new Date(now.getTime() - hours * HOUR).toISOString();
   // One after the other: this site holds one database connection.
   return {
-    mailIn: await attempt("incoming email", async () => ({
+    mailIn: !(env.MAIL_INBOUND_SECRET ?? "").trim() ? "off" : await attempt("incoming email", async () => ({
       note: await readJob(kv, "mail-in", nowIso),
       filesNotSaved: await count(db.prepare(
         `SELECT COUNT(*) AS n FROM email_attachments a
@@ -199,13 +229,13 @@ export async function readJobSignals(db: D1Database, env: JobEnv, now: Date): Pr
     })),
     backup: await attempt("backup", () => readJob(kv, "backup", nowIso)),
     push: !env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY ? "off" : await attempt("phone notices", async () => ({
-      reminder: await readJob(kv, "clock-reminder", nowIso),
+      reminder: (env.PUSH_CRON_SECRET ?? "").trim() ? await readJob(kv, "clock-reminder", nowIso) : null,
       today: await readPush(kv, nowIso),
     })),
     sister: await attempt("sister-company orders", async () => {
       // A minute for the copy that is being made right now.
       const missing = await findMirrorsMissing(db, before(SISTER_DAYS * 24), new Date(now.getTime() - 60_000).toISOString());
-      return missing === null ? "off" as const : { missing };
+      return typeof missing === "string" ? missing : { missing };
     }),
   };
 }

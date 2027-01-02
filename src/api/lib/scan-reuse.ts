@@ -15,3 +15,9 @@ export function isReusableRead(kind: string, rawJson: unknown): boolean {
 
 /** Start of the error on a file the sweep closed: nobody waits for it, so it is no failure. */
 export const NOT_FINISHED = "Not finished: ";
+
+/** A failed row in the phone's list of unfinished scans. */
+export function unreadScanWords(error: string | null): string {
+  if (error?.startsWith(NOT_FINISHED)) return "Not read yet: the upload was closed too early.";
+  return `Could not be read${error ? ` (${error.slice(0, 80)})` : ""}.`;
+}

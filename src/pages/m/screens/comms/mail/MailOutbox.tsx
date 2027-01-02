@@ -5,11 +5,11 @@
 // ---------------------------------------------------------------------------
 import { useMemo, useRef, useState } from "react";
 import { CircleAlert, CloudOff, Download, FileText, RotateCw } from "lucide-react";
-import { useCachedJson } from "@/lib/cached-fetch";
+import { invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
 import { csrfHeaders } from "@/lib/csrf";
 import { C, Column, CommsScreen, GhostButton, PageBar, PrimaryButton, Skeletons, StateCard } from "../comms-kit";
 import { emailSrcDoc, fullWhen, looksLikeHtml, outboxStatusLabel, outboxWhen, type OutboxDetail } from "./mail-lib";
-import { HANDLED_HINT, MARK_HANDLED } from "@/lib/mail-words";
+import { autoSentNote, HANDLED_HINT, MARK_HANDLED } from "@/lib/mail-words";
 import { MiniPill } from "./mail-ui";
 import { outboxTone } from "./MailList";
 
@@ -19,6 +19,7 @@ export function MailOutboxDetail({ id, onBack }: { id: string; onBack: () => voi
   const [fg, bg] = outboxTone(d?.status ?? "");
   const html = d ? d.bodyHtml?.trim() || (looksLikeHtml(d.bodyText) ? d.bodyText.trim() : "") : "";
   const w = d ? outboxWhen(d) : null;
+  const note = d ? autoSentNote(d) : null;
   return (
     <CommsScreen>
       <PageBar title="Auto-sent email" onBack={onBack} backLabel="Back to auto-sent"
@@ -40,17 +41,17 @@ export function MailOutboxDetail({ id, onBack }: { id: string; onBack: () => voi
                   </div>
                 ))}
               </section>
-              {((d.status || "").toUpperCase() === "FAILED" || d.open) && d.lastError ? (
-                <div role="alert" style={{ display: "flex", gap: 8, padding: "10px 12px", borderRadius: 12, background: C.redBg, color: C.red, fontSize: 12.5, lineHeight: 1.45, wordBreak: "break-word" }}>
-                  <CircleAlert size={16} strokeWidth={2} style={{ flex: "none" }} /><span>{d.lastError}</span>
+              {note ? (
+                <div role={note.open ? "alert" : undefined} style={{ display: "flex", gap: 8, padding: "10px 12px", borderRadius: 12, background: note.open ? C.redBg : C.track, color: note.open ? C.red : C.muted, fontSize: 12.5, lineHeight: 1.45, wordBreak: "break-word" }}>
+                  <CircleAlert size={16} strokeWidth={2} style={{ flex: "none" }} /><span>{note.text}</span>
                 </div>
               ) : null}
-              {d.open ? <MarkHandled id={id} onDone={() => q.refresh()} /> : null}
+              {d.open ? <MarkHandled id={id} onDone={() => { invalidateCachePrefix("/api/mail-center/outbox"); q.refresh(); }} /> : null}
               <section style={{ borderRadius: 18, background: C.card, boxShadow: "var(--mc-msg-sh)", padding: "13px 14px" }}>
                 <div style={{ fontSize: 14.5, fontWeight: 700, wordBreak: "break-word" }}>{d.subject || "(no subject)"}</div>
                 {html ? <Frame html={html} /> : <div style={{ marginTop: 8, fontSize: 13.5, lineHeight: 1.55, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{d.bodyText?.trim() || "(empty)"}</div>}
                 {d.attachmentNames?.length ? (
-                  <div style={{ display: "grid", gap: 6, marginTop: 10 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6, marginTop: 10 }}>
                     {d.attachmentNames.map((n, i) => (
                       <a key={`${n}-${i}`} href={`/api/mail-center/outbox/${encodeURIComponent(id)}/attachments/${i}/download`} download={n}
                         style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 46, padding: "6px 10px", borderRadius: 12, background: "var(--mc-file-bg)", boxShadow: "var(--mc-file-ring)", textDecoration: "none", color: C.ink }}>

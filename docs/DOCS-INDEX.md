@@ -20,6 +20,7 @@ This file organizes key documentation so implementation and operations are easy 
 - `docs/ARCHITECTURE.md` — current system architecture and extension points.
 - `docs/runbooks/GOING-BACK.md` — **a release is bad**: which version is live, how to put the previous one back, what that does not undo.
 - `docs/STORE-REVIEW-COPY.md` — the invented-data copy Apple and Google reviewers sign in to: routing, switching on, keeping it in step.
+- `docs/MAINTENANCE-SWITCH.md` — the maintenance switch of the IT Hub in this system: what is refused, what is kept, what each timed job does, the settings.
 - `docs/archive/` — retired one-off docs (audits, handoffs, dated readouts); kept for history, out of the hot path.
 
 

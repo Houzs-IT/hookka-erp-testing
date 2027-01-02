@@ -7,4 +7,4 @@
 - [x] Changing, adding or removing a company-wide sofa combo price moves no existing customer's set price; it is changed on the customer side.
 - [x] Owner is told what an order does with a product not assigned to the customer (it uses the product price).
 - [x] Owner decided: a product not assigned to the customer stays orderable at the product price.
-- [ ] Changing or removing a company-wide option price (heights, specials) moves no existing customer's surcharge; it is changed on the customer side.
+- [x] Changing or removing a company-wide option price (heights, specials) moves no existing customer's surcharge; it is changed on the customer side.

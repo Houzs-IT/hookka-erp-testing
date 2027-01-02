@@ -419,7 +419,7 @@ export function formatHours(minutes: number): string {
  * Parse a timestamp the way THIS database writes them, not the way
  * `new Date()` guesses.
  *
- * BUG-2026-09-24-190: every timestamp on /admin/health was rendered by
+ * BUG-2026-09-24-190: every timestamp on the old System Health page was rendered by
  * slicing the stored string (`r.ts.slice(5, 16)`), which shows the UTC
  * clock — so a 10:40 MYT login displayed as 02:40, eight hours early, on the
  * one screen whose whole job is "when did this happen".

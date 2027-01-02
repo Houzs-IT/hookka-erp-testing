@@ -33,7 +33,7 @@ export type DayWaits = { day: string; waits: number; opens: number };
 export const SLOW_WAITS_SHARE = 0.05;
 export const SLOW_WAITS_MIN = 20;
 
-/** The one test for the System Health banner and the IT Hub check "When is it slow". */
+/** The one test for the health verdict and the IT Hub check "When is it slow". */
 export const tooManyWaits = (w: { waits: number; opens: number }): boolean => w.waits >= SLOW_WAITS_MIN && w.waits > w.opens * SLOW_WAITS_SHARE;
 
 export function dayWaits(t: SlowTimes | null): DayWaits | null {

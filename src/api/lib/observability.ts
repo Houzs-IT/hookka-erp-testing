@@ -335,7 +335,7 @@ export async function timingMiddleware(c: Context, next: Next): Promise<void> {
 // took >500ms" with route + sql snippet (no parameter values — those
 // can carry PII or huge JSON blobs and we don't have a budget for them).
 //
-// 2026-05-27 — added so the /admin/health Slow SQL panel has data.
+// 2026-05-27 — added so the Slow SQL list (IT Support) has data.
 // Previously slow queries only hit `wrangler tail` via console.warn,
 // which only helped if the operator was actively watching logs.
 function emitSlowSql(

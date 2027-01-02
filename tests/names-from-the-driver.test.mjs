@@ -17,6 +17,9 @@ const NOT_A_ROW = new Set(["body", "args", "f", "b", "input", "payload", "claims
 // "file property": looked at one by one.
 const LOOKED_AT = new Map(Object.entries({
   "lib/error-places.ts last_at": "Analytics Engine answers over HTTP, no database row",
+  "lib/health-details.ts last_at": "Analytics Engine, and the rows this file builds for the IT Hub",
+  "lib/health-details.ts not_measured": "a status word of the IT Hub, no column",
+  "lib/health-details.ts oldest_waiting_min": "a figure this file builds under the IT Hub's column name",
   "routes/admin-health.ts last_at": "Analytics Engine",
   "routes/admin-health.ts created_at": "GitHub's answer",
   "routes/admin-health.ts updated_at": "GitHub's answer",

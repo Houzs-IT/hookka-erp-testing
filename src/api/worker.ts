@@ -30,6 +30,7 @@ import { customerScopeMiddleware, customerScopeWriteGuard } from "./lib/customer
 import { currentTrial } from "./lib/mcp-trial";
 import { isTransientDbError } from "./lib/supabase-compat";
 import { refusedReads } from "./lib/refused-reads";
+import { CAME_AT_HEADER } from "./lib/system-upgrade";
 import { runNightlyGlPostings } from "./lib/nightly-gl-post";
 import { noteJob, noteMailIn } from "./lib/job-notes";
 import { cors } from "hono/cors";
@@ -114,7 +115,7 @@ export type Env = {
     // resolveRecipients in src/api/routes/reports.ts.
     DAILY_REPORT_RECIPIENTS?: string;
     // GitHub Actions health — surfaces CI / automation failures on
-    // /admin/health instead of emailing the owner on every failure.
+    // IT Support instead of emailing the owner on every failure.
     // GITHUB_TOKEN: a fine-grained, READ-ONLY PAT (Actions: read-only on this
     // repo) set via `wrangler secret put GITHUB_TOKEN`. When unset, the
     // dashboard panel shows a "not connected" note and nothing is fetched.
@@ -168,6 +169,12 @@ export type Env = {
     // overrides the built-in address.
     HRMS_ATTENDANCE_KEY?: string;
     HRMS_ATTENDANCE_URL?: string;
+    // The maintenance switch (docs/MAINTENANCE-SWITCH.md). CODE is a [vars] entry;
+    // HOLD_KEYS is a secret, "1:<32 random bytes, base64>"; FORCE_OPEN_UNTIL is set
+    // by hand in an emergency only, a time at most 24 hours ahead.
+    SYSTEM_UPGRADE_CODE?: string;
+    SYSTEM_UPGRADE_HOLD_KEYS?: string;
+    SYSTEM_UPGRADE_FORCE_OPEN_UNTIL?: string;
   };
   // Per-request variables.  DB is the Supabase-backed D1-compat adapter
   // installed by the middleware below; typed as D1Database so existing route
@@ -487,9 +494,11 @@ app.get("/api/pg-ping", async (c) => {
 // Same CRON_SECRET pattern as /api/internal/refresh-mvs.
 // Floor Live daily snapshot (owner 2026-11-10: "每天存一份"). Saves each
 // closed day once into floor_live_snapshots; an existing day is never
-// overwritten. Body: {} = yesterday (Malaysia); {"date":"Y-M-D"}; or
+// overwritten. Body: {} = yesterday (Malaysia) and any of the 6 days before it
+// that was missed; {"date":"Y-M-D"}; or
 // {"from":"Y-M-D","to":"Y-M-D"} to back-fill (max 120 days, never today).
-// Nightly at 00:05 MYT via .github/workflows/floor-live-snapshot.yml.
+// Nightly at 02:15 MYT by agent-heartbeat-worker, after the automatic clock-outs;
+// .github/workflows/floor-live-snapshot.yml is the second chance.
 app.post("/api/internal/floor-live-snapshot", async (c) => {
   const expected = c.env.CRON_SECRET;
   if (!expected || expected.length < 16) {
@@ -503,8 +512,8 @@ app.post("/api/internal/floor-live-snapshot", async (c) => {
   const t0 = Date.now();
   const body = (await c.req.json().catch(() => ({}))) as { date?: string; from?: string; to?: string };
   const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-  const yesterday = new Date(Date.parse(today + "T00:00:00Z") - 86400_000).toISOString().slice(0, 10);
   const YMD = /^\d{4}-\d{2}-\d{2}$/;
+  const { floorLiveDaysToSave, saveFloorLiveSnapshots } = await import("./lib/floor-live-data");
   let dates: string[] = [];
   if (body.from || body.to) {
     if (!YMD.test(body.from ?? "") || !YMD.test(body.to ?? "") || body.from! > body.to!) {
@@ -514,13 +523,13 @@ app.post("/api/internal/floor-live-snapshot", async (c) => {
       dates.push(d);
       d = new Date(Date.parse(d + "T00:00:00Z") + 86400_000).toISOString().slice(0, 10);
     }
+  } else if (body.date) {
+    if (!YMD.test(body.date) || body.date >= today) return c.json({ ok: false, error: "date must be a past day" }, 400);
+    dates = [body.date];
   } else {
-    const d = body.date || yesterday;
-    if (!YMD.test(d) || d >= today) return c.json({ ok: false, error: "date must be a past day" }, 400);
-    dates = [d];
+    dates = floorLiveDaysToSave(today);
   }
   try {
-    const { saveFloorLiveSnapshots } = await import("./lib/floor-live-data");
     const r = await saveFloorLiveSnapshots(c.var.DB, dates);
     return c.json({ ok: true, days: dates.length, written: r.written, existing: r.existing, orgs: r.orgs, elapsedMs: Date.now() - t0 });
   } catch (e) {
@@ -972,16 +981,21 @@ app.post("/api/internal/process-email-outbox", async (c) => {
   // fails the drain. Rules + recipients: lib/health-alert.ts.
   let healthAlert: unknown = null;
   try {
-    const { runHealthAlertCheck } = await import("./lib/health-alert");
-    const { measureHealthBanner } = await import("./routes/admin-health");
+    const { alertPlaces, runHealthAlertCheck } = await import("./lib/health-alert");
+    const { measureEndpoints, measureErrorPlaces, measureHealthBanner } = await import("./routes/admin-health");
     const { enqueueEmail } = await import("./lib/email-outbox");
+    const { SYSTEM_HEALTH_URL } = await import("../lib/it-support-link");
     healthAlert = await runHealthAlertCheck({
       db: c.var.DB as unknown as Parameters<typeof runHealthAlertCheck>[0]["db"],
       measure: () => measureHealthBanner(c.env, c.var.DB),
       send: async (to, mail) => {
         await enqueueEmail(c, { to, subject: mail.subject, html: mail.html, text: mail.text });
       },
-      pageUrl: `${new URL(c.req.url).origin}/admin/health`,
+      pageUrl: SYSTEM_HEALTH_URL,
+      readPlaces: async () => alertPlaces(...await Promise.all([
+        measureErrorPlaces(c.env).catch(() => null),
+        measureEndpoints(c.env).catch(() => null),
+      ])),
     });
   } catch (e) {
     console.warn("[process-email-outbox] health alert check failed:", e);
@@ -1052,7 +1066,7 @@ app.post("/api/internal/health-hub-report", async (c) => {
   if (isPreviewHostname(c.req.url)) return c.json({ ok: true, sent: false, reason: "test site" });
   try {
     const { sendHealthToHub } = await import("./lib/health-hub");
-    const { measureHealthBanner, measureEndpoints, measureErrorPlaces, measureScanTimes, measureSlowTimes } = await import("./routes/admin-health");
+    const { measureDetails, measureHealthBanner, measureEndpoints, measureErrorPlaces, measureScanTimes, measureSlowTimes, readGithubRuns } = await import("./routes/admin-health");
     // Read once: the banner and "When is it slow" must say the same about one day.
     let slow: ReturnType<typeof measureSlowTimes> | undefined;
     const slowOnce = () => (slow ??= measureSlowTimes(c.env, c.var.DB));
@@ -1065,6 +1079,13 @@ app.post("/api/internal/health-hub-report", async (c) => {
       measureScanTimes: () => measureScanTimes(c.env),
       readBackground: async () => (await import("./lib/background-run")).readRun(c.env.SESSION_CACHE),
       readJobs: async () => (await import("./lib/health-jobs")).readJobSignals(c.var.DB, c.env, new Date()),
+      sendDetails: async (target, signals, report) => (await import("./lib/health-details")).sendHealthDetails(target, {
+        db: c.var.DB,
+        kv: c.env.SESSION_CACHE,
+        readKeys: async () => (await import("./lib/key-probes")).runKeyProbes(c.env),
+        readGithub: () => readGithubRuns(c.env),
+        measure: (slow) => measureDetails(c.env, slow),
+      }, signals, report),
     });
     return c.json({ ok: true, ...result });
   } catch (e) {
@@ -1381,7 +1402,8 @@ app.post("/api/internal/auto-clockout", async (c) => {
 // authMiddleware like the triggers above. Recomputes the open months' DRAFT
 // payslips (current + previous Malaysia month, skipped once approved) so the
 // admin Payroll screen and the worker's My Pay read the same stored numbers.
-// Workflow: .github/workflows/payroll-draft-refresh.yml
+// Started by agent-heartbeat-worker at 03:00 and 05:00 MYT;
+// .github/workflows/payroll-draft-refresh.yml is the second chance.
 app.post("/api/internal/payroll-draft-refresh", async (c) => {
   const expected = c.env.CRON_SECRET;
   if (!expected || expected.length < 16) {
@@ -1429,6 +1451,9 @@ app.post("/api/mail-center/inbound", async (c) => {
     if (!payload || typeof payload !== "object") {
       return c.json({ ok: false, error: "invalid payload" }, 400);
     }
+    // Kept during maintenance and put back: a mail without a date of its own gets the time it came.
+    const cameAt = c.req.header(CAME_AT_HEADER);
+    if (cameAt) (payload as { date?: string }).date ??= cameAt;
     const result = await ingestInboundEmail(
       c.var.DB,
       payload as Parameters<typeof ingestInboundEmail>[1],
@@ -1676,7 +1701,7 @@ import kvConfig from "./routes/kv-config";
 import maintenanceConfig from "./routes/maintenance-config";
 // Phase 5 — admin maintenance endpoints (archive/run, etc.)
 import admin from "./routes/admin";
-// Phase 6 / P6.4 — health KPI endpoint feeding /admin/health.
+// Phase 6 / P6.4 — health figures, read by the report to the IT Hub, the daily check and Change History.
 import adminHealth from "./routes/admin-health";
 // Phase 6 Phase-4 — Front-End RUM event sink. Logged-in users POST
 // batched JS errors + Core Web Vitals here; worker forwards to AE.
@@ -1794,6 +1819,7 @@ import departmentPerformance from "./routes/department-performance";
 // see how long each WIP typically takes.
 import wipTimes from "./routes/wip-times";
 import mailCenter from "./routes/mail-center";
+import keptItems from "./routes/kept-items";
 // Org-wide DataGrid column presets (Save as Org Default / print preset). Shared
 // across browsers/users via the backend; personal layout stays in localStorage.
 import datagridLayouts from "./routes/datagrid-layouts";
@@ -1821,6 +1847,7 @@ app.on("POST", ["/api/worker/packing-rack", "/api/worker/rack-bulk-stock-in"], s
 
 app.route("/api/customers", customers);
 app.route("/api/mail-center", mailCenter);
+app.route("/api/kept-items", keptItems);
 app.route("/api/datagrid-layouts", datagridLayouts);
 app.route("/api/bom", bom);
 app.route("/api/product-costing", productCosting);
@@ -1961,7 +1988,7 @@ app.route("/api/maintenance-config", maintenanceConfig);
 app.route("/api/admin/health", adminHealth);
 app.route("/api/admin", admin);
 // Phase-4 FE RUM. Logged-in users POST batched events; data flows to AE
-// and surfaces on /admin/health via the fe-* endpoints in admin-health.ts.
+// and is read via the fe-* endpoints in admin-health.ts.
 app.route("/api/fe-rum", feRum);
 // Phase 6 — job_card_events read surface. Only /:id/events for now;
 // future PATCH/DELETE audit screens can mount here.

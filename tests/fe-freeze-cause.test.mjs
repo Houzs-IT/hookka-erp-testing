@@ -105,8 +105,8 @@ test("the open endpoint keeps only the known shapes, and no user", async () => {
   assert.deepEqual(points[0].doubles, [4600, 4200, 300]);
 });
 
-test("System Health reads the causes with the speed figures and shows them", () => {
+test("System Health reads the causes with the speed figures, and IT Support gets them", () => {
   const read = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
   assert.match(read("api/routes/admin-health.ts"), /blob1 = 'fe_freeze'[\s\S]*freezes: freezes \?\? \[\]/);
-  assert.match(read("pages/admin/health.tsx"), /<FreezeCauses rows=\{fePerfResp\?\.freezes \?\? \[\]\} \/>/);
+  assert.match(read("api/lib/health-details.ts"), /blob1 = 'fe_freeze'[\s\S]*kind: "Page froze"/);
 });

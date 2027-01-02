@@ -82,12 +82,6 @@ test("the daily trend: latency without the jobs, server errors with them", async
   assert.equal(refused.data.p95.at(-1), 4000);
 });
 
-test("the page says what the figures cover", () => {
-  const page = readFileSync("src/pages/admin/health.tsx", "utf8");
-  assert.match(page, /leave out the system's own timer jobs/);
-  assert.match(page, /Timer jobs could not be left out this time/);
-});
-
 test("the warm job times each step, in its log line and its reply", () => {
   const worker = readFileSync("src/api/worker.ts", "utf8");
   const job = worker.slice(worker.indexOf('app.post("/api/internal/warm-lists"'), worker.indexOf('"/api/internal/process-email-outbox"'));

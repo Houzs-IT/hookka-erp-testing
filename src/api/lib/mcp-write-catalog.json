@@ -3307,6 +3307,36 @@
   },
   {
    "method": "POST",
+   "path": "/api/attendance/refused-clock-ins/clear",
+   "module": "attendance",
+   "file": "src/api/routes/attendance.ts",
+   "permissions": [
+    "attendance:update"
+   ],
+   "bodyKeys": [
+    "ids"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "payroll_hour_deductions",
+     "working_hour_entries"
+    ],
+    "soft": false,
+    "inserts": [
+     "payroll_hour_deductions",
+     "working_hour_entries"
+    ]
+   },
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)",
+   "reviewed": true
+  },
+  {
+   "method": "POST",
    "path": "/api/auth/accept-invite",
    "module": "auth",
    "file": "src/api/routes/auth.ts",
@@ -8094,6 +8124,35 @@
   },
   {
    "method": "POST",
+   "path": "/api/import/orders-to-latest-prices",
+   "module": "import",
+   "file": "src/api/routes/import-completion/latest-prices.ts",
+   "permissions": [
+    "sales-orders:update",
+    "invoices:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "(dynamic)"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
+  },
+  {
+   "method": "POST",
    "path": "/api/import/queen-price-correction-rm5",
    "module": "import",
    "file": "src/api/routes/import-completion/sofa-pricing.ts",
@@ -9250,6 +9309,40 @@
    "bodyTypes": {
     "body": "string"
    },
+   "reviewed": true
+  },
+  {
+   "method": "POST",
+   "path": "/api/kept-items/:id/again",
+   "module": "kept-items",
+   "file": "src/api/routes/kept-items.ts",
+   "permissions": [
+    "gate:requireSuperAdmin"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "data import / repair script (IT runs it once to fix stored data), not an employee action",
+   "reviewed": true
+  },
+  {
+   "method": "POST",
+   "path": "/api/kept-items/:id/settled",
+   "module": "kept-items",
+   "file": "src/api/routes/kept-items.ts",
+   "permissions": [
+    "gate:requireSuperAdmin"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)",
    "reviewed": true
   },
   {

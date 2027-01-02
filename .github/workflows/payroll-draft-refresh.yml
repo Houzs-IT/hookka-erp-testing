@@ -6,6 +6,9 @@ name: Payroll Draft Refresh (Nightly)
 # payslips of the current and previous Malaysia month. A month that has any
 # approved payslip is left alone (locked), so approving payroll freezes it.
 #
+# The timer worker (agent-heartbeat-worker) starts it on time. This schedule is
+# the second chance: GitHub starts it hours late.
+#
 # 03:00 MYT (19:00 UTC) — after the auto clock-out runs (00:30 / 02:00 MYT) so
 # forgotten punches are closed first. 05:00 MYT is a safety net for GitHub's
 # occasionally skipped schedules; a second regenerate is harmless (it only

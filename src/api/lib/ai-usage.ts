@@ -4,7 +4,7 @@
 //
 // The hub reads Anthropic's real cost for Hookka's workspace; it cannot see
 // which feature spent it. claudeFetch() records every call here with the
-// feature its caller names, and the agent heartbeat sends the last 7 UTC days,
+// feature its caller names, and the agent heartbeat sends the last 40 UTC days,
 // priced per feature, once a day. The hub uses the amounts only as SHARES of
 // the real cost, so prices that drift from Anthropic's change no total there.
 //
@@ -31,13 +31,14 @@ export interface TokenCounts {
   cacheWriteTokens: number;
 }
 
-// USD per million tokens (claude.com/pricing, 2026-10). A model missing here is
-// priced as Sonnet. cacheWrite is the 5-minute price; only shares matter.
-const PRICES: Record<string, { input: number; output: number }> = {
-  "claude-sonnet-4-6": { input: 3, output: 15 },
-  "claude-sonnet-4-5": { input: 3, output: 15 },
-  "claude-haiku-4-5": { input: 1, output: 5 },
-  "claude-sonnet-5-5": { input: 2, output: 10 },
+// USD per million tokens (Anthropic's price page, 2027-01-01). A model missing
+// here is priced as Sonnet 4.6. cacheWrite is the 5-minute price: no call here
+// asks for the 1-hour cache (billed at 2x input), and the test keeps it so.
+const PRICES: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
+  "claude-sonnet-4-6": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+  "claude-sonnet-4-5": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+  "claude-haiku-4-5": { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
+  "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 };
 
 /** Anthropic's input, cache-read and cache-write counts are disjoint. */
@@ -47,8 +48,8 @@ export function costUsd(model: string, t: TokenCounts): number {
   return (
     (t.inputTokens * p.input +
       t.outputTokens * p.output +
-      t.cacheReadTokens * p.input * 0.1 +
-      t.cacheWriteTokens * p.input * 1.25) /
+      t.cacheReadTokens * p.cacheRead +
+      t.cacheWriteTokens * p.cacheWrite) /
     1_000_000
   );
 }
@@ -183,7 +184,7 @@ export function recordAiCall(feature: string, init: RequestInit, res: Response):
 
 // ── Daily summary to the IT Hub ──────────────────────────────────────────────
 
-const DAYS = 7;
+const DAYS = 40; // the most the hub accepts; a corrected price reaches the whole last month
 const SEND_AFTER_UTC_HOUR = 2; // after Anthropic's day closes, like the hub's own read
 const SENT_KEY = "ai_usage_hub_sent";
 const HUB_TIMEOUT_MS = 20_000;

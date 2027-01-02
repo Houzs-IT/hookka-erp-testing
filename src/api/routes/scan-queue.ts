@@ -1597,7 +1597,7 @@ export async function sweepStuckScans(
                WHERE b.batch_id = scan_queue.batch_id
                  AND (b.created_at >= ? OR b.started_at >= ? OR b.completed_at >= ?))`,
       )
-      .bind(nowIso, `${NOT_FINISHED}the upload window was closed before this file was read. Press Retry to read it.`, quiet, quiet, quiet, quiet)
+      .bind(nowIso, `${NOT_FINISHED}the upload window was closed before this file was read.`, quiet, quiet, quiet, quiet)
       .run();
   } catch (e) {
     console.error("[scan-queue sweep] left-behind failed:", (e as Error).message);

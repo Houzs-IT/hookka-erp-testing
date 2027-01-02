@@ -7,7 +7,8 @@ import { statusOfAnswers, useKeptMany } from "@/lib/use-kept-many";
 import type { RevenueSplitResp } from "../../../dashboard-b/revenue-split";
 import { hourEntriesUrl, salaryRatesUrl, useLabourCost } from "../../../dashboards/use-labour-cost";
 import { productionRevenueOf, revenueSplitUrl } from "../../../dashboards/use-production-revenue";
-import { shiftMonth, ymd } from "../../../dashboards/dashboard-shared-lib";
+import { monthsForPicker, shiftMonth, ymd } from "../../../dashboards/dashboard-shared-lib";
+import { todayYmdMY } from "@/lib/utils";
 import { slotStatus, sectionStatus, type Avail, type Status } from "./ops-lib";
 import { labourStateOf, type EmpSlice, type LabourState } from "./emp-lib";
 import { PEOPLE_FEED_URL } from "@/lib/dashboard-feed-urls";
@@ -50,7 +51,7 @@ export function useEmpFeed(access: EmpAccess) {
   return {
     status: section.status, reason: section.reason, employee: feed.data?.employee ?? null,
     target: feed.data?.meta?.config?.efficiencyTargetPct ?? 100,
-    months: feed.data?.meta?.monthsWithSales ?? feed.data?.meta?.months ?? [],
+    months: monthsForPicker(feed.data?.meta?.monthsWithSales ?? feed.data?.meta?.months ?? [], todayYmdMY()),
     refresh: feed.refresh,
   };
 }

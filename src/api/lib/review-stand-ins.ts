@@ -60,7 +60,7 @@ function healthAnswer(name: string): unknown {
   }
 }
 
-/** The System Health reads answered here: exact GETs, nothing else under that path. */
+/** The reads under /api/admin/health answered here (Change History opens two of them): exact GETs, nothing else under that path. */
 export const isStandInRead = (method: string, path: string): boolean =>
   method === "GET" && path.startsWith(HEALTH) && healthAnswer(path.slice(HEALTH.length)) !== undefined;
 

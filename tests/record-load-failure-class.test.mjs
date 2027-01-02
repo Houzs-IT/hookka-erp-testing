@@ -229,7 +229,6 @@ const NOT_IN_CLASS = new Map([
   ["src/lib/cached-fetch.ts", "the primitive itself"],
   ["src/components/ui/record-load-error.tsx", "the fix"],
   ["src/pages/employees.tsx", "prose in a help string, not a load state"],
-  ["src/pages/admin/health.tsx", "an HTTP-status legend table"],
   ["src/pages/procurement/index.tsx", "a toast for a deep-link param, not a page gate"],
   ["src/pages/m/config/modules.ts", "a comment explaining a dead-end that was removed"],
 ]);

@@ -187,7 +187,7 @@ export async function reloadByHand(err: unknown, wanted: () => boolean, fresh = 
 // ── Reporting ────────────────────────────────────────────────────────────
 
 const reported = new Set<string>();
-/** For System Health: which file, and why as far as the browser knows. Once for each file. */
+/** For IT Support: which file, and why as far as the browser knows. Once for each file. */
 export function reportMissingFile(err: unknown): void {
   let file = fileIn(err);
   // The browser names the file it was asked for, not the one that file needs.
@@ -207,7 +207,7 @@ export function reportMissingFile(err: unknown): void {
     : code === 0 ? "connection dropped"
     : code >= 400 ? `answer ${code}`
     : "broke off, or a file it needs did";
-  // Without the fingerprint, so that one file is one line in System Health.
+  // Without the fingerprint, so that one file is one line in IT Support.
   const name = file ? file.split("/").pop()!.replace(/-[\w-]{8}(?=\.\w+$)/, "") : "name not known";
   reportPageBroken(`A page file is missing: ${name} (${why})`, undefined, `${file || "no address"} build ${runningStartFile()}`);
 }

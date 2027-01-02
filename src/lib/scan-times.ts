@@ -1,4 +1,4 @@
-// How long one scan takes, step by step, for System Health. Phones report the steps
+// How long one scan takes, step by step, for IT Support. Phones report the steps
 // (lib/scan/use-scan-camera.ts, pages/worker/scan-clock.ts); this sorts one day's
 // reports into iPhone and Android with a usual and a slow value for each step.
 

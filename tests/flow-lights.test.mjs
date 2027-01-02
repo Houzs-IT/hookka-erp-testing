@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { mapKv } from "./_map-kv.mjs";
 import { buildHealthReport } from "../src/api/lib/health-hub.ts";
-import { jobChecks, readJobSignals } from "../src/api/lib/health-jobs.ts";
+import { jobChecks, officeHours, readJobSignals } from "../src/api/lib/health-jobs.ts";
 import { noteJob, notePush, readJob } from "../src/api/lib/job-notes.ts";
 import { resendNotices, tellConnectPasswordChanged, waitingNotices } from "../src/api/lib/connect-notify.ts";
 import { sendMail } from "../src/api/lib/email.ts";
@@ -14,6 +14,8 @@ import { enqueueEmail, processOutbox } from "../src/api/lib/email-outbox.ts";
 import { sweepStuckScans } from "../src/api/routes/scan-queue.ts";
 import { mirrorNotMade } from "../src/api/lib/intercompany-mirror-create.ts";
 import { computeHealthStatus } from "../src/lib/health-status.ts";
+import { autoSentNote } from "../src/lib/mail-words.ts";
+import { unreadScanWords } from "../src/api/lib/scan-reuse.ts";
 import { recentTrouble } from "../src/lib/recent-trouble.ts";
 
 const NOW = Date.parse("2026-12-26T04:00:00.000Z");
@@ -47,7 +49,6 @@ test("what was not measured is never green, and a job that never reports turns y
 });
 
 test("each light turns yellow for its own trouble", () => {
-  assert.equal(light({ mailIn: { note: ran(9), filesNotSaved: 0 } }, "mail_in").status, "warning");
   assert.match(light({ mailIn: { note: ran(0), filesNotSaved: 2 } }, "mail_in").value, /2 files not saved/);
   assert.equal(light({ chatNotices: { waiting: 1, oldestMinutes: 20 } }, "chat_sign_out").status, "warning");
   assert.equal(light({ chatNotices: { waiting: 1, oldestMinutes: 3 } }, "chat_sign_out").status, "ok");
@@ -59,6 +60,44 @@ test("each light turns yellow for its own trouble", () => {
   assert.equal(light({ push: "off" }, "phone_notices").status, "off");
   assert.equal(light({ sister: { missing: 1 } }, "sister_orders").status, "warning");
   assert.equal(light({ sister: "off" }, "sister_orders").status, "off");
+});
+
+test("a feature nobody ever switched on is no problem, whatever its age", () => {
+  assert.deepEqual([light({ sister: "unused" }, "sister_orders")].map((c) => [c.status, c.value]), [["off", "Not in use"]]);
+  assert.equal(light({ mailIn: "off" }, "mail_in").status, "off");
+  const noReminder = light({ push: { reminder: null, today: { sent: 3, failed: 0 } } }, "phone_notices");
+  assert.equal(noReminder.status, "ok");
+  assert.match(noReminder.summary, /reminder is not set up/);
+});
+
+test("no email at night, over a weekend or on one holiday is normal; two office days without any is not", () => {
+  const at = (last, now) => jobChecks({ ...good(), mailIn: { note: { at: last, since: last }, filesNotSaved: 0 } }, Date.parse(now)).find((c) => c.key === "mail_in");
+  const thursday = "2026-12-31T09:28:00.000Z";
+  assert.equal(at(thursday, "2027-01-01T01:00:00.000Z").status, "ok", "the next morning");
+  const sunday = at(thursday, "2027-01-03T12:00:00.000Z");
+  assert.deepEqual([sunday.status, sunday.value], ["ok", "Last email 3 days ago"], "a holiday and a weekend");
+  assert.equal(at(thursday, "2027-01-04T09:00:00.000Z").status, "ok", "Monday 5 pm");
+  assert.equal(at(thursday, "2027-01-05T02:00:00.000Z").status, "warning", "Tuesday 10 am");
+  const never = (now) => jobChecks({ ...good(), mailIn: { note: { at: null, since: thursday }, filesNotSaved: 0 } }, Date.parse(now)).find((c) => c.key === "mail_in");
+  assert.deepEqual([never("2027-01-02T00:00:00.000Z").status, never("2027-01-02T00:00:00.000Z").value], ["off", "Not measured"]);
+  assert.equal(never("2027-01-05T02:00:00.000Z").status, "warning");
+});
+
+test("office hours are Monday to Friday, 9 am to 6 pm in Malaysia", () => {
+  const hours = (a, b) => officeHours(Date.parse(a), Date.parse(b));
+  assert.equal(hours("2027-01-04T00:00:00.000Z", "2027-01-04T12:00:00.000Z"), 9);
+  assert.equal(hours("2027-01-04T02:00:00.000Z", "2027-01-04T03:30:00.000Z"), 1.5);
+  assert.equal(hours("2027-01-01T16:00:00.000Z", "2027-01-03T16:00:00.000Z"), 0);
+  assert.equal(hours("2027-01-04T03:00:00.000Z", "2027-01-04T02:00:00.000Z"), 0);
+});
+
+test("a mail somebody dealt with is no longer shown as a problem, and a closed upload not as a bad picture", () => {
+  assert.deepEqual(autoSentNote({ status: "FAILED", lastError: "refused", open: true }), { text: "refused", open: true });
+  assert.equal(autoSentNote({ status: "FAILED", lastError: "Dealt with by A. refused", open: false }).open, false);
+  assert.equal(autoSentNote({ status: "SENT", lastError: "Sent without its file: a.pdf", open: true }).open, true);
+  assert.equal(autoSentNote({ status: "RETRYING", lastError: "no answer", open: false }), null);
+  assert.equal(unreadScanWords("Not finished: closed"), "Not read yet: the upload was closed too early.");
+  assert.equal(unreadScanWords("too dark"), "Could not be read (too dark).");
 });
 
 test("the figures come from the notes and the tables", async () => {
@@ -78,7 +117,7 @@ test("the figures come from the notes and the tables", async () => {
   const kv = kvStore();
   await noteJob(kv, "backup", { parts: 3, bytes: 9 }, ago(2));
   await notePush(kv, 4, 1, ago(0));
-  const s = await readJobSignals({ prepare: (q) => stmt(q) }, { SESSION_CACHE: kv, CONNECT_LOGIN_KEY: "k", VAPID_PUBLIC_KEY: "a", VAPID_PRIVATE_KEY: "b" }, new Date(NOW));
+  const s = await readJobSignals({ prepare: (q) => stmt(q) }, { SESSION_CACHE: kv, CONNECT_LOGIN_KEY: "k", VAPID_PUBLIC_KEY: "a", VAPID_PRIVATE_KEY: "b", MAIL_INBOUND_SECRET: "m", PUSH_CRON_SECRET: "p" }, new Date(NOW));
   assert.equal(s.mailIn.filesNotSaved, 1);
   assert.equal(s.ledger.missing, 1);
   assert.deepEqual(s.backup.facts, { parts: 3, bytes: 9 });
@@ -196,7 +235,7 @@ test("a scan left behind in a closed window is closed; one in a batch that still
   await sweepStuckScans({ prepare: (q) => stmt(q), batch: async () => [] });
   const row = (id) => sql.prepare("SELECT status, error FROM scan_queue WHERE id = ?").get(id);
   assert.equal(row("left").status, "failed");
-  assert.match(row("left").error, /^Not finished: .*Press Retry/);
+  assert.match(row("left").error, /^Not finished: /);
   assert.equal(row("slow").status, "queued");
   assert.equal(row("new").status, "queued");
 });

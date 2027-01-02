@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// admin-health.ts — Phase 6 / P6.4 KPI endpoint for /admin/health.
+// admin-health.ts — Phase 6 / P6.4 figures of the system's health.
 //
 // Surface:
 //   GET /api/admin/health/kpis  →  {
@@ -46,6 +46,7 @@ import { keyProblems } from "../../lib/key-probe";
 import { runKeyProbes } from "../lib/key-probes";
 import { todayInMalaysia } from "../lib/customer-overdue-sets";
 import { readErrorPlaces } from "../lib/error-places";
+import { readMeasured, type Measured } from "../lib/health-details";
 import { OVER_AFTER_HOURS, TIMER_JOBS, errorFigures, type HubProblem, type RecentFigures } from "../lib/health-hub";
 import { readSlowTimes } from "../lib/slow-times-read";
 import type { ScanTimes } from "../../lib/scan-times";
@@ -136,10 +137,10 @@ type AeResp = {
 // Posts one SQL statement to the Cloudflare AE SQL endpoint and returns
 // the parsed body. Throws on non-2xx / network errors so the caller can
 // fall through to the mock cleanly.
-// 60-second edge cache for Analytics Engine queries. The System Health page
-// fires ~14 of these per open, each scanning millions of metric rows (~1–2s).
+// 60-second edge cache for Analytics Engine queries. The daily check
+// fires ~14 of these, each scanning millions of metric rows (~1–2s).
 // AE aggregate stats don't need to be real-time, so caching the result for a
-// minute turns every repeat open (any admin, same colo, within 60s) from
+// minute turns every repeat (same colo, within 60s) from
 // seconds into instant. Keyed by a hash of the exact SQL so different queries /
 // ranges never collide. The cold (first) load still runs live.
 const AE_CACHE_TTL_SECONDS = 60;
@@ -1048,14 +1049,65 @@ type GithubRunOut = {
   url: string;
   at: string;
 };
-app.get("/github-runs", async (c) => {
-  const env = c.env as { GITHUB_TOKEN?: string; GITHUB_REPO?: string };
-  const repo = (env.GITHUB_REPO || "weisiang329-eng/hookka-erp-testing").trim();
-  if (!env.GITHUB_TOKEN) {
-    return c.json({
-      success: true,
-      data: { configured: false, repo, runs: [] as GithubRunOut[] },
+type GithubData = { configured: boolean; repo: string; error?: string; runs: GithubRunOut[]; failing?: FailingWorkflow[]; /** Failed before, and its last result could not be read. */ unread?: string[] };
+// The repository is public, so a key GitHub refuses (expired, or made for another owner) does not have to blind the page.
+async function askGithub(url: string, token: string): Promise<Response> {
+  const ask = (key: Record<string, string>) =>
+    fetch(url, {
+      headers: { ...key, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "hookka-erp-health" },
+      signal: AbortSignal.timeout(2500),
     });
+  const res = await ask({ Authorization: `Bearer ${token}` });
+  return [401, 403, 404].includes(res.status) ? ask({}) : res;
+}
+
+type WorkflowRun = { name?: string; conclusion?: string | null; html_url?: string; created_at?: string; run_started_at?: string; workflow_id?: number };
+
+/**
+ * Of the workflows that failed at some time, those whose LAST result is a failure. Each one's own runs are asked: a job
+ * that runs once a day is never among the newest runs of the whole repository, so "not seen there" says nothing.
+ * "It works again" is kept for an hour, until a newer failure appears. "Still failing" is never kept: it ends at the next good run.
+ */
+export async function stillFailing(failures: WorkflowRun[], repo: string, token: string, cache?: Cache): Promise<{ failing: FailingWorkflow[]; unread: string[] }> {
+  const newest = new Map<number, WorkflowRun>();
+  for (const r of failures) if (r.workflow_id && !newest.has(r.workflow_id)) newest.set(r.workflow_id, r);
+  const failing: FailingWorkflow[] = [];
+  const unread: string[] = [];
+  const when = (r: WorkflowRun) => r.run_started_at || r.created_at || "";
+  await Promise.all([...newest].map(async ([id, failed]) => {
+    const name = failed.name || "(workflow)";
+    try {
+      const key = new Request(`https://ghruns.cache.local/last/${encodeURIComponent(repo)}/${id}/${encodeURIComponent(when(failed))}`);
+      let fresh = "";
+      let res = await cache?.match(key).catch(() => undefined);
+      if (!res) {
+        res = await askGithub(`https://api.github.com/repos/${repo}/actions/workflows/${id}/runs?per_page=30&branch=main`, token);
+        if (!res.ok) { unread.push(name); return; }
+        const text = await res.text();
+        res = new Response(text);
+        fresh = text;
+      }
+      const runs = ((await res.json()) as { workflow_runs?: WorkflowRun[] }).workflow_runs ?? [];
+      const said = runs.filter((r) => ["success", "failure", "timed_out", "startup_failure"].includes(r.conclusion ?? ""));
+      const good = said.findIndex((r) => r.conclusion === "success");
+      const bad = good < 0 ? said : said.slice(0, good);
+      if (bad.length) failing.push({ name, consecutive: bad.length, since: when(bad[bad.length - 1]), url: bad[0].html_url || "" });
+      else if (!said.length) unread.push(name);
+      else if (fresh) await cache?.put(key, new Response(fresh, { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=3600" } })).catch(() => undefined);
+    } catch {
+      unread.push(name);
+    }
+  }));
+  failing.sort((a, b) => b.consecutive - a.consecutive);
+  return { failing, unread: unread.sort() };
+}
+
+/** Shared by /github-runs and the details for the IT Hub (health-details.ts). Never throws. */
+export async function readGithubRuns(envIn: unknown): Promise<GithubData> {
+  const env = envIn as { GITHUB_TOKEN?: string; GITHUB_REPO?: string };
+  const repo = (env.GITHUB_REPO || "Houzs-IT/hookka-erp-testing").trim();
+  if (!env.GITHUB_TOKEN) {
+    return { configured: false, repo, runs: [] };
   }
   // Cache the GitHub result (best-effort, 45s) so repeated dashboard opens don't
   // each pay the GitHub round-trip — and the 8s abort (which let a slow GitHub
@@ -1065,32 +1117,16 @@ app.get("/github-runs", async (c) => {
   if (ghCache) {
     try {
       const hit = await ghCache.match(ghCacheKey);
-      if (hit) return c.json((await hit.json()) as unknown as Record<string, unknown>);
+      if (hit) return ((await hit.json()) as { data: GithubData }).data;
     } catch {
       // cache read failure → fall through to a live fetch
     }
   }
   try {
-    const url = `https://api.github.com/repos/${repo}/actions/runs?per_page=20`;
-    const res = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "hookka-erp-health",
-      },
-      signal: AbortSignal.timeout(2500),
-    });
+    const failuresAsked = askGithub(`https://api.github.com/repos/${repo}/actions/runs?status=failure&per_page=50&branch=main`, env.GITHUB_TOKEN).catch(() => null);
+    const res = await askGithub(`https://api.github.com/repos/${repo}/actions/runs?per_page=20&branch=main`, env.GITHUB_TOKEN);
     if (!res.ok) {
-      return c.json({
-        success: true,
-        data: {
-          configured: true,
-          repo,
-          error: `GitHub API ${res.status}`,
-          runs: [] as GithubRunOut[],
-        },
-      });
+      return { configured: true, repo, error: `GitHub API ${res.status}`, runs: [] };
     }
     const body = (await res.json()) as {
       workflow_runs?: Array<{
@@ -1118,65 +1154,25 @@ app.get("/github-runs", async (c) => {
       url: r.html_url || "",
       at: r.run_started_at || r.created_at || r.updated_at || "",
     }));
-    // Second, cheap call: recent FAILURES only, so a daily job's failure cannot
-    // be crowded out by a 5-minute cron's successes. Reduced to the latest
-    // failure per workflow, with a consecutive count so "failing for weeks"
-    // reads differently from "failed once this morning".
+    // Recent FAILURES only, so a daily job's failure cannot be crowded out by a 5-minute cron's successes.
     let failing: FailingWorkflow[] = [];
+    let unread: string[] = [];
+    let failuresRead = false;
     try {
-      const fRes = await fetch(
-        `https://api.github.com/repos/${repo}/actions/runs?status=failure&per_page=50`,
-        {
-          headers: {
-            Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-            Accept: "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "hookka-erp-health",
-          },
-          signal: AbortSignal.timeout(2500),
-        },
-      );
-      if (fRes.ok) {
-        const fBody = (await fRes.json()) as {
-          workflow_runs?: Array<{
-            name?: string;
-            html_url?: string;
-            created_at?: string;
-            run_started_at?: string;
-          }>;
-        };
-        const byName = new Map<string, FailingWorkflow>();
-        for (const r of fBody.workflow_runs ?? []) {
-          const name = r.name || "(workflow)";
-          const at = r.run_started_at || r.created_at || "";
-          const hit = byName.get(name);
-          if (hit) {
-            hit.consecutive += 1;
-            // The list is newest-first, so each later row is an OLDER failure.
-            if (at && (!hit.since || at < hit.since)) hit.since = at;
-          } else {
-            byName.set(name, {
-              name,
-              consecutive: 1,
-              since: at,
-              url: r.html_url || "",
-            });
-          }
-        }
-        // A workflow that has since gone green must not be reported as failing.
-        const latestByName = new Map<string, string>();
-        for (const r of runs) {
-          if (!latestByName.has(r.name)) latestByName.set(r.name, r.conclusion ?? "");
-        }
-        failing = [...byName.values()]
-          .filter((w) => (latestByName.get(w.name) ?? "failure") === "failure")
-          .sort((a, b) => b.consecutive - a.consecutive);
+      const fRes = await failuresAsked;
+      if (fRes?.ok) {
+        const failures = ((await fRes.json()) as { workflow_runs?: WorkflowRun[] }).workflow_runs ?? [];
+        ({ failing, unread } = await stillFailing(failures, repo, env.GITHUB_TOKEN, ghCache));
+        failuresRead = true;
       }
     } catch {
-      // Best-effort — the main run list must still render if this call fails.
+      // Best-effort: the main run list must still render if this call fails.
     }
 
-    const payload = { success: true, data: { configured: true, repo, runs, failing } };
+    // Not read is not the same as nothing failed.
+    if (!failuresRead) return { configured: true, repo, error: "GitHub did not say which jobs failed", runs };
+
+    const payload = { success: true, data: { configured: true, repo, runs, failing, unread } };
     if (ghCache) {
       try {
         await ghCache.put(
@@ -1189,19 +1185,12 @@ app.get("/github-runs", async (c) => {
         // caching is best-effort; a put failure must never fail the request
       }
     }
-    return c.json(payload);
+    return payload.data;
   } catch (e) {
-    return c.json({
-      success: true,
-      data: {
-        configured: true,
-        repo,
-        error: String((e as Error)?.message || e),
-        runs: [] as GithubRunOut[],
-      },
-    });
+    return { configured: true, repo, error: String((e as Error)?.message || e), runs: [] };
   }
-});
+}
+app.get("/github-runs", async (c) => c.json({ success: true, data: await readGithubRuns(c.env) }));
 
 // Slow SQL captures — the missing piece that translates "this endpoint
 // is slow" into "this specific SQL statement is slow". Backed by
@@ -1346,7 +1335,7 @@ app.get("/long-tasks", async (c) => {
 
 // ---------------------------------------------------------------------------
 // Phase 7 — Audit feed. Surfaces recent audit_events rows on the
-// /admin/health dashboard so the operator can answer "WHO did WHAT
+// Change History page so the operator can answer "WHO did WHAT
 // WHEN" without leaving the page.
 //
 // Different from /api/audit-events (per-resource feed for AuditHistoryPanel
@@ -1432,7 +1421,7 @@ app.get("/audit-feed", async (c) => {
     rows = res.results ?? [];
   } catch (err) {
     console.warn("[admin-health] audit-feed query failed:", err);
-    return c.json({ success: true, data: [], summary: { byAction: [], byResource: [] } });
+    return c.json({ success: true, data: [], summary: { byAction: [], byResource: [] }, unavailable: true });
   }
 
   // Also compute per-action + per-resource summaries over the same
@@ -1460,7 +1449,7 @@ app.get("/audit-feed", async (c) => {
 
 // ---------------------------------------------------------------------------
 // Security events feed — surfaces auth-related rows from audit_events on
-// the /admin/health dashboard. Different from /audit-feed (which is
+// the Change History page. Different from /audit-feed (which is
 // org-wide business mutations); this view zooms in on actions an attacker
 // would touch: logins, login failures, password changes, password resets,
 // role changes, user create/delete.
@@ -1574,6 +1563,7 @@ app.get("/security-events", async (c) => {
     console.warn("[admin-health] security-events query failed:", err);
     return c.json({
       success: true,
+      unavailable: true,
       data: {
         recentEvents: [],
         failedLoginsByActor: [],
@@ -1665,7 +1655,7 @@ app.get("/security-events", async (c) => {
 // ---------------------------------------------------------------------------
 // Phase 4 — Front-End RUM read endpoints. The /api/fe-rum/event sink
 // (src/api/routes/fe-rum.ts) collects events from the browser; these
-// endpoints surface them on the /admin/health dashboard.
+// endpoints read them back; IT Support shows them (lib/health-details.ts).
 //
 // AE schema (per fe-rum.ts):
 //   Errors: blob1="fe_error", blob2=route, blob3=msg, blob4=stack, blob5=userId
@@ -1991,6 +1981,11 @@ app.get("/given-up-records", async (c) => c.json({ success: true, data: await gi
 /** For the report to the IT Hub: where the errors of the last 24 hours were. */
 export async function measureErrorPlaces(env: unknown): Promise<HubProblem[] | null> {
   return withAe({ env }, (accountId, token) => readErrorPlaces((sql) => runAeSql(accountId, token, sql)));
+}
+
+/** For the details sent after that report: the lists behind its figures. */
+export async function measureDetails(env: unknown, slow: SlowTimes | null): Promise<Measured | null> {
+  return withAe({ env }, (accountId, token) => readMeasured((sql) => runAeSql(accountId, token, sql), slow));
 }
 
 /** For the report to the IT Hub: today, and until 8 in the morning still the day before. */
@@ -2535,8 +2530,8 @@ app.post("/db-fix-superking-2038", async (c) => {
 // ---------------------------------------------------------------------------
 // GET /api/admin/health/key-probes — does each outside key still work?
 // (cross-system review pass 2, C2-11). One harmless read per configured key;
-// verdicts ok / refused / no-answer / not-set (src/lib/key-probe.ts). The page
-// feeds them into the same banner verdict the alert email reads. `?fresh=1`
+// verdicts ok / refused / no-answer / not-set (src/lib/key-probe.ts). The
+// verdict the alert email and the IT Hub read counts them too. `?fresh=1`
 // skips the 10-minute cache. SUPER_ADMIN only (the app.use gate above).
 // ---------------------------------------------------------------------------
 app.get("/key-probes", async (c) => {
@@ -2545,11 +2540,10 @@ app.get("/key-probes", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
-// The System Health banner, measured on the server (cross-system review P4).
-// Same inputs as the page's banner over the page's default 24 h window, fed to
-// the same computeHealthStatus — the red-alert email (lib/health-alert.ts)
-// reads this. `live: false` when Analytics Engine is not wired or a query
-// failed: the page shows MOCK numbers then, and nobody is emailed about them.
+// The health verdict over the last 24 hours (cross-system review P4), by
+// computeHealthStatus. The red-alert email (lib/health-alert.ts) and the report
+// to the IT Hub read this. `live: false` when Analytics Engine is not wired or
+// a query failed: nobody is emailed then.
 // ---------------------------------------------------------------------------
 const aeTime = (v: unknown) => `${String(v ?? "").replace(" ", "T")}.000Z`;
 

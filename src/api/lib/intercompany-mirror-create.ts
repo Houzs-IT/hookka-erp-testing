@@ -61,15 +61,21 @@ export function mirrorNotMade(reason: string): string | null {
 
 /**
  * Purchase orders to a sister company that have no sales order there, from `since`
- * on; null when the copying is switched off. Reads only.
+ * on. "off" when the switch is off; "unused" while no order was ever copied: the switch
+ * starts on, so it does not say that anybody uses this. Orders from before the first copy
+ * are not counted.
  */
-export async function findMirrorsMissing(db: D1Database, since: string, until: string): Promise<number | null> {
+export async function findMirrorsMissing(db: D1Database, since: string, until: string): Promise<number | "off" | "unused"> {
   const cfg = await db
     .prepare("SELECT auto_create_mirror_docs FROM inter_company_config WHERE id = 1")
     .first<{ autoCreateMirrorDocs?: unknown; auto_create_mirror_docs?: unknown }>();
   const on = cfg?.autoCreateMirrorDocs ?? cfg?.auto_create_mirror_docs;
-  if (on !== 1 && on !== true) return null;
+  if (on !== 1 && on !== true) return "off";
   await ensureMirrorLog(db);
+  const first = (await db
+    .prepare("SELECT MIN(created_at) AS first FROM intercompany_mirror_log WHERE source_type = 'PO'")
+    .first<{ first: string | null }>())?.first;
+  if (!first) return "unused";
   const groupOrgs = await loadGroupOrgs(db);
   const res = await db
     .prepare(
@@ -79,7 +85,7 @@ export async function findMirrorsMissing(db: D1Database, since: string, until: s
           AND NOT EXISTS (SELECT 1 FROM intercompany_mirror_log l JOIN sales_orders so ON so.id = l.mirror_id
                            WHERE l.source_type = 'PO' AND l.source_id = po.id)`,
     )
-    .bind(since, until)
+    .bind(first > since ? first : since, until)
     .all<{ id: string; buyer: string | null; grp: unknown; code: string | null; name: string | null }>();
   return (res.results ?? []).filter(
     (r) =>

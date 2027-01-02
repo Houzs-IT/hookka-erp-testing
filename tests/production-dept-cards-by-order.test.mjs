@@ -25,7 +25,9 @@ function openDb() {
       consignmentOrderId TEXT, itemCategory TEXT, productCode TEXT, fabricCode TEXT, gapInches REAL, divanHeightInches REAL,
       legHeightInches REAL, sizeCode TEXT, sizeLabel TEXT, quantity INTEGER, status TEXT, completedDate TEXT, targetEndDate TEXT, created_at TEXT, specialOrder TEXT, lineNo INTEGER);
     CREATE TABLE job_cards (id TEXT PRIMARY KEY, orgId TEXT, productionOrderId TEXT, departmentCode TEXT, wipKey TEXT, wipCode TEXT,
-      wipType TEXT, branchKey TEXT, sequence INTEGER, status TEXT, dueDate TEXT, completedDate TEXT, pic1Id TEXT, pic1Name TEXT, wipQty INTEGER);
+      wipType TEXT, branchKey TEXT, sequence INTEGER, status TEXT, dueDate TEXT, completedDate TEXT, pic1Id TEXT, pic1Name TEXT, wipQty INTEGER,
+      wipLabel TEXT, prerequisiteMet INTEGER, pic2Id TEXT, pic2Name TEXT, productionTimeMinutes INTEGER, estMinutes INTEGER, category TEXT, rackingNumber TEXT,
+      distributedAt TEXT, distributed_by TEXT);
     CREATE TABLE piece_pics (id TEXT PRIMARY KEY, orgId TEXT, jobCardId TEXT, pic1Id TEXT);
     CREATE TABLE sales_orders (id TEXT PRIMARY KEY, customerId TEXT);
     CREATE TABLE bom_templates (id TEXT, productCode TEXT, baseModel TEXT, versionStatus TEXT, wipComponents TEXT);`);
@@ -113,7 +115,7 @@ const argsFor = (db, dept, f) =>
   [db, "hookka", f.statuses ?? null, true, false, true, dept, f.from ?? null, f.to ?? null, f.cat ?? null, !f.all, f.scope ?? null, f.cust ?? null];
 const byId = (orders) =>
   JSON.parse(JSON.stringify(orders.map((o) => ({ ...o, jobCards: [...o.jobCards].sort((a, b) => (a.id < b.id ? -1 : 1)) }))));
-const cardReads = (log) => log.filter((q) => /^SELECT \* FROM job_cards/.test(q.sql));
+const cardReads = (log) => log.filter((q) => /^SELECT id, productionOrderId, .* FROM job_cards/.test(q.sql));
 
 sqlTest("every department and filter names the same orders and cards as the department rule", async () => {
   const db = world();
@@ -146,7 +148,7 @@ nodeTest("cards are asked for by order, 500 orders at a time; the archive list k
       bind: (...b) => stmt(sql, b),
       all: async () => {
         assert.equal((sql.match(/\?/g) ?? []).length, binds.length, sql);
-        if (/^SELECT \* FROM .*jc WHERE/s.test(sql)) ran.push({ sql, binds });
+        if (/^SELECT id, productionOrderId, .* FROM .*jc WHERE/s.test(sql)) ran.push({ sql, binds });
         const orders = /^SELECT \* FROM (production_orders|\(SELECT \*, '' AS "archivedAt" FROM production_orders[^)]*\)) WHERE/.test(sql);
         return { results: orders ? Array.from({ length: 501 }, (_, i) => ({ id: `po-${i}`, status: "IN_PROGRESS", quantity: 1 })) : [] };
       },

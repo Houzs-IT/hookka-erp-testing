@@ -2,6 +2,8 @@
 import './lib/old-phones'
 // Then: numbers and dates reuse one formatter instead of building one per figure.
 import './lib/kept-formats-on'
+// The maintenance cover (docs/MAINTENANCE-SWITCH.md). Before the router: it must hear "back" first.
+import { startSystemUpgrade } from './components/system-upgrade/start'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { RouterProvider } from 'react-router-dom'
@@ -34,7 +36,7 @@ import './lib/pwa-install'
 // eager Sentry.init here; it would double-initialise the SDK.)
 import { initMonitoring } from './lib/monitoring'
 // FE RUM — captures unhandled JS errors + Core Web Vitals + longtasks
-// and posts them to /api/fe-rum/event for the /admin/health dashboard.
+// and posts them to /api/fe-rum/event for IT Support.
 // Companion to backend observability in src/api/lib/observability.ts.
 import { initFeRum } from './lib/fe-rum'
 import { reportMissingFile } from './lib/missing-file'
@@ -87,6 +89,7 @@ setTimeout(() => {
   }
 }, 10_000)
 
+startSystemUpgrade()
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ReviewCopyBanner />
