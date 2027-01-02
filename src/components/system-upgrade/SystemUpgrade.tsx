@@ -3,6 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 import { useInterval } from "@/lib/scheduler";
 import { noticeSeen, signedInAs, upgradeNotice } from "./notice";
 import { askUpgrade, dropTesterCode, keepTesterCode, nextAskIn, pressRefused, upgradeAnswer, upgradeScreen, watchUpgrade, type UpgradeAnswer } from "./state";
+import { LOGO } from "./logo";
 import { cancelledOn, clockTime, minutesLeft, oneTime, plannedOn, startsAtWords, SYSTEM_NAME, WORDS } from "./words";
 import "./system-upgrade.css";
 
@@ -66,14 +67,16 @@ function Cover({ answer, now, host, onCover }: { answer: UpgradeAnswer | undefin
   const end = answer?.expectedEndAt ?? null;
   const serverNow = now + (answer?.clockAhead ?? 0);
   const back = end !== null && end > serverNow ? clockTime(end, serverNow) : null;
+  // The day on its own line, so that the time stays large and never breaks.
+  const [clock, day] = (back ?? "").split(", ").reverse();
   return (
     <div role="dialog" aria-modal="true" aria-labelledby={title} className="hz-upgrade-cover">
-      <div className="hz-upgrade-name">{SYSTEM_NAME}</div>
+      <div className="hz-upgrade-name"><img src={LOGO} alt="" />{SYSTEM_NAME}</div>
       <div className="hz-upgrade-main">
         <h1 id={title} ref={head} tabIndex={-1}>{WORDS.title}</h1>
         {end !== null && (
-          <div className="hz-upgrade-back" data-long={back?.includes(",") || undefined}>
-            {back ? <><div>{WORDS.back}</div><strong>{back}</strong></> : WORDS.late}
+          <div className="hz-upgrade-back">
+            {back ? <><div>{WORDS.back}</div>{day && <b>{day}</b>}<strong>{clock}</strong></> : WORDS.late}
           </div>
         )}
         {answer?.note && <p className="hz-upgrade-note">{answer.note}</p>}
