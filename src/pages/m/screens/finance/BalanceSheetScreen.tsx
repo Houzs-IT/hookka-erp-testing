@@ -13,8 +13,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Building2, CloudOff, Columns3, ListTree, Scale } from "lucide-react";
+import { useTodayMY, useMonthChoice } from "@/lib/use-today";
 import { useCachedJson } from "@/lib/cached-fetch";
-import { todayYmdMY } from "@/lib/utils";
 import { COMPANY } from "@/lib/constants";
 import { checkLabel, monthOptions, periodLabel } from "@/lib/finance-reports";
 import { balanceSheetExport } from "@/lib/finance-report-exports";
@@ -39,12 +39,11 @@ type BsResp = {
 export function BalanceSheetScreen() {
   const finBack = useBack("/m/finance");
   const bsBack = useBack("/m/finance/bs");
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const months = useMemo(() => monthOptions(today.slice(0, 7), 18), [today]);
   // ?period=YYYY-MM (the Finance Dashboard's "Open Balance Sheet") opens that month-end; anything else opens the latest.
   const [qs, setQs] = useSearchParams();
-  const [at, setAt] = useState(() => Math.max(0, months.indexOf(qs.get("period") ?? "")));
-  const period = months[at];
+  const [period, setPeriod] = useMonthChoice(months.find((m) => m === qs.get("period")));
   const six = qs.get("view") === "months";
   const companies = useCompanyOptions();
   const [company, setCompany] = useState("");
@@ -87,7 +86,7 @@ export function BalanceSheetScreen() {
         { l: six ? `6 months to ${monYear(period)}` : `As at ${monYear(period)}`, aria: "Month end", onTap: () => setSheet("period") },
         ...(realCompanies.length && !six ? [{ l: companyName(company), aria: "Company", onTap: () => setSheet("company") }] : []),
       ]} />
-      {six ? <BsSixMonths end={period} flips={flips} openMonth={(ym) => { setAt(Math.max(0, months.indexOf(ym))); setQs({}); }} /> : (
+      {six ? <BsSixMonths end={period} flips={flips} openMonth={(ym) => { setPeriod(ym); setQs({}); }} /> : (
         <>
           <FinFresh url={bsUrl} resp={data} updating={updating} error={error} />
           {loading && !data ? (
@@ -111,7 +110,7 @@ export function BalanceSheetScreen() {
         </>
       )}
       <BsDrillSheet period={period} account={drill?.code ?? null} orgParam={orgIdParam(company)} label={drill?.label ?? ""} onClose={() => setDrill(null)} />
-      <PickSheet open={sheet === "period"} onClose={() => setSheet(null)} title="Which month end" value={{ month: period }} groups={() => [{ key: "month", label: six ? "Six months up to" : "As at the end of", opts: months.map((k) => ({ k, l: monYear(k) })) }]} onShow={(v) => setAt(Math.max(0, months.indexOf(v.month)))} />
+      <PickSheet open={sheet === "period"} onClose={() => setSheet(null)} title="Which month end" value={{ month: period }} groups={() => [{ key: "month", label: six ? "Six months up to" : "As at the end of", opts: months.map((k) => ({ k, l: monYear(k) })) }]} onShow={(v) => setPeriod(v.month)} />
       <PickSheet open={sheet === "company"} onClose={() => setSheet(null)} title="Which company" value={{ company }} groups={() => [{ key: "company", opts: companies.map((o) => ({ k: o.value, l: companyName(o.value) })) }]} onShow={(v) => setCompany(v.company)} />
       <MoreSheet open={sheet === "more"} onClose={() => setSheet(null)} items={six ? more.slice(1) : more} />
     </FinScreen>

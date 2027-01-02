@@ -454,7 +454,7 @@ test("commonValue / scopeTokens / dates / customer DD overdue", () => {
   assert.equal(shortDate("2026-10-29"), "29 Oct");
   assert.equal(shortDate(""), "—");
   // Desktop isOverdueDate compares with the Malaysia date; mobile uses the same day (nowMY).
-  assert.match(read("src/pages/planning/dept/_DepartmentSchedulePage.tsx"), /const todayISO = todayYmdMY\(\);/);
+  assert.match(read("src/pages/planning/dept/_DepartmentSchedulePage.tsx"), /return s < todayYmdMY\(\);/);
   assert.equal(isCustomerDdOverdue("2026-10-01", NOW), true);
   assert.equal(isCustomerDdOverdue("2026-10-28", NOW), false);
   assert.equal(isCustomerDdOverdue("2026-10-27", NOW), true);

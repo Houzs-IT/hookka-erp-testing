@@ -8,6 +8,7 @@
 // not a different skin. Self-contained & disposable: delete this folder,
 // the /dashboard-b route line, and the sidebar line to remove it.
 // ===========================================================================
+import { useTodayMY, useMonthChoice } from "@/lib/use-today";
 import { usePermissions } from "@/lib/use-permission";
 import { CAT, NEUTRAL, STATUS } from "@/lib/chart-standard";
 import { Suspense, useMemo, useState } from "react";
@@ -30,7 +31,7 @@ import { InvoiceListDrill, OutstandingDrill, PendingDeliveryDrill, SoListDrill }
 import { parseDashPeriod } from "../../api/lib/dash-period";
 import { Link } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
-import { formatCurrency, monthYmdMY } from "@/lib/utils";
+import { formatCurrency } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCachedJson, isUnknownOutcome } from "@/lib/cached-fetch";
 import { useRevalidateOnShow } from "@/pages/dashboards/keep-alive";
@@ -366,7 +367,6 @@ const hm = (min: number | undefined) => {
   const m = Math.max(0, Math.round(min ?? 0));
   return `${Math.floor(m / 60).toLocaleString()}h ${m % 60}m`;
 };
-const CUR_YM = monthYmdMY();
 
 // Roll the last-12 monthly fabric series up into the last 8 quarters.
 function toQuarterly(
@@ -734,8 +734,9 @@ const SECTION_TITLES: Record<Exclude<CommandCenterSection, "kpis">, string> = {
  */
 export default function DashboardBPage({ embed }: { embed?: { period: string; sections: readonly CommandCenterSection[]; day?: string; onPickDay?: (day: string | undefined) => void } } = {}) {
   // Open the Command Center on the CURRENT month by default (owner request) —
-  // not all-time. CUR_YM (module-scope) is the current "YYYY-MM".
-  const [periodState, setPeriod] = useState(CUR_YM);
+  // not all-time. It moves on with the calendar until another month is picked.
+  const thisMonth = useTodayMY().slice(0, 7);
+  const [periodState, setPeriod] = useMonthChoice();
   const period = embed?.period ?? periodState;
   const show = (s: CommandCenterSection): boolean => !embed || embed.sections.includes(s);
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(new Set());
@@ -1296,7 +1297,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
   // current month → "This Month", a past month → that month. The state KPIs
   // (Outstanding / Pending Delivery) are point-in-time and carry a "live" tag.
   const isAllTime = period === "all";
-  const isCurrentMonth = period === CUR_YM;
+  const isCurrentMonth = period === thisMonth;
   // This Month Sales — confirmed-SO value for the selected month (all-time =
   // cumulative). Owner 2026-06-12 kept this card alongside Invoices.
   const salesLabel = isAllTime
@@ -1387,9 +1388,9 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
           className="text-xs rounded-md border border-[#E2DDD8] bg-[#F5F2ED] px-2.5 py-1.5 font-medium text-[#5A5550] focus:outline-none focus:ring-1 focus:ring-[#6B5C32]"
         >
           <option value="all">All-time</option>
-          {(months.includes(CUR_YM) ? months : [CUR_YM, ...months]).map((m) => (
+          {(months.includes(thisMonth) ? months : [thisMonth, ...months]).map((m) => (
             <option key={m} value={m}>
-              {m === CUR_YM ? `This month (${m})` : m}
+              {m === thisMonth ? `This month (${m})` : m}
             </option>
           ))}
         </select>

@@ -17,6 +17,7 @@
 // the boxes — and both doors step the financial year here (`period`). Done
 // goes back to the view that opened it, where there is one (`onClose`).
 // ---------------------------------------------------------------------------
+import { useTodayMY } from "@/lib/use-today";
 import { humanizeError } from "@/lib/humanize-error";
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Save, X } from "lucide-react";
@@ -29,7 +30,6 @@ import { buildTsv, extendFocus, isBlockText, isMultiCell, parsePasteBlock, paste
 import { COMPANY } from "@/lib/constants";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { invalidateCachePrefix } from "@/lib/cached-fetch";
-import { todayYmdMY } from "@/lib/utils";
 import { fmtAmt, foldStatementRows, plMonthHeads } from "@/lib/finance-reports";
 import { firstMoneyFieldError, moneyFieldToSen } from "@/lib/money-field";
 import { parseMoneyInput } from "@/lib/parse-money";
@@ -260,7 +260,7 @@ export function MonthlyPlForecastEditor({
 
   // The months ahead shown: as the route, only when the year shown is the
   // current one, up to the last forecast month within twelve.
-  const curYm = todayYmdMY().slice(0, 7);
+  const curYm = useTodayMY().slice(0, 7);
   const futureYms = useMemo(() => {
     if (anchor !== curYm) return [] as string[];
     const reach = Object.keys(sheet).filter((ym) => /^\d{4}-\d{2}$/.test(ym) && ym > curYm && ym <= addMonthsYm(curYm, 12)).sort().pop();

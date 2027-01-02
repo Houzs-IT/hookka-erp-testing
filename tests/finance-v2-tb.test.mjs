@@ -28,7 +28,7 @@ test("the verdict is the server's real cross-check (BUG-2026-08-13-093)", () => 
 });
 
 test("month stepper: as at the month's end, or today for the running month", () => {
-  assert.match(tb, /const today = todayYmdMY\(\);/);
+  assert.match(tb, /const today = useTodayMY\(\);/);
   assert.match(tb, /const asOf = asAtDate\(ym, today\);/);
   assert.match(tb, /monthOptions\(today\.slice\(0, 7\), 24\)/);
   assert.match(tb, /<PeriodStepper value=\{ym\} options=\{ymOptions\} onChange=\{setYm\} today=\{today\} \/>/);

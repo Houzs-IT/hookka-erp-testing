@@ -1,4 +1,5 @@
 import { memo, useMemo, useState } from "react";
+import { useTodayMY } from "@/lib/use-today";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { OPERATIONS_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { useRevalidateOnShow } from "./keep-alive";
@@ -16,7 +17,6 @@ import { CommandCenterSections } from "./CommandCenterSections";
 import { OverdueOrdersList } from "./OverdueOrdersList";
 import { DailyProductionRevenueCard } from "./DailyProductionRevenueCard";
 import { FloorLiveView } from "./FloorLiveView";
-import { todayYmdMY } from "@/lib/utils";
 
 // Operations tab: the shop-floor report checklist (handed over on paper,
 // 2026-09-17), redesigned 2026-09-18 for density: a single KPI strip, a 2-column chart split
@@ -73,6 +73,7 @@ function OperationsViewImpl({
   // A kept-alive tab shown again with nothing good retries, as a remount did.
   useRevalidateOnShow(!data || !!error, refresh);
 
+  const today = useTodayMY();
   const production = data?.production;
   const inventory = data?.inventory;
   const prodLive = data?.availability?.production?.live ?? false;
@@ -150,7 +151,7 @@ function OperationsViewImpl({
           The per-day Completed chart lives in Plant Load's Completed popup;
           the shortage list opens in a popup from its one-line row. */}
       {/* Floor Live (owner 2026-11-10): who is in which department right now. */}
-      {sub === "floor" && <FloorLiveView period={period} today={todayYmdMY()} onPeriodChange={onPeriodChange} />}
+      {sub === "floor" && <FloorLiveView period={period} today={today} onPeriodChange={onPeriodChange} />}
 
       {sub === "production" && (
         <>

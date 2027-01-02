@@ -12,8 +12,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { CalendarDays, ChevronLeft, ChevronRight, Info } from "lucide-react";
+import { useTodayMY } from "@/lib/use-today";
 import { useCachedJson } from "@/lib/cached-fetch";
-import { formatCurrency, todayYmdMY } from "@/lib/utils";
+import { formatCurrency } from "@/lib/utils";
 import {
   behindPace, deptCompletedDays, deptCompletedFor, myNowMin,
   type DeptCompletedResponse,
@@ -114,7 +115,7 @@ function Chip({ k, v, unit, money, dot, dim }: { k: string; v: string; unit?: st
 
 export function CompletedDetail({ target, data, onClose }: { target: CompletedTarget; data: DeptCompletedResponse | null | undefined; onClose: () => void }) {
   // Malaysia date (UTC+8), not the device's: it decides "today" and the last month you can open.
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const curMonth = today.slice(0, 7);
   // Opens on the month of the Floor Live date being viewed (the response's `to`).
   const baseMonth = (data?.to ?? today).slice(0, 7);

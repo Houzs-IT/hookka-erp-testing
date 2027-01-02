@@ -7,6 +7,7 @@
 // src/api/lib/dept-revenue.ts). So a RM 2,000 sofa through 9 departments
 // shows RM 2,000 on each row; balanced output = equal rows.
 // ===========================================================================
+import { useTodayMY } from "@/lib/use-today";
 import { CS_COLOURS } from "@/lib/finance-chart-look";
 import { memo, Suspense, useMemo, useState } from "react";
 import { lazyPage as lazy } from "@/lib/missing-file";
@@ -86,7 +87,7 @@ function DeptRevenueCardImpl({
   // split comes from the toggle above, not from columns). Working days = days
   // anything was produced (idle days out) on a daily view; on a weekly view
   // (quarter / year) the Mon–Sat days elapsed.
-  const [todayYmd] = useState(() => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10));
+  const todayYmd = useTodayMY();
   const ti = data?.granularity === "day" ? buckets.indexOf(todayYmd) : -1;
   const workDays = useMemo(() => {
     if (!buckets.length) return 0;

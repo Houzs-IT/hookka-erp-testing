@@ -1,6 +1,7 @@
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
-import { isMeetingsTab, isoDay, isView, startOfDay, type CalView, type MeetingsTab } from "./meetings";
+import { useTodayMY } from "@/lib/use-today";
+import { isMeetingsTab, isoDay, isView, type CalView, type MeetingsTab } from "./meetings";
 
 export type MeetingsRoute = {
   tab: MeetingsTab;
@@ -16,7 +17,7 @@ export function useMeetingsRoute(): MeetingsRoute {
   const narrow = typeof window !== "undefined" && window.innerWidth < 768;
   const view: CalView = isView(params.get("view")) ? (params.get("view") as CalView) : narrow ? "day" : "week";
   const dateParam = params.get("date");
-  const [today] = useState(() => startOfDay(Date.now()));
+  const today = new Date(`${useTodayMY()}T00:00:00`).getTime();
   const anchor = dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? new Date(`${dateParam}T00:00:00`).getTime() : today;
   const patch = useCallback((changes: Record<string, string | null>) => {
     setParams((prev) => {

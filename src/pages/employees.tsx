@@ -7903,7 +7903,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
                 onChange={(e) => setSelectedYear(parseInt(e.target.value))}
                 className="h-10 rounded-md border border-[#E2DDD8] bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#6B5C32]"
               >
-                {[2025, 2026, 2027].map((y) => (
+                {payYears().map((y) => (
                   <option key={y} value={y}>{y}</option>
                 ))}
               </select>
@@ -11190,6 +11190,11 @@ function LeaveManagementTab({ workers }: { workers: Worker[] }) {
 // dated inside the month reduces that month's net pay). Keeping the money in
 // one table and the maths in one place is why the Payroll tab can warn when the
 // two have drifted apart.
+/** 2025, the first year kept here, to next year. */
+function payYears(): number[] {
+  return Array.from({ length: Number(todayYmdMY().slice(0, 4)) - 2023 }, (_, i) => 2025 + i);
+}
+
 function AdvancesTab({ workers }: { workers: Worker[] }) {
   const { toast } = useToast();
   const { confirm, confirmDialog } = useConfirm();
@@ -11504,7 +11509,7 @@ function AdvancesTab({ workers }: { workers: Worker[] }) {
                 onChange={(e) => setSelectedYear(parseInt(e.target.value))}
                 className="h-10 rounded-md border border-[#E2DDD8] bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#6B5C32]"
               >
-                {[2025, 2026, 2027].map((y) => (
+                {payYears().map((y) => (
                   <option key={y} value={y}>{y}</option>
                 ))}
               </select>

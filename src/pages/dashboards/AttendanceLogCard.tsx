@@ -1,6 +1,7 @@
 import { memo, useMemo, useState, type ReactNode } from "react";
+import { useTodayMY } from "@/lib/use-today";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { MUTED, inFocus, isOutsourced, countsOn, countsDuring, expectedWorkDays, periodLabel, stepDay, ymd, type Period } from "./dashboard-shared-lib";
+import { MUTED, inFocus, isOutsourced, countsOn, countsDuring, expectedWorkDays, periodLabel, stepDay, type Period } from "./dashboard-shared-lib";
 import type { EmployeeSlice } from "./EmployeesInsights";
 import { deptName } from "./ops-floor-lib";
 
@@ -36,7 +37,7 @@ function AttendanceLogCardImpl({ employee, period: pagePeriod, perDay = false, b
   // same one resolvePeriod opens the page on. A pick remembers the page period it was made
   // against, so moving the page picker drops it (derived, no effect); pressing the lit chip
   // again also hands the card back to the page period.
-  const today = ymd(new Date());
+  const today = useTodayMY();
   const days = [["Today", today], ["Yesterday", stepDay(today, -1, today)!]] as const;
   const pageKey = JSON.stringify(pagePeriod);
   const [pick, setPick] = useState<{ day: string; pageKey: string } | null>(null);

@@ -1,10 +1,11 @@
 import { memo, useMemo } from "react";
 import { Bar, CartesianGrid, ComposedChart, Legend, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useTodayMY } from "@/lib/use-today";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCurrency } from "@/lib/utils";
 import { monthsOf, useProductionRevenue } from "./use-production-revenue";
 import { useSeriesToggle } from "./use-series-toggle";
-import { CC_AXIS_LINE, CC_TICK, CHART_GOLD, CHART_INK, fmtRMAxis, inPeriod, monthLabel, ymd, type Period } from "./dashboard-shared-lib";
+import { CC_AXIS_LINE, CC_TICK, CHART_GOLD, CHART_INK, fmtRMAxis, inPeriod, monthLabel, type Period } from "./dashboard-shared-lib";
 
 // ---------------------------------------------------------------------------
 // Daily production revenue (owner 2026-10-20: "operation 那边加一个 daily
@@ -18,7 +19,7 @@ import { CC_AXIS_LINE, CC_TICK, CHART_GOLD, CHART_INK, fmtRMAxis, inPeriod, mont
 const rm = (sen: number) => formatCurrency(Math.round(sen));
 
 function DailyProductionRevenueCardImpl({ period, onPeriodChange }: { period: Period; onPeriodChange?: (p: Period) => void }) {
-  const today = ymd(new Date());
+  const today = useTodayMY();
   const months = useMemo(() => monthsOf(period, today), [period, today]);
   const rev = useProductionRevenue(months);
   const t = useSeriesToggle();

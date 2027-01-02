@@ -2,13 +2,13 @@
 // (dashboards/EmployeesDashboard.tsx); nothing new on the server. A section the reader may not see reads DENIED
 // (a client permission is missing, or the server answered 401 / 403) - never empty, never a quiet zero.
 import { useMemo } from "react";
+import { useTodayMY } from "@/lib/use-today";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { statusOfAnswers, useKeptMany } from "@/lib/use-kept-many";
 import type { RevenueSplitResp } from "../../../dashboard-b/revenue-split";
 import { hourEntriesUrl, salaryRatesUrl, useLabourCost } from "../../../dashboards/use-labour-cost";
 import { productionRevenueOf, revenueSplitUrl } from "../../../dashboards/use-production-revenue";
 import { monthsForPicker, shiftMonth, ymd } from "../../../dashboards/dashboard-shared-lib";
-import { todayYmdMY } from "@/lib/utils";
 import { slotStatus, sectionStatus, type Avail, type Status } from "./ops-lib";
 import { labourStateOf, type EmpSlice, type LabourState } from "./emp-lib";
 import { PEOPLE_FEED_URL } from "@/lib/dashboard-feed-urls";
@@ -45,13 +45,14 @@ function useDailyRevenue(months: readonly string[]) {
 
 export function useEmpFeed(access: EmpAccess) {
   const on = access.view;
+  const today = useTodayMY();
   const feed = useCachedJson<EmpFeed>(on ? PEOPLE_FEED_URL : null, 300, { retryStale: true });
   const feedStatus = slotStatus(feed as Slot, on);
   const section = sectionStatus(feedStatus, feed.data?.employee, feed.data?.availability?.employee);
   return {
     status: section.status, reason: section.reason, employee: feed.data?.employee ?? null,
     target: feed.data?.meta?.config?.efficiencyTargetPct ?? 100,
-    months: monthsForPicker(feed.data?.meta?.monthsWithSales ?? feed.data?.meta?.months ?? [], todayYmdMY()),
+    months: monthsForPicker(feed.data?.meta?.monthsWithSales ?? feed.data?.meta?.months ?? [], today),
     refresh: feed.refresh,
   };
 }

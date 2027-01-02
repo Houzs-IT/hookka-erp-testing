@@ -1,3 +1,4 @@
+import { useTodayMY } from "@/lib/use-today";
 import { cn } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -6,7 +7,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import {
-  CHART_AXIS, monthLabel, periodLabel, ymd, stepPeriod, stepDay, yearsWithData, periodPresets, presetActive,
+  CHART_AXIS, monthLabel, periodLabel, stepPeriod, stepDay, yearsWithData, periodPresets, presetActive,
   calendarCells, shiftMonth, quarterOfPeriod, quarterPeriod, quarterKeyOf, stepQuarter,
   type Period,
 } from "./dashboard-shared-lib";
@@ -422,7 +423,7 @@ export function PeriodPicker({
   /** false hides the Day view (only Employees has one). */
   allowDay?: boolean;
 }) {
-  const todayIso = ymd(new Date());
+  const todayIso = useTodayMY();
   const phone = useMediaQuery("(max-width: 767px)");
 
   // Which of the three views the CURRENT period reads as. A range preset

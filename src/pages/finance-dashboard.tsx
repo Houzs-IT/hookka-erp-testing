@@ -19,6 +19,7 @@
 // look.ts, src/components/finance/chart-look.tsx), only the periods that have
 // happened, 6 months by default (from July) or 12.
 // ---------------------------------------------------------------------------
+import { useOnNewDay } from "@/lib/use-today";
 import { deptLabel } from "@/lib/status-labels";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -707,6 +708,8 @@ export default function FinanceDashboardPage() {
   const [builtAt, setBuiltAt] = useState<string | null>(null);
   const [slow, setSlow] = useState(false);
   const [round, setRound] = useState(0);
+  // Left open over midnight: the new month is in the server's list, not in the one kept here.
+  useOnNewDay(() => setRound((n) => n + 1));
   // An error belongs to the range it was asked for, not to the next one.
   const asked = `${granularity} ${fromYm} ${toYm} ${round}`;
   const loadError = failure.asked === asked ? failure.message : "";

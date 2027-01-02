@@ -84,14 +84,12 @@ function isDateSeparator(row: Cell[]): boolean {
   return nonEmpty.length === 1 && row[0] !== "" && row[0] != null;
 }
 
-const todayISO = todayYmdMY();
-
 // Is a Customer-DD cell a real date that's already past today? Used to tint
 // overdue promise dates so the operator spots them at a glance.
 function isOverdueDate(cell: Cell): boolean {
   const s = String(cell ?? "").slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
-  return s < todayISO;
+  return s < todayYmdMY();
 }
 
 function numeric(cell: Cell): number {

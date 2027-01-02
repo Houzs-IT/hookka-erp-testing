@@ -8,8 +8,9 @@
 // ---------------------------------------------------------------------------
 import { useState } from "react";
 import { Boxes, CloudOff, Hammer, ListTree } from "lucide-react";
+import { useTodayMY, useMonthChoice } from "@/lib/use-today";
 import { useCachedJson } from "@/lib/cached-fetch";
-import { formatDateDMY, todayYmdMY } from "@/lib/utils";
+import { formatDateDMY } from "@/lib/utils";
 import { COMPANY } from "@/lib/constants";
 import { monthOptions, periodLabel } from "@/lib/finance-reports";
 import { stockSummaryExport, stockTotals, type StockSummaryData } from "@/lib/finance-report-exports";
@@ -32,9 +33,9 @@ const PORTION = 50;
 
 export function StockSummaryScreen() {
   const back = useBack("/m/finance");
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const months = monthOptions(today.slice(0, 7), 18);
-  const [ym, setYm] = useState(months[0]);
+  const [ym, setYm] = useMonthChoice();
   const url = `/api/accounting/stock-summary?period=${ym}`;
   const { data, loading, error, updating, refresh } = useCachedJson<Resp<StockSummaryData>>(url);
   const line = useCachedJson<Resp<ByLine>>(`/api/accounting/cost-by-line?period=${ym}`);

@@ -1,3 +1,4 @@
+import { useTodayMY } from "@/lib/use-today";
 import { NUMBERS_NOT_LOADED } from "@/lib/load-failures";
 import { deptName } from "./ops-floor-lib";
 import { useSeriesToggle } from "./use-series-toggle";
@@ -11,7 +12,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Tabs } from "@/components/ui/tabs";
 import {
   TAUPE, MUTED, BORDER, GREEN, AMBER, RED, CHART_GOLD, fmtN, fmtRMAxis, inPeriod, inFocus, efficiencyPair,
-  dayLabel, periodLabel, ymd, type Period, CC_TICK, CC_AXIS_LINE } from "./dashboard-shared-lib";
+  dayLabel, periodLabel, type Period, CC_TICK, CC_AXIS_LINE } from "./dashboard-shared-lib";
 import { Kpi } from "./dashboard-shared";
 import { HelperOverallLine } from "./HelperOverallLine";
 import type { EmployeeSlice } from "./EmployeesInsights";
@@ -194,7 +195,7 @@ function ProductionDailyPanelsImpl({
   // Cumulative (owner 2026-10-17: the daily bars were hard to read): how many
   // orders were due BY each day vs how many were finished by then. The gap
   // between the two lines is how far behind plan the floor is.
-  const [todayIso] = useState(() => ymd(new Date()));
+  const todayIso = useTodayMY();
   const planCum = useMemo(() => {
     const out: { iso: string; date: string; "Due (cumulative)": number; "Completed (cumulative)": number | null }[] = [];
     let p = 0;

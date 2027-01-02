@@ -8,8 +8,8 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight, CalendarX, ChevronRight, X } from "lucide-react";
+import { useTodayMY } from "@/lib/use-today";
 import { useCachedJson } from "@/lib/cached-fetch";
-import { todayISO } from "@/pages/production/utils";
 import { filterCustomersByProduction, PRODUCTION_FILTERS } from "@/api/lib/customer-overdue-sets";
 import type { CustomerOverdueSets, OverdueSetsOrder, OverdueSetsSummary, ProductionFilter } from "@/api/lib/customer-overdue-sets";
 import { fmtN } from "../../../dashboards/dashboard-shared-lib";
@@ -275,7 +275,7 @@ function OrderItems({ order, customerName, colorOf, onNavigate }: { order: Overd
   const { data, loading, error } = useCachedJson<SoDetail>(`/api/sales-orders/${encodeURIComponent(order.soId)}`);
   const all = data?.linkedPOs ?? [];
   const lines = all.filter(isStillToDispatch);
-  const today = todayISO();
+  const today = useTodayMY();
   // Same overdue source as the Production Orders list (never inferred from dates).
   const { data: od } = useCachedJson<{ data?: { overdueBedframePoIds?: string[]; overdueSofaPoIds?: string[] } }>("/api/production-orders/overdue-counts");
   const overdueIds = new Set([...(od?.data?.overdueBedframePoIds ?? []), ...(od?.data?.overdueSofaPoIds ?? [])]);

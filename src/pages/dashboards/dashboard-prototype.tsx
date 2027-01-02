@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useTodayMY, useOnNewDay } from "@/lib/use-today";
 import { cachedFetchJson, invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
 import { SUMMARY_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { useSummaryRefresh } from "./use-problem-tiles";
@@ -6,8 +7,7 @@ import { KeepAlive } from "./KeepAlive";
 import { useVisitedTabs } from "./keep-alive";
 import { useInterval } from "@/lib/scheduler";
 import { PeriodPicker } from "./dashboard-shared";
-import { resolvePeriod, opensOnToday, monthsForPicker, ymd, quarterOfPeriod, widgetPeriod, type Period, type OpsSub, type ServiceSub } from "./dashboard-shared-lib";
-import { todayYmdMY } from "@/lib/utils";
+import { resolvePeriod, rollPeriod, opensOnToday, monthsForPicker, quarterOfPeriod, widgetPeriod, type Period, type OpsSub, type ServiceSub } from "./dashboard-shared-lib";
 import { TAB_SUBS } from "./dashboard-url-state-lib";
 import { useDashboardUrlState } from "./use-dashboard-url-state";
 import { SalesOrdersView } from "./SalesOrdersView";
@@ -84,6 +84,7 @@ export default function DashboardPrototypePage() {
     () => (dashboardTabs ? TABS.filter((t) => dashboardTabs.includes(t.key)) : TABS),
     [dashboardTabs],
   );
+  const today = useTodayMY();
   const { tab, sub, period, setTab, setSub, setPeriod } = useDashboardUrlState<TabKey>(
     TAB_KEYS,
     visibleTabs[0]?.key,
@@ -116,6 +117,13 @@ export default function DashboardPrototypePage() {
     invalidateCachePrefix("/api/dashboard/", { byTimer: true });
     poll();
   }, 30 * 60 * 1000);
+  // Left open over midnight: today's figures, and the new month when it is the 1st.
+  useOnNewDay((was, now) => {
+    invalidateCachePrefix("/api/dashboard/", { byTimer: true });
+    poll();
+    const next = rollPeriod(period, was, now);
+    if (next !== period) setPeriod(next);
+  });
 
   // Driven by the months that actually HAVE SALES, not `meta.months` — that is
   // a union with attendance, and this org has three months holding one
@@ -131,8 +139,8 @@ export default function DashboardPrototypePage() {
   // genuine earlier book ever arrives, this becomes a per-tab list rather than
   // a wider shared one — a picker cannot serve two coverage sets silently.
   const months = useMemo(
-    () => monthsForPicker(data?.meta?.monthsWithSales ?? data?.meta?.months ?? [], todayYmdMY()),
-    [data],
+    () => monthsForPicker(data?.meta?.monthsWithSales ?? data?.meta?.months ?? [], today),
+    [data, today],
   );
 
   // The newest day that actually carries data — the datepicker presets anchor
@@ -152,11 +160,11 @@ export default function DashboardPrototypePage() {
   const effectivePeriod = useMemo<Period>(() => {
     // Floor Live opens on today, live (owner 2026-11-10); Month / Quarter /
     // Year picked there show its summary instead.
-    const p = resolvePeriod(period, months, ymd(new Date()), opensOnToday(tab) || (tab === "operations" && sub === "floor"));
+    const p = resolvePeriod(period, months, today, opensOnToday(tab) || (tab === "operations" && sub === "floor"));
     if (tab === "people") return p;
     if (p.mode === "range" && !quarterOfPeriod(p)) return { mode: "monthly", month: p.month };
     return p.day && !dayTab ? { ...p, day: undefined } : p;
-  }, [period, months, tab, dayTab]);
+  }, [period, months, today, tab, sub, dayTab]);
 
   // Start the Command Center reads with the feed, not after it (owner
   // 2026-10-17 "哪里卡顿": on Sales the 2.6s overview only began once the 2.6s

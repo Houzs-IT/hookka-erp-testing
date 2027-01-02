@@ -42,7 +42,7 @@ test("Category breakdown strip + completed detail use the desktop's numbers and 
 
 test("detail: Malaysia date for the month limit, opens on the viewed date's month, Sundays kept", () => {
   const c = read("src/pages/m/screens/dashboard/FloorLiveCompleted.tsx");
-  assert.match(c, /const today = todayYmdMY\(\);/);
+  assert.match(c, /const today = useTodayMY\(\);/);
   assert.match(c, /const baseMonth = \(data\?\.to \?\? today\)\.slice\(0, 7\);/);
   assert.match(c, /if \(t <= curMonth\) setMonth\(t\);/);
   assert.match(c, /disabled=\{isCurrent\}/);

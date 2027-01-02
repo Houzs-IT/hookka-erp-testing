@@ -20,6 +20,7 @@
 // ---------------------------------------------------------------------------
 
 import { useState, useEffect, useCallback, useMemo } from "react";
+import { useTodayMY, useMonthChoice } from "@/lib/use-today";
 import { Card, CardContent } from "@/components/ui/card";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -33,7 +34,6 @@ import { CHANGE_KIND_LABEL, myTime, type ChangeKind } from "@/lib/change-log";
 import { monthOptions, periodLabel, fmtAmt } from "@/lib/finance-reports";
 import { useEscapeClose } from "@/lib/escape-stack";
 import { onPhonePage } from "@/lib/phone-page";
-import { todayYmdMY } from "@/lib/utils";
 import { asMutationResponse } from "../shared";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
 
@@ -67,9 +67,9 @@ const whenText = (r: AuditRow) => (r.actionAt ? r.actionAt.slice(0, 19).replace(
 type AuditView = "all" | "voided";
 
 export function AuditLogTab() {
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const [view, setView] = useState<AuditView>("all");
-  const [month, setMonth] = useState(() => today.slice(0, 7));
+  const [month, setMonth] = useMonthChoice();
   const monthOpts = useMemo(() => monthOptions(today.slice(0, 7), 24), [today]);
   return (
     <div className="space-y-4">
