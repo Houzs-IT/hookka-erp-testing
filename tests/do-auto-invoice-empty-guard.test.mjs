@@ -123,7 +123,7 @@ const doRow = {
   customerState: null,
   deliveryAddress: "1831-B, JALAN KPB 1",
   contactPerson: "Purchasing",
-  contactPhone: "011-6151 1613",
+  contactPhone: "012-3456 7893",
   customerPOId: null,
   hubId: "hub-h3",
   hubName: "Houzs SRW",

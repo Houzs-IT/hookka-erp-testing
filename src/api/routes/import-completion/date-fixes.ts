@@ -951,7 +951,7 @@ app.post("/create-updated-at-indexes", async (c) => {
 // Repairs the days already bitten by the punch-autofill safety-gate bug: an
 // APPROVED non-production request row that landed BEFORE the worker's
 // punch-out made the blanket COUNT(*) gate skip the whole day, so the punched
-// hours were never logged (the "AUNG KYAW SOE 1.33h day"). Candidates =
+// hours were never logged (the "AAVO KEMA SEMA 1.33h day"). Candidates =
 // punched days whose working_hour_entries are ALL "Non-production (approved)"
 // rows. Apply re-runs the (now fixed) autofill for exactly those days — it
 // generates the punch rows minus the hours the approval already claimed, and

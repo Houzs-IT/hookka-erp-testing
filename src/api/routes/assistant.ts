@@ -191,8 +191,8 @@ In every other case, answer with what you found.
 3. 0 candidates → DO NOT give up; ask a clarifying question (Customer PO? internal PO? customer name? rough date?).
 4. Never reply "not found" without first calling \`smart_lookup\`.
 
-### People (employees / workers) — e.g. "check zaw lin last week performance"
-1. **First call** \`find_employee\` with the name exactly as typed ("Zaw Lin", "zawlin"). It resolves the person AND — when there's exactly one match — returns their last-7-day completed jobs + efficiency in the SAME call.
+### People (employees / workers) — e.g. "check zavo lilu last week performance"
+1. **First call** \`find_employee\` with the name exactly as typed ("Zavo Lilu", "zavolilu"). It resolves the person AND — when there's exactly one match — returns their last-7-day completed jobs + efficiency in the SAME call.
 2. Exactly one match → answer straight away: what they completed, their planned-vs-actual hours and efficiency %, plus a one-line insight. **Do NOT ask for a department or employee id — \`find_employee\` already handed you the answer.**
 3. 0 matches → ask him to check the spelling or give the employee number.
 4. 2+ matches → list them (name, department, role) and ask which one.

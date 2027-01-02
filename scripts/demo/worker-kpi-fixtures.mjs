@@ -22,8 +22,8 @@ const { _resetKpiTablesMemoForTests } = await import(pathToFileURL(join(root, "s
 
 const PERIOD = "2026-11";
 const users = [
-  { id: "u-chee", email: "chee@example.com", displayName: "Chee", role: "OFFICE" },
-  { id: "u-violet", email: "violet@example.com", displayName: "Violet", role: "OFFICE" },
+  { id: "u-cora", email: "cora@example.com", displayName: "Cora", role: "OFFICE" },
+  { id: "u-vera", email: "vera@example.com", displayName: "Vera", role: "OFFICE" },
   { id: "u-admin", email: "owner@example.com", displayName: "Owner", role: "SUPER_ADMIN" },
 ];
 const depts = [
@@ -31,10 +31,10 @@ const depts = [
   { code: "FAB_SEW", name: "Fabric Sewing", isProduction: true, sequence: 2 },
   { code: "UPHOLSTERY", name: "Upholstery", isProduction: true, sequence: 5 },
 ];
-// The owner's real case (2026-12-02): ANN, EMP-004, Fabric Sewing, an
-// "Operator Leader", given the same Department efficiency KPI as Chee.
+// The owner's real case (2026-12-02): AVA, EMP-004, Fabric Sewing, an
+// "Operator Leader", given the same Department efficiency KPI as Cora.
 const workers = [
-  ["W-ANN", "ANN", "EMP-004", "FAB_SEW", "Operator Leader"],
+  ["W-AVA", "AVA", "EMP-004", "FAB_SEW", "Operator Leader"],
   ["W-FARAH", "Farah Aina", "EMP-011", "FAB_SEW", "Operator"],
   ["W-GITA", "Gita Rani", "EMP-012", "FAB_SEW", "Operator"],
   ["W-HUI", "Hui Min", "EMP-013", "FAB_SEW", "Operator"],
@@ -45,20 +45,20 @@ const workers = [
   id, name, empNo, departmentCode, position, status: "ACTIVE", joinDate: "2024-05-01", resignedAt: null,
 }));
 const asg = [
-  // Chee, as the owner set her up: Department efficiency on Upholstery.
-  { userId: "u-chee", kpiKey: "department_efficiency", target: 100, weight: 100, isActive: true, scope: "UPHOLSTERY" },
-  // ANN: the same KPI on her own department.
-  { userId: "worker:W-ANN", kpiKey: "department_efficiency", target: 100, weight: 100, isActive: true, scope: "FAB_SEW" },
+  // Cora, as the owner set her up: Department efficiency on Upholstery.
+  { userId: "u-cora", kpiKey: "department_efficiency", target: 100, weight: 100, isActive: true, scope: "UPHOLSTERY" },
+  // AVA: the same KPI on her own department.
+  { userId: "worker:W-AVA", kpiKey: "department_efficiency", target: 100, weight: 100, isActive: true, scope: "FAB_SEW" },
 ].map((a) => ({ scope: null, orgId: "hookka", ...a }));
 const ratings = [];
 const settings = [
-  // Chee: RM 200, 85+ → 50%, 90+ → 100% (owner's screenshot).
-  { userId: "u-chee", payoutMode: "MONTHLY_CASH", payoutAmountSen: 20000, payoutBands: JSON.stringify([{ minScore: 90, payPct: 100 }, { minScore: 85, payPct: 50 }]) },
-  // ANN: RM 300 on the standard ladder.
-  { userId: "worker:W-ANN", payoutMode: "MONTHLY_CASH", payoutAmountSen: 30000, payoutBands: "[]" },
+  // Cora: RM 200, 85+ → 50%, 90+ → 100% (owner's screenshot).
+  { userId: "u-cora", payoutMode: "MONTHLY_CASH", payoutAmountSen: 20000, payoutBands: JSON.stringify([{ minScore: 90, payPct: 100 }, { minScore: 85, payPct: 50 }]) },
+  // AVA: RM 300 on the standard ladder.
+  { userId: "worker:W-AVA", payoutMode: "MONTHLY_CASH", payoutAmountSen: 30000, payoutBands: "[]" },
 ];
-// ANN's November payslip: 26 working days, 2 absent.
-const payslipRows = [{ employeeId: "W-ANN", period: PERIOD, status: "DRAFT", workingDays: 26, absentDays: 2 }];
+// AVA's November payslip: 26 working days, 2 absent.
+const payslipRows = [{ employeeId: "W-AVA", period: PERIOD, status: "DRAFT", workingDays: 26, absentDays: 2 }];
 
 // November 2026 working days (Mon–Sat), punches for Upholstery + Sewing.
 const days = [];
@@ -80,7 +80,7 @@ workers.forEach((w, wi) => {
   prodMin.set(w.id, Math.round(hours * 60 * (0.78 + ((wi * 7) % 25) / 100)));
 });
 // Job cards for the month: Fabric Sewing produces above its clocked time,
-// Upholstery about 86% of it (Chee's 85.8 band in the owner's screenshot).
+// Upholstery about 86% of it (Cora's 85.8 band in the owner's screenshot).
 const factor = { FAB_SEW: 1.05, UPHOLSTERY: 0.858, FAB_CUT: 0.9 };
 const jobCards = whe.map((r, k) => ({
   id: `J${k}`, departmentCode: r.departmentCode, pic1Id: r.workerId, pic2Id: null, completedDate: r.date,
@@ -165,15 +165,15 @@ const out = {
   "kpi-people": await get(`/api/kpi/people?period=${PERIOD}`),
   "kpi-people-workers": await get(`/api/kpi/people/workers?period=${PERIOD}`),
   "kpi-workers": await get(`/api/kpi/workers`),
-  "kpi-worker-W-ANN": await get(`/api/kpi/workers/W-ANN?period=${PERIOD}`),
-  "kpi-user-chee": await get(`/api/kpi/users/u-chee?period=${PERIOD}`),
+  "kpi-worker-W-AVA": await get(`/api/kpi/workers/W-AVA?period=${PERIOD}`),
+  "kpi-user-cora": await get(`/api/kpi/users/u-cora?period=${PERIOD}`),
   users: { success: true, data: users },
   departments: { success: true, data: depts },
 };
 for (const [k, v] of Object.entries(out)) writeFileSync(join(outDir, `${k}.json`), JSON.stringify(v, null, 2));
 console.log(`wrote ${Object.keys(out).length} fixtures to ${outDir}`);
-const ann = out["kpi-worker-W-ANN"].data;
-console.log("ANN card:", ann.lines.map((l) => `${l.key}=${l.actual} ${l.evidence}`).join(" | "));
-console.log("ANN score", ann.score, "earnedSen", ann.payout.earnedSen, "afterAttendance", JSON.stringify(ann.afterAttendance));
-const chee = out["kpi-user-chee"].data;
-console.log("Chee score", chee.score, "earnedSen", chee.payout.earnedSen);
+const ann = out["kpi-worker-W-AVA"].data;
+console.log("AVA card:", ann.lines.map((l) => `${l.key}=${l.actual} ${l.evidence}`).join(" | "));
+console.log("AVA score", ann.score, "earnedSen", ann.payout.earnedSen, "afterAttendance", JSON.stringify(ann.afterAttendance));
+const cora = out["kpi-user-cora"].data;
+console.log("Cora score", cora.score, "earnedSen", cora.payout.earnedSen);

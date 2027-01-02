@@ -16,7 +16,7 @@ Target GitHub: `github.com/weisiang329-eng/hookka-erp-testing @ main`
 
 ## Cloudflare resources
 
-- **Account**: weisiang329@gmail.com (`27cd35c9d93a9f81daa809d0b800b059`)
+- **Account**: someone@example.com (`27cd35c9d93a9f81daa809d0b800b059`)
   — still current; `wrangler.toml [vars] CF_ACCOUNT_ID` cites this doc as
   the source of record for it.
 - **D1 database**: `hookka-erp-db` (`f17f29b5-b511-4824-a476-34767e5d9001`)

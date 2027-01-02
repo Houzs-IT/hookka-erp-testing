@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // contact-format-phone.test.mjs — PhoneInput split/join must not "blow up" the
 // number. Two operator-visible bugs are pinned here:
-//   1. A "+60" shown against a national-format "011-6151 1613" (trunk 0 kept).
+//   1. A "+60" shown against a national-format "012-3456 7893" (trunk 0 kept).
 //   2. A dial code stacked into the local field ("+60 +60123…") after a paste
 //      or a re-save.
 // Both looked like the phone field was garbled and needed the dialog reopened.
@@ -11,8 +11,8 @@ import assert from "node:assert/strict";
 import { splitPhone, joinPhone, normalizeLocalNumber } from "../src/lib/contact-format.ts";
 
 test("legacy MY number drops the national trunk 0 under +60", () => {
-  assert.deepEqual(splitPhone("011-6151 1613"), { dial: "+60", local: "11-6151 1613" });
-  assert.deepEqual(splitPhone("+60 011-6151 1613"), { dial: "+60", local: "11-6151 1613" });
+  assert.deepEqual(splitPhone("012-3456 7893"), { dial: "+60", local: "12-3456 7893" });
+  assert.deepEqual(splitPhone("+60 012-3456 7893"), { dial: "+60", local: "12-3456 7893" });
   assert.deepEqual(splitPhone("03-1234 5678"), { dial: "+60", local: "3-1234 5678" });
 });
 
@@ -25,7 +25,7 @@ test("a dial code pasted/typed into the local field is not stacked", () => {
 });
 
 test("split → join → split is idempotent (no drift across re-saves)", () => {
-  for (const stored of ["011-6151 1613", "+60 12-345 6789", "+65 8123 4567", "12345678"]) {
+  for (const stored of ["012-3456 7893", "+60 12-345 6789", "+65 8123 4567", "12345678"]) {
     const a = splitPhone(stored);
     const joined = joinPhone(a.dial, a.local);
     const b = splitPhone(joined);

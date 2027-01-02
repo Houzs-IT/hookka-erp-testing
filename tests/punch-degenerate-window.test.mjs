@@ -5,7 +5,7 @@
 // window like 18:01 IN / 18:02 OUT. That is technically "valid" (out > in), and
 // the shift maths turned it into a FULL day's shortfall — docked on top of the
 // absence the same day already carried, because it had no logged hours either.
-// KYAW ZIN OO 2026-07-01: RM78.85 absence + RM70.96 hour dock = RM149.81 for a
+// KEMA ZILU OILU 2026-07-01: RM78.85 absence + RM70.96 hour dock = RM149.81 for a
 // day he was physically at the factory.
 //
 // Rule: a window that yields NO payable minutes at all is a BROKEN PUNCH, not a
@@ -56,7 +56,7 @@ test("a REAL short day is still docked — the guard must not swallow those", ()
 test("a real late arrival is still docked", () => {
   // 09:09 in = 69 minutes late, charged to the MINUTE now (HR 2026-08-02):
   // 69/60 = 1.15h. Under the old ceil-to-15 the same arrival cost 1.25h —
-  // EI PHOO WEI 2026-07-11 was docked the rounded figure.
+  // EAVO PESH WILU 2026-07-11 was docked the rounded figure.
   const r = computePunchShortfallHours("09:09", "18:03");
   assert.equal(r.valid, true);
   assert.equal(r.shortfallHours, 1.15);

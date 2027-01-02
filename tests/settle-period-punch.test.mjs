@@ -108,7 +108,7 @@ test.beforeEach(() => dock._resetDeductionSourceMigForTests());
 test("under-logged shortfall = expected − logged on a partial day", () => {
   assert.equal(dock.computeUnderLoggedShortfallHours(7, 9), 2);
   assert.equal(dock.computeUnderLoggedShortfallHours(8.5, 9), 0.5);
-  assert.equal(dock.computeUnderLoggedShortfallHours(4.7, 9), 4.3); // ZAW LIN-style
+  assert.equal(dock.computeUnderLoggedShortfallHours(4.7, 9), 4.3); // ZAVO LILU-style
 });
 
 test("a full or over day is not under-logged (0)", () => {
@@ -221,15 +221,15 @@ test("a mixed month settles: full days dock nothing; short PUNCH or under-LOG do
   assert.equal(db.__docks.get("W1|2026-06-05").hours, 3);
 });
 
-test("ZAW-LIN style under-logged day auto-docks (no punch, logged < expected)", async () => {
+test("ZAVO-LILU style under-logged day auto-docks (no punch, logged < expected)", async () => {
   const db = mockDb();
   const res = await settleMonth(db, [
-    { workerId: "ZAW", date: "2026-06-10", clockIn: null, clockOut: null, logged: 4.7, expected: 9 },
+    { workerId: "ZAVO", date: "2026-06-10", clockIn: null, clockOut: null, logged: 4.7, expected: 9 },
   ]);
   assert.equal(res.applied, 1);
   assert.equal(res["logged-source"], 1);
   assert.equal(res.dockedHours, 4.3); // 9 − 4.7
-  assert.equal(db.__docks.get("ZAW|2026-06-10").hours, 4.3);
+  assert.equal(db.__docks.get("ZAVO|2026-06-10").hours, 4.3);
 });
 
 test("re-running the month settle is idempotent", async () => {

@@ -139,7 +139,7 @@ export async function autofillWorkingHoursFromPunch(
     return { created: 0 };
 
   // Never overwrite — the office's rows (or a previous punch-out) win.
-  // EXCEPTION (owner report 2026-07-04, the "AUNG KYAW SOE 1.33h day"): rows
+  // EXCEPTION (owner report 2026-07-04, the "AAVO KEMA SEMA 1.33h day"): rows
   // created by an APPROVED non-production request must NOT block the punch
   // rows. When the approval landed BEFORE this autofill ran, the old blanket
   // COUNT(*) gate skipped the whole day and the worker's ~9 punched hours

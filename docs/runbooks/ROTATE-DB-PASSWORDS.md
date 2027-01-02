@@ -76,7 +76,7 @@ presenting the old password.
 | 4 | **This machine** | `.dev.vars` (25 lines, gitignored) | local `wrangler dev` only; nothing in prod reads it |
 
 Cloudflare account for all of the above: `27cd35c9d93a9f81daa809d0b800b059`
-(**Weisiang329@gmail.com**, not the hello@houzscentury.com account).
+(**someone@example.com**, not the hello@houzscentury.com account).
 
 ---
 

@@ -69,9 +69,9 @@ const isBroken = (inHHMM, outHHMM, cfg) => {
 
 test("the broken-punch shapes we actually saw are detected", () => {
   const cfg = DEFAULT_PAY_RULES;
-  assert.equal(isBroken("18:01", "18:02", cfg), true); // KYAW ZIN OO 2026-07-01
-  assert.equal(isBroken("18:01", "18:01", cfg), true); // THI THI AYE 2026-07-01
-  assert.equal(isBroken("07:42", "07:43", cfg), true); // TUN TUN NAING 2026-06-30
+  assert.equal(isBroken("18:01", "18:02", cfg), true); // KEMA ZILU OILU 2026-07-01
+  assert.equal(isBroken("18:01", "18:01", cfg), true); // TEMA TEMA AILU 2026-07-01
+  assert.equal(isBroken("07:42", "07:43", cfg), true); // TINO TINO NAVO 2026-06-30
   assert.equal(isBroken("18:03", "18:00", cfg), true); // inverted (EMP-001 7/04)
 });
 

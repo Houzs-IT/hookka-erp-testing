@@ -7751,7 +7751,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
       { header: "Absence", align: "right", value: (r) => { const p = r as PayslipData; return p.absenceDeductionSen > 0 ? `−${printMoney(p.absenceDeductionSen)}` : "-"; } },
       // Was labelled "Part-month". On a STORED payslip that figure is not a
       // proration at all: the payslips table has no short-hour column, so the
-      // late/short deduction lands in this residual — EI PHOO WEI 2026-07 printed
+      // late/short deduction lands in this residual — EAVO PESH WILU 2026-07 printed
       // −33.35 under "Part-month" and that IS her late/short dock. Naming it for
       // what it is stops HR reading a deduction as a pro-rata.
       // Prefer the REAL field (the backend now attaches it to stored payslips
@@ -8001,7 +8001,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
             <div className="rounded-md border border-[#E2DDD8] overflow-x-auto">
               {/* 2026-05-24 layout fix: 17 columns under w-full squeezed
                   every cell into too little width — employee names wrapped
-                  to two lines (EI PHOO / WEI), OT headers stacked vertical.
+                  to two lines (EAVO PESH / WEI), OT headers stacked vertical.
                   Switch to min-w-max so columns size to content, all
                   cells/headers use whitespace-nowrap, Employee gets a hard
                   min-w-[180px] so abbreviations stay on one line. The

@@ -25,7 +25,7 @@ function makeDb() {
     if (/FROM workers w/.test(sql)) {
       // w2 has no workers row (deleted); the Postgres driver may hand the
       // department back snake_cased, so the handler must read both keys.
-      return [{ id: 'w1', name: 'YE LI SOE', department_code: 'WOOD_CUT' }];
+      return [{ id: 'w1', name: 'YAVO LAVO SEMA', department_code: 'WOOD_CUT' }];
     }
     return []; // snapshot bookkeeping: no fresh snapshot, nothing to write
   };
@@ -60,7 +60,7 @@ test('summary entries carry the worker name and home department', async () => {
   const { status, body } = await call();
   assert.equal(status, 200);
   const w1 = body.data.find((d) => d.workerId === 'w1');
-  assert.equal(w1.name, 'YE LI SOE');
+  assert.equal(w1.name, 'YAVO LAVO SEMA');
   assert.equal(w1.departmentCode, 'WOOD_CUT');
   assert.equal(w1.totalHours, 44);
   assert.deepEqual(w1.byDept, { FAB_SEW: 40, PACKING: 4 });

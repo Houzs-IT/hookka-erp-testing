@@ -61,7 +61,7 @@ const completedCard = {
   status: "COMPLETED",
   completedDate: "2026-11-20",
   pic1Id: "w-7",
-  pic1Name: "ZIN MIN NWE",
+  pic1Name: "ZILU MARL NESH",
 };
 
 // One INSERT for all events of a save, nine values per event.
@@ -77,7 +77,7 @@ const sourceIndex = 7;
 test("a scan that completes a card logs status, date and PIC with source scan", async () => {
   const db = createFakeDb();
   await events.recordScanEvents(db, waitingCard, completedCard, {
-    workerName: "ZIN MIN NWE",
+    workerName: "ZILU MARL NESH",
     sessionUserId: undefined,
   });
   assert.equal(db.batches.length, 1);
@@ -88,7 +88,7 @@ test("a scan that completes a card logs status, date and PIC with source scan", 
   );
   for (const values of rows) {
     assert.equal(values[sourceIndex], "scan");
-    assert.equal(values[actorNameIndex], "ZIN MIN NWE");
+    assert.equal(values[actorNameIndex], "ZILU MARL NESH");
     assert.equal(values[actorUserIdIndex], null);
   }
 });
@@ -96,7 +96,7 @@ test("a scan that completes a card logs status, date and PIC with source scan", 
 test("an office scanner logged in on the dashboard is recorded as the actor user", async () => {
   const db = createFakeDb();
   await events.recordScanEvents(db, waitingCard, completedCard, {
-    workerName: "ZIN MIN NWE",
+    workerName: "ZILU MARL NESH",
     sessionUserId: "user-ec21ff02",
   });
   assert.equal(eventRows(db).length, 3);
@@ -108,7 +108,7 @@ test("an office scanner logged in on the dashboard is recorded as the actor user
 test("a scan that changes nothing on the card writes no event", async () => {
   const db = createFakeDb();
   await events.recordScanEvents(db, completedCard, { ...completedCard }, {
-    workerName: "ZIN MIN NWE",
+    workerName: "ZILU MARL NESH",
     sessionUserId: null,
   });
   assert.equal(db.batches.length, 0);
@@ -121,7 +121,7 @@ test("a failed event batch is dead-lettered for replay, never thrown", async () 
   console.error = () => {};
   try {
     await events.recordScanEvents(db, waitingCard, completedCard, {
-      workerName: "ZIN MIN NWE",
+      workerName: "ZILU MARL NESH",
       sessionUserId: null,
     });
   } finally {

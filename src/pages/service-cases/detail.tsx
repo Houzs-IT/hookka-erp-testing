@@ -1549,7 +1549,7 @@ function CategoryDetailsForm({
 
   // Worker typeahead — empty query shows nothing so the operator gets a
   // clean input rather than a 200-row scroll. Match on name OR empNo so
-  // either reading habit works ("EMP-025" or "Aung Thein Win").
+  // either reading habit works ("EMP-025" or "Aavo Tesh Wesh").
   const [workerSearch, setWorkerSearch] = useState("");
   const workerMatches = useMemo(() => {
     const q = workerSearch.trim().toLowerCase();

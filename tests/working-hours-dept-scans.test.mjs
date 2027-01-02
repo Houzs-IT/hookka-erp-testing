@@ -53,7 +53,7 @@ test("live-segments route: read-only, today only, finished rows + 'now in' line 
   assert.match(p, /since \{x\.from\} — closes at punch-out/);
 });
 
-// Owner check 2026-11-14: MA SAN PAY OO scanned R&D and Fab Sew in the same
+// Owner check 2026-11-14: MAVO SAVO PILU OILU scanned R&D and Fab Sew in the same
 // minute; Floor Live and Working Hours picked different "last" scans.
 test("scans in the same minute are ordered by when they were made, everywhere", () => {
   const files = ["src/api/lib/floor-live-data.ts", "src/api/lib/punch-autofill.ts", "src/api/routes/working-hour-entries.ts", "src/api/routes/worker.ts"];

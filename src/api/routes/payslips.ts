@@ -1378,7 +1378,7 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
     for (const worker of activeWorkers) {
       // Join date. A worker who joined AFTER this period had not started yet —
       // skip them entirely (no payslip for a month before they were hired).
-      // KINM MG HLA joined 2026-06-02, so May must not generate a slip for him.
+      // KILU MUNO HAVO joined 2026-06-02, so May must not generate a slip for him.
       if (
         typeof worker.joinDate === "string" &&
         /^\d{4}-\d{2}-\d{2}$/.test(worker.joinDate) &&

@@ -12,9 +12,9 @@ const DEPTS = [
   { code: "PRODUCTION_SHORTFALL", name: "Production Shortfall", isProduction: 0, sequence: 23 },
 ];
 const WORKERS = [
-  { id: "w1", name: "ZAW LIN", departmentCode: "UPHOLSTERY" },
-  { id: "w2", name: "THI THI AYE", departmentCode: "FAB_CUT" },
-  { id: "w3", name: "KYAW OO", departmentCode: "UPHOLSTERY" },
+  { id: "w1", name: "ZAVO LILU", departmentCode: "UPHOLSTERY" },
+  { id: "w2", name: "TEMA TEMA AILU", departmentCode: "FAB_CUT" },
+  { id: "w3", name: "KEMA OILU", departmentCode: "UPHOLSTERY" },
 ];
 const base = (over = {}) => ({
   nowMin: 10 * 60 + 45,
@@ -101,7 +101,7 @@ test("layout: owner's production order, every department shown, problems first, 
   assert.equal(lay.totals.overHour, 1);
   const issues = floorLiveLayout(data, { issuesOnly: true });
   assert.ok(!issues.nonProduction.some((c) => c.code === "R_AND_D"));
-  assert.equal(floorLiveLayout(data, { q: "zaw" }).nonProduction[0].rows[0].name, "ZAW LIN");
+  assert.equal(floorLiveLayout(data, { q: "zav" }).nonProduction[0].rows[0].name, "ZAVO LILU");
 });
 
 test("wired: route mounted, Operations sub-tab, 5-minute refresh, cards keep their own height", () => {
@@ -160,7 +160,7 @@ test("a closed day: red when the non-production stay ran over an hour before pun
 test("Month / Quarter / Year: saved days summed per worker", () => {
   const day = (date, done, worked, earned, np, over) => ({
     date,
-    workers: [{ id: "w1", name: "ZAW LIN", homeDept: "UPHOLSTERY", dept: "UPHOLSTERY", isProduction: true, clockIn: "08:00", clockOut: "17:00", scannedAt: null, done, workingMinutes: worked, earnedMinutes: earned, effPct: null, nonProdMinutes: np, overHourNonProd: over }],
+    workers: [{ id: "w1", name: "ZAVO LILU", homeDept: "UPHOLSTERY", dept: "UPHOLSTERY", isProduction: true, clockIn: "08:00", clockOut: "17:00", scannedAt: null, done, workingMinutes: worked, earnedMinutes: earned, effPct: null, nonProdMinutes: np, overHourNonProd: over }],
   });
   const [r] = summarizeFloorLive([day("2026-11-02", 10, 480, 300, 70, true), day("2026-11-03", 6, 480, 420, 0, false)]);
   assert.deepEqual(
@@ -168,7 +168,7 @@ test("Month / Quarter / Year: saved days summed per worker", () => {
     { days: 2, done: 16, effPct: 75, nonProdMinutes: 70, overHourDays: 1 },
   );
   const cards = summaryLayout({ departments: [{ code: "UPHOLSTERY", name: "Upholstery", isProduction: true, sequence: 9 }], rows: [r] });
-  assert.equal(cards[0].rows[0].name, "ZAW LIN");
+  assert.equal(cards[0].rows[0].name, "ZAVO LILU");
 });
 
 test("period windows: month, year, range; never past today", () => {
