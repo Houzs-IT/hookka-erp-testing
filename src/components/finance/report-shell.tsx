@@ -8,8 +8,8 @@
 // ---------------------------------------------------------------------------
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Download, Maximize2, Minimize2 } from "lucide-react";
+import { useTodayMY } from "@/lib/use-today";
 import { useEscapeClose } from "@/lib/escape-stack";
-import { todayYmdMY } from "@/lib/utils";
 import { codesInRange, periodGroup, periodKind, periodLabel, periodShort, stepPeriod, type PeriodKind } from "@/lib/finance-reports";
 
 // A popover that closes on Esc and on a click outside its box.
@@ -65,7 +65,8 @@ export function PeriodStepper({
   onChange: (key: string) => void;
   today?: string;
 }) {
-  const now = today ?? todayYmdMY();
+  const thisDay = useTodayMY();
+  const now = today ?? thisDay;
   const { open, setOpen, boxRef } = usePopover();
   const [tab, setTab] = useState<PeriodKind | null>(null);
   const prev = stepPeriod(value, -1, options);

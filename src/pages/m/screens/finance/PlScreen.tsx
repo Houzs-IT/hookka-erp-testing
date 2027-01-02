@@ -14,8 +14,8 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CalendarRange, CloudOff, Columns3, FileSpreadsheet, ListTree, PieChart } from "lucide-react";
+import { useTodayMY } from "@/lib/use-today";
 import { useCachedJson } from "@/lib/cached-fetch";
-import { todayYmdMY } from "@/lib/utils";
 import { monthOptions, periodLabel } from "@/lib/finance-reports";
 import { plStatementAoa, plStatementNames } from "@/lib/finance-report-exports";
 import { fyKey, fyqKey, fyQuarters } from "@/lib/fiscal-year";
@@ -52,7 +52,7 @@ function Statement({ line, setLine, basis, setBasis, picked, setPicked, open }: 
   picked: string | null; setPicked: (p: string) => void; open: (view: string) => void;
 }) {
   const back = useBack("/m/finance");
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const ym = today.slice(0, 7);
   const months = monthOptions(ym, 18);
   const fiscal = useFiscalYears();

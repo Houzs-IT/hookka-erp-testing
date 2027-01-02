@@ -6,9 +6,10 @@ import { useNavigate } from "react-router-dom";
 import {
   CircleAlert, ClipboardCheck, ExternalLink, Factory, Receipt, RotateCw, ShoppingBag, ShoppingCart, TrendingUp, Truck, type LucideIcon,
 } from "lucide-react";
+import { useTodayMY } from "@/lib/use-today";
 import { usePermissions } from "@/lib/use-permission";
 import { useCachedJson } from "@/lib/cached-fetch";
-import { formatCurrency, todayYmdMY } from "@/lib/utils";
+import { formatCurrency } from "@/lib/utils";
 import { M } from "../../theme";
 import { dayLabel, type Period } from "../../../dashboards/dashboard-shared-lib";
 import { pickCat } from "../../../dashboard-b/revenue-split";
@@ -188,7 +189,8 @@ export function DeptRevenueCard({ d, period, onPeriod }: { d: OpsData; period: P
   // Accessory is offered only when some department carries Accessory value (desktop CatToggle withAccessory).
   const cat: OpsRevCat = cat0 === "accessory" && !withAcc ? "all" : cat0;
   const rows = useMemo(() => deptRevenueRows(data, cat, period.day), [data, cat, period.day]);
-  const workDays = useMemo(() => deptWorkDays(data, todayYmdMY()), [data]);
+  const today = useTodayMY();
+  const workDays = useMemo(() => deptWorkDays(data, today), [data, today]);
   const dayPicked = !!period.day && data?.granularity === "day" && (data.revenue ?? []).some((b) => b.bucket === period.day);
   const pickDay = (day: string) => onPeriod({ mode: "monthly", month: period.month, day: period.day === day ? undefined : day });
   const openRow = open ? rows.find((r) => r.code === open) : null;
@@ -238,7 +240,7 @@ export function DeptRevenueCard({ d, period, onPeriod }: { d: OpsData; period: P
       </OGCard>
 
       {open && openRow && data ? (
-        <DeptRevenueSheet data={data} code={open} cat={cat} period={period} todayMY={todayYmdMY()} workDays={workDays} pickDay={pickDay} onClose={() => setOpen(null)} />
+        <DeptRevenueSheet data={data} code={open} cat={cat} period={period} todayMY={today} workDays={workDays} pickDay={pickDay} onClose={() => setOpen(null)} />
       ) : null}
     </>
   );

@@ -7,9 +7,9 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CloudOff, ListTree, Scale } from "lucide-react";
+import { useTodayMY, useMonthChoice } from "@/lib/use-today";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { fmtDocDate } from "@/lib/finance-daily";
-import { todayYmdMY } from "@/lib/utils";
 import { COMPANY } from "@/lib/constants";
 import { asAtDate, checkLabel, monthOptions, periodLabel, tbSections } from "@/lib/finance-reports";
 import { trialBalanceExport } from "@/lib/finance-report-exports";
@@ -28,9 +28,9 @@ type TbResp = { success?: boolean; error?: string; data?: { rows: TbRow[]; total
 export function TrialBalanceScreen() {
   const back = useBack("/m/finance");
   const navigate = useNavigate();
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const months = monthOptions(today.slice(0, 7), 24);
-  const [ym, setYm] = useState(months[0]);
+  const [ym, setYm] = useMonthChoice();
   const asOf = asAtDate(ym, today);
   const companies = useCompanyOptions();
   const real = companies.filter((o) => o.value !== "");

@@ -5,8 +5,8 @@
 // ---------------------------------------------------------------------------
 import { useMemo, useState } from "react";
 import { CloudOff, PieChart } from "lucide-react";
+import { useTodayMY } from "@/lib/use-today";
 import { useCachedJson } from "@/lib/cached-fetch";
-import { todayYmdMY } from "@/lib/utils";
 import { CS_COLOURS } from "@/lib/finance-chart-look";
 import { useFiscalYears } from "@/pages/accounting/use-fiscal-years";
 import { FinCard, FinScreen, FinSheet, FinSkel, FinState, type SheetRow } from "./fin-kit";
@@ -21,7 +21,7 @@ type Meas = "spend" | "purchase" | "closing";
 const MEAS: { k: Meas; l: string }[] = [{ k: "spend", l: "Spend" }, { k: "purchase", l: "Purchase" }, { k: "closing", l: "Closing stock" }];
 export function PlCost({ line, setLine }: { line: Line; setLine: (l: Line) => void }) {
   const back = useBack("/m/finance/pl");
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const thisMonth = today.slice(0, 7);
   const fiscal = useFiscalYears();
   const recent = useMemo(() => (fiscal?.years ?? []).filter((y) => y.startYm <= thisMonth).slice(-2), [fiscal, thisMonth]);

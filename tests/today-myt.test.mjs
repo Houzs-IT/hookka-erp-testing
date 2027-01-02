@@ -9,12 +9,11 @@ process.env.TZ = "Asia/Kuala_Lumpur"; // the office browser
 // 2027-01-01 03:00 in Malaysia is still 2026-12-31 in UTC.
 mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-01T03:00:00+08:00") });
 
-const { CUR_YM, monthWindow, stateKpiTile } = await import("../src/pages/dashboards/dashboard-widgets-lib.ts");
+const { monthWindow, stateKpiTile } = await import("../src/pages/dashboards/dashboard-widgets-lib.ts");
 const prototype = (await import("../src/api/routes/dashboard-prototype.ts")).default;
 
 test("the dashboard opens on January, not December", () => {
-  assert.equal(CUR_YM, "2027-01");
-  assert.deepEqual(monthWindow(CUR_YM), { from: "2027-01-01", to: "2027-01-01" });
+  assert.deepEqual(monthWindow("2027-01"), { from: "2027-01-01", to: "2027-01-01" });
   assert.equal(stateKpiTile("2026-12", 5, "2026-12-31", 9).past, true);
 });
 

@@ -21,6 +21,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { CloudOff, History, Receipt, SearchX, ShieldCheck, Sigma } from "lucide-react";
+import { useTodayMY, useMonthChoice } from "@/lib/use-today";
 import { useCachedJson } from "@/lib/cached-fetch";
 import type { APAgingEntry, ARAgingEntry, AgingDocDetail } from "@/types";
 import { otherPartyAgingRows, type OtherPartyAgingBill } from "@/lib/other-party-aging-rows";
@@ -28,7 +29,6 @@ import { daysUntil, dueTone, monthBucket, nextDueOf, overdueSen } from "@/lib/ag
 import { asAtDate, monthOptions } from "@/lib/finance-reports";
 import type { OpeningCredits } from "@/lib/aging-opening-credits";
 import { useCompanyOptions } from "@/pages/accounting/shared";
-import { todayYmdMY } from "@/lib/utils";
 import { AGING_BUCKETS, agingBarWidths, agingRowTotal, agingTotals, uniqueInvoiceIds } from "./m-finance-lib";
 import { FinBanner, FinCard, FinChips, FinDoc, FinHero, FinLabel, FinScreen, FinSearch, FinSkel, FinState, FinStep, type DocLine, type DocRef, type Tile } from "./fin-kit";
 import { AGE_COLOURS, F, dayMon, docAmt, monYear, rm, tile } from "./fin-format";
@@ -56,10 +56,10 @@ const TONE_PILL = { overdue: ["Overdue", "#9A3A2D", "#F9E1DA"], soon: ["Due with
 export function AgingScreen({ side, onBack, nav, title }: { side: "debtor" | "creditor"; onBack: () => void; nav?: ReactNode; title?: string }) {
   const navigate = useNavigate();
   const cred = side === "creditor";
-  const today = todayYmdMY();
+  const today = useTodayMY();
   const months = useMemo(() => monthOptions(today.slice(0, 7), 18), [today]); // newest first
-  const [mi, setMi] = useState(0);
-  const ym = months[mi];
+  const [ym, setYm] = useMonthChoice();
+  const mi = months.indexOf(ym);
   const asOf = asAtDate(ym, today);
   const hist = asOf < today;
   const companies = useCompanyOptions();
@@ -218,8 +218,8 @@ export function AgingScreen({ side, onBack, nav, title }: { side: "debtor" | "cr
     <FinStep
       l={`As at ${monYear(ym)}${hist ? " month end" : ""}`}
       s={hist ? "Historical month end" : "Today"}
-      onPrev={mi < months.length - 1 ? () => { setMi(mi + 1); setOpen(null); } : undefined}
-      onNext={mi > 0 ? () => { setMi(mi - 1); setOpen(null); } : undefined}
+      onPrev={mi < months.length - 1 ? () => { setYm(months[mi + 1]); setOpen(null); } : undefined}
+      onNext={mi > 0 ? () => { setYm(months[mi - 1]); setOpen(null); } : undefined}
     />
   );
   const search = (

@@ -7,7 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  CUR_YM, monthWindow, dispatchChain, pendingDeliveryTotalSen, orderPipeline,
+  monthWindow, dispatchChain, pendingDeliveryTotalSen, orderPipeline,
   complianceSummary, deptBacklogRows, completedHeadline, stateTags, plantLoad,
   capacityPerWorkerMin, toQuarterly, fabricView, customerRevenue,
   concentrationShares, financeRatios,
@@ -61,8 +61,7 @@ test("widgetPeriod: a year reads that year, a calendar quarter its quarter, anyt
 
 // ---- /dashboard formulas ----------------------------------------------------
 
-test("CUR_YM and monthWindow", () => {
-  assert.match(CUR_YM, /^\d{4}-\d{2}$/);
+test("monthWindow", () => {
   assert.deepEqual(monthWindow("2026-02", "2026-09"), { from: "2026-02-01", to: "2026-02-28" });
   assert.deepEqual(monthWindow("2024-02", "2026-09"), { from: "2024-02-01", to: "2024-02-29" });
 });

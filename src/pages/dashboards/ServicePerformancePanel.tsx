@@ -1,3 +1,4 @@
+import { useTodayMY } from "@/lib/use-today";
 import { NUMBERS_NOT_LOADED } from "@/lib/load-failures";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import { useSeriesToggle } from "./use-series-toggle";
@@ -100,8 +101,9 @@ function ServicePerformancePanelImpl({
     const median = ds.length ? (ds.length % 2 ? ds[(ds.length - 1) / 2] : (ds[ds.length / 2 - 1] + ds[ds.length / 2]) / 2) : null;
     return { bands, median, max: Math.max(1, ...bands.map((b) => b.count)) };
   }, [closedNow]);
+  const thisMonth = useTodayMY().slice(0, 7);
   const closeMonthly = useMemo(() => {
-    const end = (period.mode === "range" ? (period.to ?? "") : period.month).slice(0, 7) || ymd(new Date()).slice(0, 7);
+    const end = (period.mode === "range" ? (period.to ?? "") : period.month).slice(0, 7) || thisMonth;
     const out: { m: string; ym: string; "Avg days": number | null; Closed: number }[] = [];
     for (let i = 5; i >= 0; i--) {
       const d = new Date(Number(end.slice(0, 4)), Number(end.slice(5, 7)) - 1 - i, 1);
@@ -110,7 +112,7 @@ function ServicePerformancePanelImpl({
       out.push({ m: monthLabel(ym).slice(0, 3), ym, "Avg days": avgClose(cs).avg, Closed: cs.length });
     }
     return out;
-  }, [cases, period]);
+  }, [cases, period, thisMonth]);
 
   const open = useMemo(() => cases.filter((c) => OPEN.has(c.status)), [cases]);
   const openedInFocus = useMemo(() => cases.filter((c) => inFocus(period, c.createdDate)), [cases, period]);

@@ -9,11 +9,11 @@
 // The layout and totals: src/lib/bs-monthly.ts.
 // ---------------------------------------------------------------------------
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useTodayMY } from "@/lib/use-today";
 import { FinanceTitleActions } from "@/components/finance/title-actions";
 import { ReportFrame, ReportToolbar } from "@/components/finance/report-shell";
 import { COMPANY } from "@/lib/constants";
 import { fmtAmt } from "@/lib/finance-reports";
-import { todayYmdMY } from "@/lib/utils";
 import { groupBsEntries } from "@/lib/bs-groups";
 import { buildBsMatrix, fyMonthsShown, type BsMatrixRow, type BsMonthEntry } from "@/lib/bs-monthly";
 import type { BsSection } from "@/lib/bs-section";
@@ -58,7 +58,7 @@ async function loadSheet(
 
 export function MonthlyBalanceSheet({ company, toolbar }: { company: string; toolbar?: ReactNode }) {
   const fiscal = useFiscalYears();
-  const curYm = todayYmdMY().slice(0, 7);
+  const curYm = useTodayMY().slice(0, 7);
   const years = useMemo(() => fiscal?.years ?? [], [fiscal]);
   const [pick, setPick] = useState<string | null>(null);
   // The year shown: the one picked, else the current one.

@@ -42,7 +42,7 @@ test("the stepper steps only to periods the report offers; a closed end fades to
   assert.match(s, /onClick=\{\(\) => canNext && onChange\(next\)\}/);
   assert.match(s, /opacity-\[\.35\]/);
   assert.match(s, /\{periodLabel\(value, now\)\}/, "the label reads Oct 2026 · so far");
-  assert.match(s, /const now = today \?\? todayYmdMY\(\);/, "today is Malaysia's today");
+  assert.match(s, /const thisDay = useTodayMY\(\);\s+const now = today \?\? thisDay;/, "today is Malaysia's today");
   assert.match(s, /kinds\.length > 1 &&/, "the Month / Quarter / Full Year tabs only where a report reads more than months");
 });
 

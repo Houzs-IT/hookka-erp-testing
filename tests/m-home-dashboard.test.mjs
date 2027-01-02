@@ -484,8 +484,8 @@ test("the Home date, greeting and today follow the Malaysia clock, not the phone
   const dir = "../src/pages/m/screens/dashboard/";
   const home = readFileSync(new URL(dir + "HomeDashboard.tsx", import.meta.url), "utf8");
   const hooks = readFileSync(new URL(dir + "hooks.ts", import.meta.url), "utf8");
-  assert.match(home, /const today = todayYmdMY\(\);/, "the shell's today is the Malaysia date");
-  assert.match(hooks, /resolvePeriod\(raw, months, todayYmdMY\(\)/, "the period a bare URL opens on is the Malaysia date");
+  assert.match(home, /const today = useTodayMY\(\);/, "the shell's today is the Malaysia date");
+  assert.match(hooks, /const today = useTodayMY\(\);\s+const period = useMemo\(\(\) => resolvePeriod\(raw, months, today,/, "the period a bare URL opens on is the Malaysia date");
   assert.doesNotMatch(home, /ymd\(new Date\(\)\)/);
   assert.doesNotMatch(hooks, /ymd\(new Date\(\)\)/);
 });

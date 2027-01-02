@@ -1,12 +1,13 @@
 import { memo, useMemo, useState } from "react";
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useTodayMY } from "@/lib/use-today";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { formatCurrency } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useProductionRevenue } from "./use-production-revenue";
 import { DashModal } from "./DashModal";
 import { useSeriesToggle } from "./use-series-toggle";
-import { CC_AXIS_LINE, CC_TICK, fmtN, fmtRMAxis, monthLabel, shiftMonth, widgetPeriod, ymd, type Period } from "./dashboard-shared-lib";
+import { CC_AXIS_LINE, CC_TICK, fmtN, fmtRMAxis, monthLabel, shiftMonth, widgetPeriod, type Period } from "./dashboard-shared-lib";
 import { parseDashPeriod } from "../../api/lib/dash-period";
 import type { Overview } from "./dashboard-widgets-lib";
 import { statusLabel } from "@/lib/status-labels";
@@ -51,7 +52,7 @@ function Stat({ label, value, sub, tone, onClick }: { label: string; value: stri
 }
 
 function PurchasingPanelImpl({ period }: { period: Period }) {
-  const [today] = useState(() => ymd(new Date()));
+  const today = useTodayMY();
   const key = widgetPeriod(period);
   const { months, prevMonths, dp } = useMemo(() => {
     const d = parseDashPeriod(key);

@@ -9,7 +9,7 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { CloudOff, Columns3, ListTree, Pencil, TrendingUp } from "lucide-react";
-import { todayYmdMY } from "@/lib/utils";
+import { useTodayMY } from "@/lib/use-today";
 import { FULL_PAGE_STATE } from "../../lib/phone-screens";
 import { FinScreen, FinSkel, FinState } from "./fin-kit";
 import { FinFresh } from "./fin-fresh";
@@ -26,7 +26,7 @@ export function ForecastScreen() {
   const navigate = useNavigate();
   const [qs, setQs] = useSearchParams();
   const byMonth = qs.get("view") === "months";
-  const ym = todayYmdMY().slice(0, 7);
+  const ym = useTodayMY().slice(0, 7);
   const m = usePlMonths({ line: "all", basis: "invoice", end: ym, n: 1, forecast: true });
   const flips = useFlips(1);
   const [sheet, setSheet] = useState<"month" | "more" | null>(null);

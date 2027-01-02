@@ -19,7 +19,7 @@ const bar = (src) => src.slice(src.indexOf("<FinanceTitleActions>"), src.indexOf
 
 test("Stock Take: the month and the same four buttons on the title row; the lists in the v2 look", () => {
   const b = bar(st);
-  assert.match(b, /<PeriodStepper value=\{ym\} options=\{monthOptions\(todayYmdMY\(\)\.slice\(0, 7\), 18\)\} onChange=\{setYm\} \/>/);
+  assert.match(b, /<PeriodStepper value=\{ym\} options=\{monthOptions\(today\.slice\(0, 7\), 18\)\} onChange=\{setYm\} \/>/);
   assert.match(b, /onClick=\{runAliasSeed\}/);
   assert.match(b, /onClick=\{handleExportTemplate\}/);
   assert.match(b, /if \(f\) void handleImportFile\(f\);/);

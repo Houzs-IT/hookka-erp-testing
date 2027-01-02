@@ -163,7 +163,7 @@ test("Department Revenue keeps the API's department order; Accessory is offered 
   assert.match(src, /\["all", "All"\], \["bedframe", "Bedframe"\], \["sofa", "Sofa"\]/);
   assert.match(src, /\["accessory", "Accessory"\]/);
   assert.match(src, /hasAccessory\(data\)/, "the desktop's withAccessory rule: only when accessory value exists");
-  assert.match(src, /deptWorkDays\(data, todayYmdMY\(\)\)/, "the average divides by the desktop's working days, on the Malaysia date");
+  assert.match(src, /const today = useTodayMY\(\);\s+const workDays = useMemo\(\(\) => deptWorkDays\(data, today\)/, "the average divides by the desktop's working days, on the Malaysia date");
 });
 
 test("HK-0148: each department row carries its sets, for the picked day or the period, by category", () => {
@@ -791,7 +791,7 @@ test("Daily Report shows the report's own date from the server, never the select
   const a = read("HomeOpsA.tsx");
   assert.match(a, /data\?\.today \? <span/, "nothing is shown until the report says its date");
   assert.match(a, /dayLabel\(data\.today\)/);
-  assert.doesNotMatch(a, /dayLabel\(todayYmdMY\(\)\)/);
+  assert.doesNotMatch(a, /dayLabel\((?:todayYmdMY\(\)|today)\)/);
 });
 
 test("Daily production revenue has the design's plain legend toggles and an Avg key, not boxed tiles", () => {
