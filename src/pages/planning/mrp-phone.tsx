@@ -220,7 +220,7 @@ export function MrpPhone(p: Props) {
           {showUnplanned && <ul className="list-disc space-y-1 pl-5 font-normal text-[#374151]">{p.unplanned.map((u, i) => <li key={i} className="break-words">{u}</li>)}</ul>}
         </div>
       )}
-      {p.picked > 0 && <div data-bulk-bar className="fixed inset-x-3 bottom-[96px] z-40">
+      {p.picked > 0 && <div data-bulk-bar className="fixed inset-x-3 bottom-[calc(96px+var(--update-card-h,0px))] z-40">
         <button type="button" className="h-12 w-full rounded-xl bg-[#6B5C32] text-[15px] font-bold text-white shadow-lg disabled:opacity-100 disabled:bg-[#B9AE95]" disabled={p.busy} onClick={p.onProceed}>
           Proceed PO ({p.picked})
         </button>

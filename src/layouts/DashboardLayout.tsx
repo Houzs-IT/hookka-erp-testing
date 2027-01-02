@@ -234,7 +234,7 @@ export default function DashboardLayout() {
             <LoadNotice />
           </div>
           {/* Extra bottom padding on phones so content clears the bottom nav. */}
-          <main className="p-4 pb-24 md:p-6 print:!p-0">
+          <main className="p-4 [padding-bottom:calc(6rem+var(--update-card-h,0px))] md:p-6 md:[padding-bottom:calc(1.5rem+var(--update-card-h,0px))] print:!p-0">
             {phoneOnDesktop && (
               <a
                 href="/m"

@@ -560,13 +560,13 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
             minHeight: "100dvh",
             paddingBottom: layout.hasBottomNavigation
               ? aboveTabBar(22)
-              : "calc(24px + env(safe-area-inset-bottom))",
+              : "calc(24px + env(safe-area-inset-bottom) + var(--update-card-h, 0px))",
             position: "relative",
             // Sideways overflow is cut in touch-targets.css ([data-mobile-content]): a phone without "clip" needs a second rule.
           }}
         >
-          {/* In the page, not over it: document screens keep their action buttons at the bottom. */}
-          {newVersion ? <NewVersionBar inline /> : null}
+          {/* Above the tabs; the page and its docked buttons move up by the card's height. */}
+          {newVersion ? <NewVersionBar place={layout.hasBottomNavigation ? "phoneApp" : "tabletApp"} /> : null}
           <HighlightFromUrl />
           <UpdatingHint />
           <LoadNotice />

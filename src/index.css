@@ -209,3 +209,6 @@ table tbody tr:hover {
     animation: none;
   }
 }
+
+/* The shared task sheet (components/ui/task-sheet.tsx) rises as it opens. */
+@keyframes task-sheet-in { from { transform: translateY(16px); opacity: 0; } }

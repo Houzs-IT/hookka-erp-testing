@@ -36,6 +36,8 @@ export const isReportReason = (v: unknown): v is ReportReason =>
 export type ReportWords = {
   message: string;
   person: string;
+  /** Who receives it. */
+  to: string;
   reasons: Record<ReportReason, string>;
   note: string;
   send: string;
@@ -47,6 +49,7 @@ export type ReportWords = {
 export const REPORT_WORDS: ReportWords = {
   message: "Report message",
   person: "Report this person",
+  to: "Your report goes to the management.",
   reasons: REASON_LABELS,
   note: "Note (optional)",
   send: "Send report",

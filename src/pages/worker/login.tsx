@@ -31,7 +31,7 @@
 // ============================================================
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { IdCard, Delete, Sun, Moon } from "lucide-react";
+import { IdCard, Delete, Sun, Moon, KeyRound } from "lucide-react";
 import { useT, workerError } from "@/lib/worker-i18n";
 import { safeNextPath } from "@/lib/safe-next";
 import { canonEmp } from "@/lib/emp-no";
@@ -754,6 +754,8 @@ export default function WorkerLoginPage() {
 
         {/* frosted sheet */}
         <div
+          // Forgot PIN opens at its top, not where the keypad was scrolled to.
+          key={mode === "reset" ? "reset" : "signin"}
           style={{
             position: "relative",
             flex: 1,
@@ -767,10 +769,15 @@ export default function WorkerLoginPage() {
             overflowY: "auto",
           }}
         >
+          {mode === "reset" && (
+            <div aria-hidden="true" style={{ display: "flex", alignItems: "center", justifyContent: "center", width: "56px", height: "56px", borderRadius: "16px", marginBottom: "16px", background: p.keyBg, border: `1px solid ${p.fieldBorder}` }}>
+              <KeyRound size={26} color={p.accent} />
+            </div>
+          )}
           <h2
             style={{
               margin: "0 0 4px",
-              fontSize: "21px",
+              fontSize: mode === "reset" ? "24px" : "21px",
               fontWeight: 800,
               color: p.title,
               letterSpacing: "-.3px",
@@ -794,7 +801,7 @@ export default function WorkerLoginPage() {
               ? t("login.signInDesc")
               : mode === "setup"
                 ? t("login.setupDesc")
-                : t("login.phoneLast4")}
+                : t("login.resetDesc")}
           </p>
 
           {notice && (
@@ -936,7 +943,8 @@ export default function WorkerLoginPage() {
               </p>
 
               {/* Forgot PIN? */}
-              <div
+              <button
+                type="button"
                 onClick={() => {
                   setMode("reset");
                   setNotice(null);
@@ -944,18 +952,23 @@ export default function WorkerLoginPage() {
                   setPin2("");
                   setError(null);
                 }}
-                role="button"
                 style={{
+                  display: "block",
+                  width: "100%",
+                  minHeight: "44px",
+                  background: "transparent",
+                  border: 0,
+                  fontFamily: "inherit",
                   textAlign: "center",
-                  margin: "16px 0 8px",
-                  fontSize: "12.5px",
+                  margin: "6px 0 0",
+                  fontSize: "14px",
                   color: p.accent,
                   fontWeight: 600,
                   cursor: "pointer",
                 }}
               >
                 {t("login.forgotPin")}
-              </div>
+              </button>
               <a
                 href={PRIVACY_POLICY_URL.worker}
                 target="_blank"
@@ -1046,13 +1059,13 @@ export default function WorkerLoginPage() {
 
           {/* ----- mode = reset ----- */}
           {mode === "reset" && (
-            <form onSubmit={handleReset} style={formStyle}>
+            <form onSubmit={handleReset} style={{ ...formStyle, paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 20px)" }}>
               <Field p={p} label={t("login.empNo")}>
                 <input
                   type="text"
                   value={empNo}
                   onChange={(e) => setEmpNo(e.target.value)}
-                  style={textInputStyle(p)}
+                  style={resetInputStyle(p)}
                   placeholder="EMP-088"
                 />
               </Field>
@@ -1066,7 +1079,7 @@ export default function WorkerLoginPage() {
                   onChange={(e) =>
                     setPhoneLast4(e.target.value.replace(/\D/g, ""))
                   }
-                  style={textInputStyle(p)}
+                  style={resetInputStyle(p)}
                   placeholder="1234"
                 />
               </Field>
@@ -1078,7 +1091,7 @@ export default function WorkerLoginPage() {
                   maxLength={6}
                   value={pin}
                   onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
-                  style={textInputStyle(p)}
+                  style={resetInputStyle(p)}
                   placeholder="••••••"
                 />
               </Field>
@@ -1090,12 +1103,12 @@ export default function WorkerLoginPage() {
                   maxLength={6}
                   value={pin2}
                   onChange={(e) => setPin2(e.target.value.replace(/\D/g, ""))}
-                  style={textInputStyle(p)}
+                  style={resetInputStyle(p)}
                   placeholder="••••••"
                 />
               </Field>
               {error && <ErrorBanner>{error}</ErrorBanner>}
-              <button type="submit" disabled={loading} className={btnPrimary}>
+              <button type="submit" disabled={loading} className={btnPrimary} style={{ minHeight: "52px", borderRadius: "16px", fontSize: "16px" }}>
                 {loading ? t("common.loading") : t("login.resetSubmit")}
               </button>
               <button
@@ -1108,7 +1121,7 @@ export default function WorkerLoginPage() {
                   setPhoneLast4("");
                   setError(null);
                 }}
-                style={backLinkStyle(p)}
+                style={{ ...backLinkStyle(p), minHeight: "44px", fontSize: "14px" }}
               >
                 {t("common.back")}
               </button>
@@ -1219,6 +1232,11 @@ function textInputStyle(p: Palette): React.CSSProperties {
     color: p.input,
     letterSpacing: ".3px",
   };
+}
+
+/** Forgot PIN: taller boxes, and 16px text so an iPhone does not zoom into them. */
+function resetInputStyle(p: Palette): React.CSSProperties {
+  return { ...textInputStyle(p), minHeight: "52px", borderRadius: "14px", fontSize: "16px" };
 }
 
 function backLinkStyle(p: Palette): React.CSSProperties {

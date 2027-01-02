@@ -213,7 +213,7 @@ export function StockInOutTab({
       <div
         style={{
           position: "sticky",
-          bottom: layout.hasBottomNavigation ? aboveTabBar(14) : 12,
+          bottom: layout.hasBottomNavigation ? aboveTabBar(14) : "calc(12px + var(--update-card-h, 0px))",
           zIndex: 5,
           marginTop: 14,
           padding: "10px 12px",

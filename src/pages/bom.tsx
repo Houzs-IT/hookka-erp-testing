@@ -6244,7 +6244,7 @@ export default function BOMManagementPage() {
         <div
           role="region"
           aria-label="Bulk activate drafts"
-          className="fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 flex items-center gap-3 rounded-xl border border-[#E2DDD8] bg-white px-4 py-3 shadow-lg sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2"
+          className="fixed inset-x-4 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+var(--update-card-h,0px))] z-40 flex items-center gap-3 rounded-xl border border-[#E2DDD8] bg-white px-4 py-3 shadow-lg sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2"
         >
           <span className="text-sm font-medium text-[#111827] whitespace-nowrap">
             {checkedDraftCodes.size} draft{checkedDraftCodes.size === 1 ? "" : "s"} selected

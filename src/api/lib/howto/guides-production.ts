@@ -192,7 +192,7 @@ export const GUIDES: HowToGuide[] = [
       `Production workers, on their own phone with their own employee number + 6-digit PIN (the worker portal, not an ERP user account).`,
     permission: ["worker-portal:use"],
     page: "/worker/login",
-    sidebar: "Not in the ERP sidebar — the worker opens /worker/login on the ERP website on the phone (add it to the home screen).",
+    sidebar: "Not in the ERP sidebar — the worker opens /worker/login on the ERP website on the phone, or in the Hookka Worker app.",
     steps: [
       {
         do: `On the phone open the ERP website at /worker/login. Type your "Employee No", then tap your 6-digit "PIN" on the keypad.`,

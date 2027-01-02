@@ -142,6 +142,9 @@ const dict: Dict = {
   'login.phoneLast4Required': {
     en: 'Enter the last 4 digits of your phone number',
   },
+  'login.resetDesc': {
+    en: 'Enter the last 4 digits of your phone number, then choose a new PIN.',
+  },
   'login.resetSubmit': {
     en: 'Set new PIN',
   },
@@ -679,16 +682,16 @@ const dict: Dict = {
 
   // ---- a newer version of the app ----
   'update.ready': {
-    en: 'A newer version is ready. It will load by itself when you are free.',
+    en: 'Update ready',
   },
   'update.refresh': {
-    en: 'Refresh now',
+    en: 'Update now',
   },
   'update.later': {
     en: 'Later',
   },
   'update.title': {
-    en: 'Refresh now?',
+    en: 'Update now?',
   },
   'update.ask': {
     en: 'Anything typed or picked here and not saved will be lost.',
@@ -1006,6 +1009,12 @@ const dict: Dict = {
   'me.removal.keep': {
     en: "Records the law requires the company to keep are kept until that period ends.",
   },
+  'me.removal.sentTitle': {
+    en: 'Request sent',
+  },
+  'me.removal.done': {
+    en: 'Done',
+  },
   'me.removal.send': {
     en: "Send request",
   },
@@ -1256,6 +1265,9 @@ const dict: Dict = {
   },
   'report.person': {
     en: 'Report this person',
+  },
+  'report.to': {
+    en: 'Your report goes to the management.',
   },
   'report.rude': {
     en: 'Rude or threatening',

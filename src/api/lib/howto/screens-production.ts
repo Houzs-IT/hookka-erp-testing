@@ -685,7 +685,7 @@ export const SCREENS: ScreenEntry[] = [
     path: "/worker",
     title: "Worker Portal — Home",
     purpose: "The shop-floor worker's phone home screen: clock in / out (photo + location), today's counts, announcements from the office, shortcuts to scan a job card, the quality check and reporting a problem, the department hours card and the personal efficiency dashboard. Uses the worker's own PIN login, not an ERP user account.",
-    sidebar: "Not in the ERP sidebar. On the phone open the ERP website at /worker (it sends you to /worker/login first) and add it to the home screen. The bottom bar has Home, History, Team (leaders only), Scan, Pay and Me.",
+    sidebar: "Not in the ERP sidebar. On the phone open the ERP website at /worker (it sends you to /worker/login first), or use the Hookka Worker app. The bottom bar has Home, History, Team (leaders only), Scan, Pay and Me.",
     sections: ["Worker Portal", "Announcements", "Hours worked today", "Pieces done today", "Employee Detail Dashboard", "Working Hours", "Production Hours", "Standard Production Duration", "Efficiency %", "Completed products"],
     actions: [
       {
@@ -727,7 +727,7 @@ export const SCREENS: ScreenEntry[] = [
     path: "/worker/login",
     title: "Worker Portal — Sign in",
     purpose: "Worker sign-in with employee number + 6-digit PIN, first-time PIN setup and forgotten-PIN reset. No ERP user account is involved.",
-    sidebar: "Not in the ERP sidebar. On the phone open the ERP website at /worker/login (add it to the home screen).",
+    sidebar: "Not in the ERP sidebar. On the phone open the ERP website at /worker/login, or use the Hookka Worker app.",
     sections: ["Sign in", "First-time setup", "Reset PIN", "Employee No", "PIN"],
     actions: [
       {

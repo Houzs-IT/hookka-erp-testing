@@ -1,4 +1,4 @@
-// PWA install helpers shared by the worker portal card and the /m office app.
+// PWA install helpers shared by the worker portal card and the /m office app (computer only).
 //
 // Chromium fires `beforeinstallprompt` ONCE, shortly after the page loads. A
 // listener added later (a lazily-loaded screen, the More menu) misses it and
@@ -6,6 +6,7 @@
 // listener at import time; src/main.tsx imports it before anything mounts.
 // Components read the stashed offer through useInstallOffer().
 import { useSyncExternalStore } from "react";
+import { isPhoneUa } from "./prefer-desktop";
 
 // The shape of the (non-standard but widely-shipped) beforeinstallprompt event.
 export type BeforeInstallPromptEvent = Event & {
@@ -66,12 +67,11 @@ export function isStandalone(): boolean {
   return mql || iosStandalone;
 }
 
-// iOS Safari has no beforeinstallprompt — callers show a manual hint there.
-export function isIosSafari(): boolean {
+// Install is offered on a computer only: phones and tablets get the app from the store.
+// An iPad says it is a Mac, and is told apart by its touch screen.
+export function isComputer(): boolean {
   if (typeof navigator === "undefined") return false;
   const ua = navigator.userAgent;
-  const isIos = /iphone|ipad|ipod/i.test(ua);
-  // Exclude Chrome / Firefox / Edge on iOS (they can't Add to Home Screen).
-  const isSafari = /safari/i.test(ua) && !/crios|fxios|edgios/i.test(ua);
-  return isIos && isSafari;
+  const iPad = /iPad/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  return !isPhoneUa(ua) && !iPad;
 }

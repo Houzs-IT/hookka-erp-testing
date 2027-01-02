@@ -671,7 +671,7 @@ export const SCREENS: ScreenEntry[] = [
     sections: [],
     actions: [
       { label: "Send reset link", kind: "button", does: "Emails a reset link if the address has an account.", sideEffects: "Sends an email." },
-      { label: "← Back to sign in", kind: "link", does: "Returns to /login." },
+      { label: "Back to sign in", kind: "link", does: "Returns to /login." },
     ],
     detail: "basic",
     keywords: ["forgot password", "忘记密码", "lupa kata laluan"],
@@ -758,14 +758,14 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/m/more",
     title: "More (phone)",
-    purpose: "Phone profile and module menu: profile card with sign out, dark mode, signed-in devices, install app, the grouped module list and a link to the desktop app.",
+    purpose: "Phone profile and module menu: profile card with sign out, dark mode, signed-in devices, install app (on a computer only), the grouped module list and a link to the desktop app.",
     sidebar: "Phone: tablet rail More, or the left drawer (same content); also /m/more.",
     sections: [],
     actions: [
       { label: "Sign out", kind: "button", does: "Signs out (POST /api/auth/logout)." },
       { label: "Dark mode", kind: "toggle", does: "Switches the phone app between light and dark." },
       { label: "Signed-in devices", kind: "button", does: "Lists and ends this account's sessions." },
-      { label: "Install app", kind: "button", does: "Installs the ERP as a home-screen app." },
+      { label: "Install app", kind: "button", does: "Installs the ERP as an app on a computer. Phones and tablets do not show it: they get the app from the store." },
       { label: "Open the full desktop app", kind: "link", does: "Opens the desktop dashboard." },
     ],
     detail: "basic",

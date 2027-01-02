@@ -372,27 +372,25 @@ test("Refresh now asks only when something could be lost", async (t) => {
   assert.ok(page);
 });
 
-test("on the phone app the bar takes its own room, so it covers no button", async () => {
+test("the card rests above the tabs, and the page and its docked buttons keep clear of it", async () => {
   const { renderToStaticMarkup } = await import("react-dom/server");
   const { NewVersionBar } = await import("../src/components/new-version-bar.tsx");
   const { ConfirmProvider } = await import("../src/components/ui/confirm-dialog.tsx");
   const draw = (props) =>
     renderToStaticMarkup(React.createElement(ConfirmProvider, null, React.createElement(NewVersionBar, props)));
-  assert.doesNotMatch(draw({ inline: true }), /class="[^"]*(fixed|absolute|sticky)[^"]*"[^>]*data-new-version-bar/);
-  assert.match(draw({}), /class="[^"]*fixed[^"]*"/);
-  assert.match(read("src/pages/m/MobileLayout.tsx"), /data-mobile-content[\s\S]{0,900}<NewVersionBar inline \/>/);
-});
-
-test("in the worker portal the bar is at the top of the page, under the header", async () => {
-  const { renderToStaticMarkup } = await import("react-dom/server");
-  const { NewVersionBar } = await import("../src/components/new-version-bar.tsx");
-  const { ConfirmProvider } = await import("../src/components/ui/confirm-dialog.tsx");
-  const html = renderToStaticMarkup(
-    React.createElement(ConfirmProvider, null, React.createElement(NewVersionBar, { inline: true, underHeader: true })),
-  );
-  assert.doesNotMatch(html, /class="[^"]*(fixed|absolute|sticky|safe-area)[^"]*"[^>]*data-new-version-bar/);
-  // The first thing in <main>, so it lies over no button of any worker screen.
-  assert.match(read("src/layouts/WorkerLayout.tsx"), /<main data-load-frame[^>]*>\s*\{newVersion && \(\s*<NewVersionBar\s+inline\s+underHeader/);
+  assert.match(draw({}), /Update ready.*Update now.*aria-label="Later"/s);
+  assert.match(draw({ place: "phoneApp" }), /bottom-\[calc\(var\(--m-tabbar-bottom\)\+var\(--m-tabbar-h\)\+8px\)\]/);
+  assert.match(draw({ place: "worker" }), /bottom-\[calc\(var\(--worker-tabs-h,57px\)\+8px\)\]/);
+  assert.match(read("src/components/new-version-bar.tsx"), /setProperty\("--update-card-h"/);
+  assert.match(read("src/pages/m/theme-vars.css"), /--m-tabbar-top: [^;]*var\(--update-card-h, 0px\)/);
+  assert.match(read("src/pages/m/MobileLayout.tsx"), /paddingBottom: [\s\S]{0,600}<NewVersionBar place=/);
+  assert.match(read("src/layouts/WorkerLayout.tsx"), /\[padding-bottom:calc\(7rem\+var\(--update-card-h,0px\)\)\][\s\S]*<NewVersionBar\s+place="worker"/);
+  assert.match(read("src/pages/worker/tasks.tsx"), /bottom-\[calc\(var\(--worker-tabs-h,57px\)\+var\(--update-card-h,0px\)\)\]/);
+  // Every bar of actions that rests at the bottom of a page stands above the card.
+  for (const f of ["src/components/ui/bulk-action-bar.tsx", "src/pages/bom.tsx", "src/pages/planning/index.tsx", "src/pages/planning/mrp-phone.tsx", "src/pages/production/index.tsx", "src/pages/production/components/BatchActionToolbar.tsx"]) {
+    assert.match(read(f), /(fixed|sticky) [^"]*bottom-\[calc\([^"]*var\(--update-card-h,0px\)\)\]/, f);
+  }
+  assert.match(read("src/pages/m/card-tables.css"), /\[data-bulk-bar\] \{ bottom: calc\([^;]*var\(--update-card-h, 0px\)\)/);
 });
 
 test("the pages that keep a draft only in memory declare it", () => {
