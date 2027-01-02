@@ -145,6 +145,23 @@ test("an option added later: offered at the company price of that day, and kept 
   }
 });
 
+// The saving time used to be kept to the second. Of two lists of a customer saved within one,
+// the quotation could take the older, and fill the option it lacks at the company's new price.
+test("two changes within one second: the quotation still takes the customer's newest list", async () => {
+  const { own } = fresh();
+  const second = "2027-01-01T00:00:00Z";
+  db.raw.exec(`ALTER TABLE maintenance_config_history ALTER COLUMN created_at SET DEFAULT '${second}'`);
+  const more = clone(COMPANY); more.specials.push(opt("1 Piece Divan", 25000));
+  await post(more); await putKv(more);
+  const dear = clone(more); dear.specials[2].priceSen = 99000;
+  const { id } = await post(dear);
+  run("UPDATE maintenance_config_history SET created_at = '2027-01-01T00:00:01Z' WHERE id = ? AND created_at = ?", id, second);
+  await putKv(dear);
+  assert.equal((await quote(own)).specials["1 Piece Divan"], 25000);
+  const times = db.raw.prepare("SELECT created_at FROM maintenance_config_history WHERE effective_from = ?").all(today).map((r) => r.created_at);
+  assert.ok(times.length >= 4 && !times.includes(second), "every saved list carries its own time, to the millisecond");
+});
+
 test("the customer's own list is changed on the customer side, and only there", async () => {
   const { plain, own } = fresh();
   await putKv(dearer());

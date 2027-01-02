@@ -112,8 +112,8 @@ app.post("/sync-maintenance-history-from-kv", async (c) => {
     await db
       .prepare(
         `INSERT INTO maintenance_config_history
-           (id, scope, config, effective_from, notes, created_by)
-         VALUES (?, ?, ?, ?, ?, NULL)
+           (id, scope, config, effective_from, notes, created_at, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, NULL)
          ON CONFLICT (id) DO NOTHING`,
       )
       .bind(
@@ -122,6 +122,7 @@ app.post("/sync-maintenance-history-from-kv", async (c) => {
         kv.value,
         today,
         "Auto-synced from kv_config (live edit not previously captured)",
+        new Date().toISOString(),
       )
       .run();
     inserted++;
