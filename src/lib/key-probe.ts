@@ -2,7 +2,7 @@
 // key-probe.ts — does each outside key still work? (cross-system review pass
 // 2, C2-11; sister Conts#740 / #749).
 //
-// System Health only looked at our own traffic, so a mail key someone revoked
+// The health check only looked at our own traffic, so a mail key someone revoked
 // showed green until the first customer email bounced. The server now makes
 // one harmless READ per configured key (mail provider account / domain list,
 // Anthropic model list, Google token exchange) and this module turns each
@@ -10,13 +10,13 @@
 //
 //   ok         the provider accepted the key (2xx, or 429 = accepted but busy)
 //   refused    the provider rejected the key (401 / 403, Google invalid_grant)
-//              -> the banner turns RED, so the existing alert email fires
+//              -> the verdict turns RED, so the existing alert email fires
 //   no-answer  timeout, network error, 5xx or an unexpected answer
 //              -> AMBER only: the key may be fine and the provider down
 //   not-set    the key is not configured — nothing to check, no tone
 //
 // Pure; shared by the probe runner (src/api/lib/key-probes.ts), the health
-// verdict (src/lib/health-status.ts) and the System Health page.
+// verdict (src/lib/health-status.ts) and the lists for the IT Hub.
 // ---------------------------------------------------------------------------
 
 export type KeyVerdict = "ok" | "refused" | "no-answer" | "not-set";

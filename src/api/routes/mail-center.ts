@@ -1647,7 +1647,7 @@ app.get("/outbox/:id", async (c) => {
 });
 
 // POST /api/mail-center/outbox/:id/handled — a person has dealt with a mail that
-// failed or went out without its file. Nothing is sent. System Health stays yellow
+// failed or went out without its file. Nothing is sent. The health check in IT Support stays yellow
 // until this is done. The error is kept behind the name.
 app.post("/outbox/:id/handled", async (c) => {
   const denied = await requirePermission(c, "mail-center", "update");

@@ -151,7 +151,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
 
   // Time the call. Reported to fe-rum (which decides whether to emit —
   // fast successes are dropped; slow / failed / aborted ones bubble up
-  // to /admin/health). t0 captured per-request so an in-flight stack of
+  // to IT Support). t0 captured per-request so an in-flight stack of
   // /m's 18 preload calls each gets its own measurement.
   const t0 = isApiRequest(url) ? performance.now() : 0;
   if (t0) reportApiStart(pathOf(url));

@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import {
+  alertPlaces,
   stepHealthAlert,
   parseRecipientList,
   runHealthAlertCheck,
@@ -44,7 +45,7 @@ const RED = { live: true, status: { tone: "red", detail: "14 server errors" } };
 const GREEN = { live: true, status: { tone: "green", detail: "" } };
 const AMBER = { live: true, status: { tone: "amber", detail: "3 server errors" } };
 
-async function run(db, sequence) {
+async function run(db, sequence, readPlaces) {
   const sent = [];
   let i = 0;
   const out = [];
@@ -55,7 +56,8 @@ async function run(db, sequence) {
         db,
         measure: async () => m,
         send: async (to, mail) => sent.push({ to, subject: mail.subject, text: mail.text }),
-        pageUrl: "https://erp.example/admin/health",
+        pageUrl: "https://hub.example/health",
+        readPlaces,
         now: () => `2026-11-10T0${i}:00:00.000Z`,
       }),
     );
@@ -147,22 +149,57 @@ test("recipient parsing accepts every stored shape and drops junk", () => {
   assert.deepEqual(parseRecipientList(null), []);
 });
 
+test("the alert holds the whole problem, for people who cannot open IT Support", async () => {
+  const at = ["alert", { since: "2026-11-10T00:00:00Z", detail: "14 server errors" }, "2026-11-10T00:10:00Z", "https://hub/health"];
+  const m = healthAlertEmail(...at, [{ what: "12 server errors", where: "/api/sales-orders", error: "<i>timeout</i>" }, { what: "2 server errors" }]);
+  assert.match(m.text, /People may not be able to work/);
+  assert.match(m.text, /What is wrong: 14 server errors\./);
+  assert.match(m.text, /- \/api\/sales-orders: 12 server errors\. The message: <i>timeout<\/i>\n\n- Place not known: 2 server errors/);
+  assert.match(m.text, /What to do: tell IT/);
+  assert.match(m.text, /you do not need to open anything/);
+  assert.doesNotMatch(m.html, /<i>/);
+  assert.doesNotMatch(healthAlertEmail(...at).text, /Where it goes wrong/);
+  // Read once, for the alert only; a failed read never stops it.
+  let reads = 0;
+  const db = fakeDb({ [HEALTH_ALERT_RECIPIENTS_KEY]: "boss@example.com" });
+  const { sent } = await run(db, [RED, RED, RED, GREEN], async () => { reads++; throw new Error("down"); });
+  assert.equal(reads, 1);
+  assert.equal(sent.length, 2);
+  assert.match(sent[0].text, /14 server errors/);
+});
+
+test("a red for slowness names the slow addresses, without ids and without the timer jobs", () => {
+  const slow = [{ route: "/api/sales-orders/SO-0001", p95: 4200 }, { route: "/api/sales-orders/SO-0002", p95: 3000 }, { route: "/api/internal/warm-lists", p95: 90000 }, { route: "/api/mrp", p95: 300 }];
+  assert.deepEqual(alertPlaces(null, slow), [{ where: "/api/sales-orders/:id", what: "slow, 1 in 20 takes 4.2 seconds or longer" }]);
+  const many = Array.from({ length: 18 }, (_, i) => ({ what: `${i} server errors` }));
+  assert.equal(alertPlaces(many, slow).length, 10);
+  assert.deepEqual(alertPlaces(null, null), []);
+});
+
+test("places that never answer do not hold the alert back", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const db = fakeDb({ [HEALTH_ALERT_RECIPIENTS_KEY]: "boss@example.com" });
+  const done = run(db, [RED, RED], () => { queueMicrotask(() => t.mock.timers.tick(8_000)); return new Promise(() => {}); });
+  const { sent } = await done;
+  assert.equal(sent.length, 1);
+});
+
 test("email escapes the detail and links the page", () => {
   const m = healthAlertEmail("alert", { since: "2026-11-10T00:00:00Z", detail: "<b>x</b>" }, "2026-11-10T00:10:00Z", "https://e/admin/health");
   assert.doesNotMatch(m.html, /<b>x<\/b>/);
   assert.match(m.html, /<a href="https:\/\/e\/admin\/health">/);
 });
 
-test("the page banner and the email read the same verdict", () => {
+test("the report to the IT Hub and the email read the same verdict", () => {
   const base = { p50: 100, p95: 300, waits: { day: "2026-12-30", waits: 0, opens: 400 }, cacheHitRatio: 0.5, fiveXX: 0, feErrCount: 0 };
   assert.equal(computeHealthStatus(base).tone, "green");
   assert.equal(computeHealthStatus({ ...base, fiveXX: 3 }).tone, "amber");
   assert.equal(computeHealthStatus({ ...base, fiveXX: 11 }).tone, "red");
   assert.equal(computeHealthStatus({ ...base, p95: 2000 }).tone, "red");
-  const page = readFileSync("src/pages/admin/health.tsx", "utf8");
-  assert.match(page, /pageBanner\(/);
-  assert.match(readFileSync("src/lib/health-status.ts", "utf8"), /const verdict = computeHealthStatus\(\{/);
-  assert.doesNotMatch(page, /const critical =/);
+  const route = readFileSync("src/api/routes/admin-health.ts", "utf8");
+  const banner = route.slice(route.indexOf("export async function measureHealthBanner("));
+  assert.match(banner, /status: computeHealthStatus\(inputs\)/);
+  assert.doesNotMatch(banner, /const critical =/);
 });
 
 test("wiring: rides the outbox drain before the drain runs, via enqueueEmail", () => {

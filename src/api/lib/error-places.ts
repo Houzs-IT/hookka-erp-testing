@@ -1,5 +1,5 @@
 // Where the last day's server errors and screen errors happened, for the problem list of the report to the IT Hub
-// (health-hub.ts). The report only carried their number, so nobody could start on them without opening System Health.
+// (health-hub.ts). The report carried their number only, and nobody could start on them.
 import { titleForPath } from "../../lib/route-titles";
 import { isOver, maskRoute, OVER_AFTER_HOURS, scrubError, type HubProblem } from "./health-hub";
 import type { AskMeasurements } from "./slow-times-read";

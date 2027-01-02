@@ -124,7 +124,7 @@ export async function replayAuditDlq(
   return { pending: rows.length, replayed, failed, parkedCount: Number(parked?.n ?? 0) };
 }
 
-/** The rows no longer retried, newest first: System Health only counts them, somebody has to read them. */
+/** The rows no longer retried, newest first: IT Support only counts them, somebody has to read them. */
 export async function givenUpRecords(db: D1Database) {
   await ensureAuditDlq(db);
   const { results } = await db

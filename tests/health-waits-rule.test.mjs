@@ -50,12 +50,6 @@ test("no openings, a failed reading or a longer view: no issue, and it says so",
   }
 });
 
-test("the 7-day view and longer pass no waits", () => {
-  const page = readFileSync("src/pages/admin/health.tsx", "utf8");
-  assert.match(page, /waits: range === "24h" \? \(waitsResp\?\.data \?\? null\) : null,/);
-  assert.match(page, /\/api\/admin\/health\/banner-waits`/);
-});
-
 /** Analytics Engine answering the two "When is it slow" reads: 81 one-minute waits, 1,240 openings. */
 async function withMeasurements(slowReadFails, run) {
   const real = globalThis.fetch;

@@ -143,6 +143,8 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const words = (raw: string) =>
   raw.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim().toLowerCase();
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** A stored code as words: "purchase-orders" reads "Purchase orders". */
+export const inWords = (raw: string): string => capital(words(raw.replace(/\./g, " ")));
 
 export function labelOf(key: string, labels?: Record<string, string>): string {
   if (labels?.[key]) return labels[key];

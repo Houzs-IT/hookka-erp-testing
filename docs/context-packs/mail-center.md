@@ -48,7 +48,7 @@
 The Auto-sent log (`GET /outbox`, `/outbox/:id`) leaves these rows out: they live on their thread.
 Each try carries a key the provider recognises; a try without an answer is repeated with the same one.
 A system email that failed, or went out without its file, is `open` until somebody presses "Mark as
-dealt with" (`POST /outbox/:id/handled`, nothing is sent); System Health stays yellow until then.
+dealt with" (`POST /outbox/:id/handled`, nothing is sent); the health check in IT Support stays yellow until then.
 `GET /outbox?status=OPEN` ("To deal with") lists them, and `counts.open` says how many.
 
 An incoming file that is not stored has an `email_attachments` row with an empty `storage_path`

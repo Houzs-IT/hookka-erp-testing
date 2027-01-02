@@ -130,7 +130,7 @@ const MAX_DETAIL = 2000;
 const EMAIL_LATE_MIN = 20;
 const EMAIL_STUCK_MIN = 60;
 const SCAN_LATE_MIN = 60;
-// Same figure that turns the System Health banner red on its own (health-status.ts).
+// Same figure that turns the verdict red on its own (health-status.ts).
 const SLOW_MS = 2000;
 /** Addresses of the timer jobs: nobody waits for them. The one condition for every figure that says "people". */
 export const TIMER_JOBS = "/api/internal/";
@@ -325,7 +325,7 @@ function bannerCheck(b: BannerMeasure | null, nowMs: number, stillWaiting: boole
       ...base,
       value: "Not read",
       status: "warning",
-      summary: "Speed and errors could not be measured. IT: open Admin, System Health.",
+      summary: "Speed and errors could not be measured. IT: look at \"AE query failed\" in the server log.",
       ...(b ? { detail: scrubError(b.reason) } : {}),
     };
   }
@@ -351,7 +351,7 @@ function bannerCheck(b: BannerMeasure | null, nowMs: number, stillWaiting: boole
     summary:
       tone === "green"
         ? `Normal: ${figures}.`
-        : `${figures}. IT: open Admin, System Health and fix what is listed.`,
+        : `${figures}. IT: see the errors and slow pages listed in IT Support.`,
     ...(tone === "green" ? {} : { detail: b.status.detail }),
   };
 }
@@ -385,11 +385,11 @@ function endpointCheck(rows: EndpointRow[] | null): HubCheck | null {
     value: slow[0] ? `Slowest ${slow[0].p95} ms` : "Nobody waiting",
     status: isSlow || isJobSlow ? "warning" : "ok",
     summary: isSlow
-      ? "Some pages are slow. IT: look at the slowest addresses below in Admin, System Health."
+      ? "Some pages are slow. IT: start with the slowest addresses below."
       : isJobSlow
         ? "A background job nobody waits for takes over a minute. IT: look at the timer jobs."
         : "No busy address is unusually slow.",
-    // Only the 20 busiest are measured, the same set the System Health page ranks.
+    // Only the 20 busiest are measured, the same set GET /api/admin/health/by-endpoint ranks.
     detail: slow[0]
       ? `${jobSaid}Slowest: ${slow.map((r) => `${r.name} ${r.p95} ms`).join(", ")}. Busiest: ${busy.map((r) => `${r.name} ${r.hits}x`).join(", ")}.`
       : jobSaid.trim(),

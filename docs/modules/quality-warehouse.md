@@ -28,7 +28,7 @@ is enforced by hand in the handler, not by the middleware.
   - `/warehouse` → `src/pages/warehouse.tsx` (`WarehousePage` — Grid / Stock In-Out / History)
   - `/rack-scan` → `src/pages/rack-scan.tsx` (`RackScanPage` — mobile rack QR stock-in; per-piece)
   - `/do-scan` → `src/pages/do-scan.tsx` (`DoScanPage` — mobile DO sticker scan)
-  - Platform/admin: `src/pages/admin/health.tsx`, `src/pages/settings/index.tsx`,
+  - Platform/admin: `src/pages/admin/change-history.tsx`, `src/pages/settings/index.tsx`,
     `src/pages/maintenance.tsx`, `src/pages/notifications.tsx`, `src/pages/track/index.tsx`
 - API routes
   - QC cron/pending generation → `src/api/routes/qc-pending.ts` (2494 lines)

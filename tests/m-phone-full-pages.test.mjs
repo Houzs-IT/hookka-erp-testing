@@ -86,12 +86,13 @@ test("a full page is listed only for people who may open it", () => {
   const paths = (perms, role) => rows(perms, role).map((i) => i.path);
   const sales = paths(["sales-orders:read", "invoices:read", "notifications:read"]);
   assert.ok(sales.includes("/invoices/price-summary"));
-  for (const p of ["/planning/mrp", "/m/finance/tb", "/inventory/stock-take", "/production/fab-cut", "/quality", "/settings/email-reports", "/admin/health"]) assert.ok(!sales.includes(p), p);
+  for (const p of ["/planning/mrp", "/m/finance/tb", "/inventory/stock-take", "/production/fab-cut", "/quality", "/settings/email-reports", "/admin/change-history"]) assert.ok(!sales.includes(p), p);
   const buyer = paths(["scheduling:read", "mrp:read", "purchase-orders:read", "grn:read"]);
   assert.ok(buyer.includes("/planning/mrp") && buyer.includes("/m/procurement?sec=grn"));
   assert.ok(!buyer.includes("/m/procurement?sec=pi"));
-  assert.ok(paths(["*"], "SUPER_ADMIN").includes("/admin/health"));
-  assert.ok(!paths(["*"], "MANAGER").includes("/admin/health"));
+  assert.ok(paths(["*"], "SUPER_ADMIN").includes("/admin/change-history"));
+  assert.ok(!paths(["*"], "MANAGER").includes("/admin/change-history"));
+  assert.ok(!paths(["*"], "SUPER_ADMIN").includes("/admin/health"), "System Health moved to IT Support");
 });
 
 test("Back from a full page: history when the last page was a phone page, else its list or the menu", () => {

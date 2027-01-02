@@ -2,8 +2,8 @@
 // fe-rum.ts — Front-End RUM event sink.
 //
 // Receives batched events from src/lib/fe-rum.ts and writes one
-// Analytics Engine data point per event. The /admin/health dashboard
-// reads them back via the GET /api/admin/health/fe-* endpoints in
+// Analytics Engine data point per event. IT Support and the daily check
+// read them back via the GET /api/admin/health/fe-* endpoints in
 // admin-health.ts.
 //
 // Mounted at /api/fe-rum (worker.ts). PUBLIC path (auth-middleware
@@ -107,7 +107,7 @@ type PerfEv = {
 };
 // Per-API-call timing (slow / failed / aborted calls only — fast successes
 // are dropped client-side to keep the AE stream signal-rich). Added
-// 2026-06-29 so /admin/health can answer "which user's Dashboard is stuck
+// 2026-06-29 so IT can answer "which user's Dashboard is stuck
 // on which API call". AE schema:
 //   blob1 = "fe_api"
 //   blob2 = route (where on the app the call originated)

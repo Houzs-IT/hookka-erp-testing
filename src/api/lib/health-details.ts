@@ -451,7 +451,7 @@ export interface DetailDeps {
   now?: Date;
 }
 
-function within<T>(p: Promise<T>, ms: number): Promise<T> {
+export function within<T>(p: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   return Promise.race([
     p,

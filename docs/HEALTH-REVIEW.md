@@ -87,7 +87,7 @@ Retention: Analytics Engine ≈92 days. 90d range exists in the UI.
 
 ## 4. The weekly review (scheduled — do not rely on memory)
 
-Every week, on prod (erp.hookka.com/admin/health, range=7d):
+Every week, on prod (`GET https://erp.hookka.com/api/admin/health/...?range=7d`; the page moved to IT Support, which keeps 7 days):
 1. Status banner + KPIs: compare against last week's numbers in this doc's log.
 2. 500s: any NEW endpoint erroring → open a fix task same day.
 3. slow-sql + by-endpoint: top 3 — better or worse than last week?

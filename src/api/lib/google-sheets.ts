@@ -132,7 +132,7 @@ export function getSheetsClient(env: GoogleSheetsEnv): SheetsClient | null {
 }
 
 /**
- * System Health key check (review pass 2, C2-11): one token exchange with the
+ * Health key check (review pass 2, C2-11): one token exchange with the
  * service-account key — the same harmless read every Sheets call starts with.
  * Never cached and never touches tokenCache; returns only a status and a short
  * error marker ("invalid_grant"), never the token or the body.

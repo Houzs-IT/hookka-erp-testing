@@ -247,16 +247,12 @@ test("C2-11: probes read only, skip unset keys, never echo a key, and cache", as
   assert.equal(calls.length, 2, "second call within 10 minutes served from cache");
 });
 
-test("C2-11: the health banner (page + alert email) carries the key verdicts", () => {
+test("C2-11: the health verdict (IT Hub + alert email) carries the key verdicts", () => {
   const route = read("src/api/routes/admin-health.ts");
   assert.match(route, /app\.get\("\/key-probes", async \(c\) => \{/);
   assert.match(route, /runKeyProbes\(env\)\.catch\(\(\) => \[\]\),/);
   assert.match(route, /const keys = keyProblems\(probes\);/);
   assert.match(route, /keysRefused: keys\.refused,\s*keysNoAnswer: keys\.noAnswer,/);
-  const page = read("src/pages/admin/health.tsx");
-  assert.match(page, /`\/api\/admin\/health\/key-probes`/);
-  assert.match(page, /keysRefused: keyProblems\(keyResults\)\.refused,/);
-  assert.match(page, /<KeyProbesCard results=\{keyResults\} \/>/);
 });
 
 // ── H3-7: "Remind approver" on a checked payment voucher ──────────────────
