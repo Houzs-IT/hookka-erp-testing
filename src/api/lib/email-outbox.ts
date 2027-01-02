@@ -452,7 +452,7 @@ export async function enqueueEmail<E extends Env>(
 // 5 min. Picks up at most BATCH_SIZE PENDING/RETRYING rows ordered by
 // created_at, calls Resend for each, and marks the row.
 //
-// Retry policy: max 3 attempts. Backoff is enforced via the
+// Retry policy: max 3 attempts, 15 while the provider is down. Backoff is enforced via the
 // last_attempt_at column — we skip RETRYING rows whose last attempt was
 // less than backoffSecondsForAttempt(attempts) ago, so the next run picks
 // them up after the backoff window.
@@ -460,6 +460,13 @@ export async function enqueueEmail<E extends Env>(
 
 export const OUTBOX_MAX_ATTEMPTS = 3;
 const MAX_ATTEMPTS = OUTBOX_MAX_ATTEMPTS;
+/** About 6 hours of tries for a mail the provider's server never took. */
+export const OUTBOX_MAX_ATTEMPTS_PROVIDER_DOWN = 15;
+/**
+ * 503 = the provider says it is not taking any; 521, 522 and 523 = the gateway in front could not reach it. The mail
+ * was not taken, so a later try cannot send it twice. 502, 504 and 520 are left out: there it may have been.
+ */
+const PROVIDER_DOWN = /^(503|521|522|523):/;
 const BATCH_SIZE = 25;
 // The lease: a row claimed (status='SENDING') but never finished — e.g. the
 // immediate post-enqueue drain's waitUntil isolate was evicted mid-send — is
@@ -491,9 +498,11 @@ export function outboxRowDue(
 export function outboxStatusAfterAttempt(
   newAttempts: number,
   ok: boolean,
+  error: string | null,
 ): "SENT" | "RETRYING" | "FAILED" {
   if (ok) return "SENT";
-  return newAttempts >= MAX_ATTEMPTS ? "FAILED" : "RETRYING";
+  const most = PROVIDER_DOWN.test(error ?? "") ? OUTBOX_MAX_ATTEMPTS_PROVIDER_DOWN : MAX_ATTEMPTS;
+  return newAttempts >= most ? "FAILED" : "RETRYING";
 }
 
 // Batch-pick row — METADATA ONLY (the body/attachments are fetched per-row in
@@ -571,8 +580,8 @@ export function droppedFiles(raw: string | null): string[] {
 /**
  * Exponential backoff: attempt 0 -> 0s (first try), 1 -> 60s, 2 -> 300s.
  * Fits inside a 5-min cron tick so a transient blip retries the next
- * tick; a longer outage bubbles past the 3-attempt cap into FAILED
- * within ~6 minutes total.
+ * tick. After 3 tries (about 6 minutes) the mail is FAILED, unless the
+ * provider's server was down: then 15 minutes and every 30 after that.
  */
 function backoffSecondsForAttempt(attempts: number): number {
   switch (attempts) {
@@ -582,8 +591,10 @@ function backoffSecondsForAttempt(attempts: number): number {
       return 60;
     case 2:
       return 300;
-    default:
+    case 3:
       return 900;
+    default:
+      return 1800;
   }
 }
 
@@ -781,7 +792,7 @@ export async function processOutbox(
         continue;
       }
 
-      if (outboxStatusAfterAttempt(newAttempts, false) === "FAILED") {
+      if (outboxStatusAfterAttempt(newAttempts, false, send.error ?? null) === "FAILED") {
         await db
           .prepare(
             `UPDATE outbox_emails

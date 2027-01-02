@@ -55,10 +55,23 @@ test("retry: config errors and other 4xx answer straight away", () => {
 // ---- row 19: the outbox state machine --------------------------------------
 test("outbox: 3 tries in all — attempt 1 and 2 fail to RETRYING, attempt 3 to FAILED", () => {
   assert.equal(outbox.OUTBOX_MAX_ATTEMPTS, 3);
-  assert.equal(outbox.outboxStatusAfterAttempt(1, false), "RETRYING");
-  assert.equal(outbox.outboxStatusAfterAttempt(2, false), "RETRYING");
-  assert.equal(outbox.outboxStatusAfterAttempt(3, false), "FAILED");
-  assert.equal(outbox.outboxStatusAfterAttempt(2, true), "SENT");
+  assert.equal(outbox.outboxStatusAfterAttempt(1, false, null), "RETRYING");
+  assert.equal(outbox.outboxStatusAfterAttempt(2, false, null), "RETRYING");
+  assert.equal(outbox.outboxStatusAfterAttempt(3, false, null), "FAILED");
+  assert.equal(outbox.outboxStatusAfterAttempt(2, true, null), "SENT");
+});
+
+test("a mail the provider's server never took is tried for hours, any other for three times", () => {
+  for (const code of [503, 521, 522, 523]) {
+    assert.equal(outbox.outboxStatusAfterAttempt(3, false, `${code}: <html>`), "RETRYING", String(code));
+    assert.equal(outbox.outboxStatusAfterAttempt(15, false, `${code}: <html>`), "FAILED", String(code));
+  }
+  for (const error of ["400: 522 is not an address", "504: late", "520: odd", "No answer from the mail provider (key x): timed out", null]) {
+    assert.equal(outbox.outboxStatusAfterAttempt(3, false, error), "FAILED", String(error));
+  }
+  const now = Date.parse("2026-12-26T04:00:00Z");
+  const due = (attempts, seconds) => outbox.outboxRowDue({ status: "RETRYING", attempts, lastAttemptAt: new Date(now - seconds * 1000).toISOString() }, now);
+  assert.deepEqual([due(3, 899), due(3, 900), due(9, 1799), due(9, 1800)], [false, true, false, true]);
 });
 
 test("outbox: a queued reply (RETRYING, attempt 1) waits 60 s, then 300 s after attempt 2", () => {
