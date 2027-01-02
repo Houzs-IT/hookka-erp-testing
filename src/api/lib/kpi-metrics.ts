@@ -610,10 +610,13 @@ export async function exceptionsCleared(
           : "Only one day recorded — needs at least two to show a trend",
     };
   }
-  const totalOf = (p: unknown): number => {
-    const d = typeof p === "string" ? safeParse(p) : p;
-    const counts = (d as { counts?: Record<string, number> })?.counts ?? {};
-    const total = Number(counts.total) || 0;
+  const firstDay = snapshotOf(rows[0].payload);
+  const lastDay = snapshotOf(rows[rows.length - 1].payload);
+  // Price Checks stopped at 200 or 2,000 lines until January 2027. A month that starts on the cut count and ends on the
+  // whole one would read as new problems nobody made, so Price Checks are left out of both days that month.
+  const samePricing = firstDay.pricingCountsAll === lastDay.pricingCountsAll;
+  const totalOf = ({ counts }: Snapshot): number => {
+    const total = (Number(counts.total) || 0) - (samePricing ? 0 : Number(counts.pricingIssues) || 0);
     if (!excludeInvoiceBuckets) return total;
     // The uninvoiced buckets are scored by the invoicing half of the same KPI.
     // Leaving them in here charged one late invoice twice — which is exactly
@@ -622,8 +625,8 @@ export async function exceptionsCleared(
       (Number(counts.soNoInvoice) || 0) + (Number(counts.doNotInvoiced) || 0);
     return Math.max(0, total - billed);
   };
-  const first = totalOf(rows[0].payload);
-  const last = totalOf(rows[rows.length - 1].payload);
+  const first = totalOf(firstDay);
+  const last = totalOf(lastDay);
   if (first <= 0) return EMPTY;
   // Cleared share of what was open at the start. A month that ENDS with more
   // than it started scores 0 rather than a negative.
@@ -634,6 +637,12 @@ export async function exceptionsCleared(
     sampleSize: rows.length,
     detail: `${first}${label} open at the start, ${last} at the end (${rows.length} days recorded)`,
   };
+}
+
+type Snapshot = { counts: Record<string, number>; pricingCountsAll: boolean };
+function snapshotOf(p: unknown): Snapshot {
+  const d = (typeof p === "string" ? safeParse(p) : p) as Partial<Snapshot> | null;
+  return { counts: d?.counts ?? {}, pricingCountsAll: d?.pricingCountsAll === true };
 }
 
 function safeParse(s: string): unknown {

@@ -97,8 +97,7 @@ export async function buildServiceSlice(
               root_cause_category, root_cause_details, rootcauses, responsibleunit,
               prevention_status, prevention_owner, prevention_action, affected_product_ids
          FROM service_cases
-        ORDER BY created_at DESC
-        LIMIT 3000`,
+        ORDER BY created_at DESC`,
     )
     .all<Row>();
   // Product id / code → category, for each case's affected products.

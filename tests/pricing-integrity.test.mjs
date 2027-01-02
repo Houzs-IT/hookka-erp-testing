@@ -148,3 +148,27 @@ test("a broken query is an UNKNOWN, not a clean book", async () => {
     "a failed money invariant must propagate rather than report zero issues",
   );
 });
+
+test("every problem is counted, past 200 and past 2,000, and so is its money", async () => {
+  // A database that does what the query's LIMIT says.
+  const cut = (sql, rows) => rows.slice(0, Number(/LIMIT (\d+)/.exec(sql)?.[1] ?? rows.length));
+  const line = (i) => ({ companySOId: `SO-${i}`, status: "CONFIRMED", lineNo: 1, productCode: "X", quantity: 1 });
+  const many = (n, more) => Array.from({ length: n }, (_, i) => ({ ...line(i), ...more }));
+  const db = {
+    prepare: (sql) => ({
+      bind: () => ({
+        first: async () => ({ value: CONFIG }),
+        all: async () => ({
+          results: cut(sql, sql.includes("invoice_items")
+            ? many(300, { invoiceNo: "INV", soUnitSen: 200, invUnitSen: 100 })
+            : sql.includes("divanHeightInches")
+              ? many(2300, { divanHeightInches: 10, divanPriceSen: 0, legHeightInches: null, legPriceSen: 0 })
+              : many(300, { unitPriceSen: 0, basePriceSen: 100 })),
+        }),
+      }),
+    }),
+  };
+  const out = await checkPricingIntegrity(db);
+  assert.equal(out.length, 300 + 2300 + 300);
+  assert.equal(out.reduce((t, r) => t + r.amountSen, 0), 300 * 100 + 2300 * 5500 + 300 * 100);
+});

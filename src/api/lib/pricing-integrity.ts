@@ -106,6 +106,8 @@ async function loadHeightPrices(
   }
 }
 
+// No LIMIT in the three reads below: the report shows their count and their money, and a cut list showed less of both.
+
 /** unit_price must equal base + divan + leg + special (src/lib/pricing.ts).
  *  A line that fails this has had a component silently dropped or double-added. */
 async function checkUnitNotSumOfParts(db: DbLike): Promise<PricingIssueRow[]> {
@@ -121,8 +123,7 @@ async function checkUnitNotSumOfParts(db: DbLike): Promise<PricingIssueRow[]> {
             AND COALESCE(soi.unitPriceSen,0) <>
                 COALESCE(soi.basePriceSen,0) + COALESCE(soi.divanPriceSen,0)
                 + COALESCE(soi.legPriceSen,0) + COALESCE(soi.specialOrderPriceSen,0)
-                + COALESCE(soi.totalHeightPriceSen,0)
-          LIMIT 200`,
+                + COALESCE(soi.totalHeightPriceSen,0)`,
       )
       .bind()
       .all<Record<string, number | string | null>>();
@@ -163,8 +164,8 @@ async function checkHeightChosenButFree(db: DbLike): Promise<PricingIssueRow[]> 
            JOIN sales_orders so ON so.id = soi.salesOrderId
           WHERE so.status NOT IN ('CANCELLED')
             AND NOT COALESCE(so.isServiceOrder, false)
-            AND (COALESCE(soi.divanPriceSen,0) = 0 OR COALESCE(soi.legPriceSen,0) = 0)
-          LIMIT 2000`,
+            AND (soi.divanHeightInches IS NOT NULL OR soi.legHeightInches IS NOT NULL)
+            AND (COALESCE(soi.divanPriceSen,0) = 0 OR COALESCE(soi.legPriceSen,0) = 0)`,
       )
       .bind()
       .all<Record<string, number | string | null>>();
@@ -209,8 +210,7 @@ async function checkInvoiceBelowSo(db: DbLike): Promise<PricingIssueRow[]> {
             AND ii.productionOrderId = 'pord-' || so.id || '-' ||
                 CASE WHEN soi.lineNo < 10 THEN '0' || soi.lineNo ELSE '' || soi.lineNo END
           WHERE i.status <> 'CANCELLED'
-            AND COALESCE(ii.unitPriceSen,0) < COALESCE(soi.unitPriceSen,0)
-          LIMIT 200`,
+            AND COALESCE(ii.unitPriceSen,0) < COALESCE(soi.unitPriceSen,0)`,
       )
       .bind()
       .all<Record<string, number | string | null>>();
