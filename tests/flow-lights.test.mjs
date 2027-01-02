@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { mapKv } from "./_map-kv.mjs";
 import { buildHealthReport } from "../src/api/lib/health-hub.ts";
-import { jobChecks, readJobSignals } from "../src/api/lib/health-jobs.ts";
+import { jobChecks, officeHours, readJobSignals } from "../src/api/lib/health-jobs.ts";
 import { noteJob, notePush, readJob } from "../src/api/lib/job-notes.ts";
 import { resendNotices, tellConnectPasswordChanged, waitingNotices } from "../src/api/lib/connect-notify.ts";
 import { sendMail } from "../src/api/lib/email.ts";
@@ -49,7 +49,6 @@ test("what was not measured is never green, and a job that never reports turns y
 });
 
 test("each light turns yellow for its own trouble", () => {
-  assert.equal(light({ mailIn: { note: ran(13), filesNotSaved: 0 } }, "mail_in").status, "warning");
   assert.match(light({ mailIn: { note: ran(0), filesNotSaved: 2 } }, "mail_in").value, /2 files not saved/);
   assert.equal(light({ chatNotices: { waiting: 1, oldestMinutes: 20 } }, "chat_sign_out").status, "warning");
   assert.equal(light({ chatNotices: { waiting: 1, oldestMinutes: 3 } }, "chat_sign_out").status, "ok");
@@ -69,7 +68,27 @@ test("a feature nobody ever switched on is no problem, whatever its age", () => 
   const noReminder = light({ push: { reminder: null, today: { sent: 3, failed: 0 } } }, "phone_notices");
   assert.equal(noReminder.status, "ok");
   assert.match(noReminder.summary, /reminder is not set up/);
-  assert.equal(light({ mailIn: { note: ran(11), filesNotSaved: 0 } }, "mail_in").status, "ok");
+});
+
+test("no email at night, over a weekend or on one holiday is normal; two office days without any is not", () => {
+  const at = (last, now) => jobChecks({ ...good(), mailIn: { note: { at: last, since: last }, filesNotSaved: 0 } }, Date.parse(now)).find((c) => c.key === "mail_in");
+  const thursday = "2026-12-31T09:28:00.000Z";
+  assert.equal(at(thursday, "2027-01-01T01:00:00.000Z").status, "ok", "the next morning");
+  const sunday = at(thursday, "2027-01-03T12:00:00.000Z");
+  assert.deepEqual([sunday.status, sunday.value], ["ok", "Last email 3 days ago"], "a holiday and a weekend");
+  assert.equal(at(thursday, "2027-01-04T09:00:00.000Z").status, "ok", "Monday 5 pm");
+  assert.equal(at(thursday, "2027-01-05T02:00:00.000Z").status, "warning", "Tuesday 10 am");
+  const never = (now) => jobChecks({ ...good(), mailIn: { note: { at: null, since: thursday }, filesNotSaved: 0 } }, Date.parse(now)).find((c) => c.key === "mail_in");
+  assert.deepEqual([never("2027-01-02T00:00:00.000Z").status, never("2027-01-02T00:00:00.000Z").value], ["off", "Not measured"]);
+  assert.equal(never("2027-01-05T02:00:00.000Z").status, "warning");
+});
+
+test("office hours are Monday to Friday, 9 am to 6 pm in Malaysia", () => {
+  const hours = (a, b) => officeHours(Date.parse(a), Date.parse(b));
+  assert.equal(hours("2027-01-04T00:00:00.000Z", "2027-01-04T12:00:00.000Z"), 9);
+  assert.equal(hours("2027-01-04T02:00:00.000Z", "2027-01-04T03:30:00.000Z"), 1.5);
+  assert.equal(hours("2027-01-01T16:00:00.000Z", "2027-01-03T16:00:00.000Z"), 0);
+  assert.equal(hours("2027-01-04T03:00:00.000Z", "2027-01-04T02:00:00.000Z"), 0);
 });
 
 test("a mail somebody dealt with is no longer shown as a problem, and a closed upload not as a bad picture", () => {
