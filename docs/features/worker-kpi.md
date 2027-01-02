@@ -188,3 +188,6 @@ Code: `src/api/lib/kpi-allowance.ts` (`prorateKpiPayoutSen`, `ensureKpiAllowance
 10. Not verified against the live database: the screenshots use demo data through the real route
    code. After merge and deploy, check one real worker's card (attendance counts against the
    Attendance page, efficiency against the allowance figure) before paying on it.
+
+The screenshots this page refers to are not kept in the repository. Make them again with
+`scripts/demo/worker-kpi-fixtures.mjs`, then `scripts/demo/worker-kpi-screens.mjs`.

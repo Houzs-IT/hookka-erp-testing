@@ -70,3 +70,6 @@ scripts/verify-*.ts
 # Scratch space for one-off audit / backfill scripts. Never part of the app —
 # these carry DB connection strings and get swept into unrelated commits.
 tmp/
+
+# Local browser-tool session logs
+.gstack/

@@ -1840,8 +1840,8 @@ lines) mounts all eight sub-routers at `/` (`import-completion.ts:56`-`:63`) and
 endpoint requires a logged-in session, and 64 of 65 additionally call `requirePermission`.
 
 **No frontend page calls any of them** — there is no UI surface. The only callers in the tree are
-11 hand-run driver scripts (`scripts/import-historical-purchases.py`,
-`scripts/import-prod-completions-2026-04-30.mjs`, `scripts/fix-so-088.mjs`,
+hand-run driver scripts (`scripts/import-historical-purchases.py`,
+`scripts/fix-so-088.mjs`,
 `scripts/smoke-*.mjs`, `scripts/sweep-audit-po-alignment.mjs`,
 `scripts/summarize-regen-fg-units.mjs`). They are written as one-shots for the 2026-04→08
 data migration — several hard-code a document id (`/backfill-5543-co2606002`) or a date clamp —

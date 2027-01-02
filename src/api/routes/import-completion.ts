@@ -21,12 +21,11 @@
 // before committing.
 //
 // Worker name resolution
-//   The Google Sheets log uses short names ("AUNG", "PHOO", "MIN") that
-//   don't always match workers.name 1:1. WORKER_NAME_MAP below is the
-//   canonical short-name → full-name table (keyed by GS short, value =
-//   workers.name to look up). Two short names ("AUNG KO", "KYAW") have
-//   real ambiguity in the worker roster — we pick the documented first
-//   match and surface a picWarnings entry so the caller can spot-check.
+//   The Google Sheets log uses short names that don't always match
+//   workers.name 1:1. The short-name → full-name list is stored in kv_config
+//   (`import_worker_aliases`, see _shared.ts); a full name typed as-is needs no
+//   entry. Ambiguous entries resolve to the stored pick and surface a
+//   picWarnings entry so the caller can spot-check.
 //
 // Chunking
 //   Default: 100 rows per call. Caller passes ?cursor=<n> to resume from
