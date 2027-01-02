@@ -12,7 +12,7 @@
 // ---------------------------------------------------------------------------
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { keyOfNoAnswer, mailSendKey, sendMail, type EmailAttachment } from "./email";
+import { keyOfNoAnswer, mailSendKey, sendMail, type EmailAttachment, type SendEmailResult } from "./email";
 import { memoizeSelfApply, runSelfApply, selfApplyForRead } from "./self-apply";
 import { tryGetOrgId } from "./tenant";
 import { DEFAULT_BUCKET, getFile, putFile } from "./supabase-storage";
@@ -510,9 +510,11 @@ interface OutboxRow {
 }
 
 /**
- * After a try that got no answer the same key is used again, so the provider
- * sends the mail once. After an answer that refused it, a new one: the provider
- * may have kept the old key, and would then call the mail sent when it is not.
+ * Once a try may have gone out (no answer, or the server stopped before the row was
+ * marked) every later try uses the same key, whatever happens in between, so the
+ * provider sends the mail once: the key stands in last_error. While every try was
+ * refused, each gets a new one: the provider may have kept the old key, and would
+ * then call the mail sent when it is not.
  */
 export async function outboxSendKey(row: { id: string; attempts: number; lastError: string | null }): Promise<string> {
   return keyOfNoAnswer(row.lastError) ?? (await mailSendKey(`${row.id}#${row.attempts}`));
@@ -681,16 +683,18 @@ export async function processOutbox(
     // serialises the UPDATEs on the row, so only the winner sees a pickable
     // status → changes=1; everyone else no-ops and skips. The OR clause mirrors
     // the SELECT so a crashed claim is re-grabbable. Same meta.changes race
-    // pattern as edit-lock-override.ts / po-cost-cascade.ts.
+    // pattern as edit-lock-override.ts / po-cost-cascade.ts. `attempts` must be what
+    // was picked: after another drain's try the key in `row` is no longer the right one.
     const claim = await db
       .prepare(
         `UPDATE outbox_emails
             SET status = 'SENDING', last_attempt_at = ?
           WHERE id = ?
+            AND attempts = ?
             AND (status IN ('PENDING','RETRYING')
                  OR (status = 'SENDING' AND last_attempt_at < ?))`,
       )
-      .bind(new Date().toISOString(), row.id, staleThreshold)
+      .bind(new Date().toISOString(), row.id, row.attempts, staleThreshold)
       .run();
     if (
       ((claim as unknown as { meta?: { changes?: number } }).meta?.changes ??
@@ -703,7 +707,7 @@ export async function processOutbox(
     const newAttempts = row.attempts + 1;
     const nowIso = new Date().toISOString();
     const sendKey = await outboxSendKey(row);
-    const missingFiles: string[] = [];
+    const mayHaveGone = row.status === "SENDING" || keyOfNoAnswer(row.lastError) !== null;
 
     // Per-row isolation: a single poison row (oversize body, malformed
     // attachment, a transient DB/provider blip) must NEVER throw out of the
@@ -730,7 +734,18 @@ export async function processOutbox(
       // threading headers; a system email uses the defaults.
       const envelope = parseOutboxEnvelope(full?.payloadJson);
 
-      const send = await sendMail(env, envelope?.from ?? from, {
+      // Storage references are fetched back to bytes here, at send time. A file that
+      // cannot be read right now holds the mail back: it is tried again like any other
+      // failure, and after the last try it stands as not sent, with the file's name. A
+      // file that was too big from the start never comes back: that mail still goes.
+      const unreadable: string[] = [];
+      const attachments = await resolveStoredAttachments(env, full?.attachmentsJson ?? null, unreadable);
+      const tooBig = droppedFiles(full?.attachmentsJson ?? null);
+      const waitsFor = unreadable.slice(tooBig.length);
+
+      const answer: SendEmailResult = waitsFor.length
+        ? { ok: false, error: `Not sent: its file could not be read (${waitsFor.join(", ")})` }
+        : await sendMail(env, envelope?.from ?? from, {
         to: envelope?.to ?? row.toAddress,
         ...(envelope
           ? {
@@ -741,18 +756,18 @@ export async function processOutbox(
           : {}),
         subject: row.subject,
         sendKey,
-        sendKeyUsed: row.status === "SENDING" || keyOfNoAnswer(row.lastError) !== null,
+        sendKeyUsed: mayHaveGone,
         html: full?.bodyHtml ?? "",
         text: full?.bodyText ?? undefined,
         // Stored attachments ride along to the provider (Resend `attachments`
         // / Brevo `attachment`); rows without a value behave exactly as before.
-        // Storage references are fetched back to bytes here, at send time.
-        attachments: await resolveStoredAttachments(
-          env,
-          full?.attachmentsJson ?? null,
-          missingFiles,
-        ),
+        attachments,
       });
+      // The key stays in the error. In front, not behind: the provider forgets a key (Brevo
+      // after 30 minutes), so this mail must not read as "503: ..." and be tried for longer.
+      const send: SendEmailResult = !answer.ok && mayHaveGone && keyOfNoAnswer(answer.error) === null
+        ? { ok: false, error: `An earlier try may have gone out (key ${sendKey}). This try: ${answer.error ?? "unknown"}` }
+        : answer;
 
       if (send.ok) {
         await db
@@ -761,7 +776,7 @@ export async function processOutbox(
                 SET status = 'SENT', attempts = ?, last_attempt_at = ?, sent_at = ?, last_error = ?
               WHERE id = ?`,
           )
-          .bind(newAttempts, nowIso, nowIso, missingFiles.length ? `${SENT_WITHOUT_FILE}${missingFiles.join(", ")}`.slice(0, 500) : null, row.id)
+          .bind(newAttempts, nowIso, nowIso, tooBig.length ? `${SENT_WITHOUT_FILE}${tooBig.join(", ")}`.slice(0, 500) : null, row.id)
           .run();
         result.sent++;
         // The thread entry learns the provider id, so Delivered / Bounced can
