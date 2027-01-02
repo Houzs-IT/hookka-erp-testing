@@ -10,7 +10,7 @@ Maintenance means that **we** cannot use or change the system. What others send 
 |---|---|---|
 | Days ahead | Signed-in staff see one line with the day and time; OK hides it for the day, and it shows again in the last hour | nothing changes |
 | 15 minutes before | "Save your work now", with the minutes left | nothing changes |
-| At the time | A full cover. Typed text stays behind it. Back and Escape do nothing | timed jobs pause |
+| At the time | A full cover with the logo and the time it should open. Typed text stays behind it. Back and Escape do nothing | timed jobs pause |
 | 90 seconds later | | everything of ours is refused: 503, code `SYSTEM_UPGRADE` |
 | Opening | The cover goes by itself; questions the page asked meanwhile get their answers | kept items go back within about 5 minutes |
 
