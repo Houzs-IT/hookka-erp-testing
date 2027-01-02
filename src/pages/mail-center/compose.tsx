@@ -625,7 +625,7 @@ export function ComposeDialog({
 
         {/* Footer */}
         {/* Wraps on a phone, so Send is never pushed off the screen. */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2DDD8] bg-[#FAF9F7] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2DDD8] bg-[#FAF9F7] rounded-b-[inherit] px-4 py-3">
           <p className="text-[11px] text-[#6B7280]">
             {noMailbox
               ? ""

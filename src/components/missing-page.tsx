@@ -1,20 +1,23 @@
 // What a person sees when a page file did not arrive (src/lib/missing-file.ts).
 import React from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Button } from "@/components/ui/button";
+import { CloudOff } from "lucide-react";
+import { SheetButton } from "@/components/ui/task-sheet";
 import { pushEscape } from "@/lib/escape-stack";
 import { fileIn, isQuiet, lookForPage, reloadByHand, type Missing } from "@/lib/missing-file";
 import { useInterval, useTimeout } from "@/lib/scheduler";
 
 /** To the home of the app the person is in. The phone's home itself may be what failed: its menu then. */
-export function WayOut() {
+export function WayOut({ quiet = false }: { quiet?: boolean }) {
   const { pathname } = useLocation();
   const home = /^\/(worker|m)(?=\/|$)/.exec(pathname)?.[0] ?? "/dashboard";
   const menu = pathname.replace(/\/$/, "") === "/m";
   return (
     <Link
       to={menu ? "/m/more" : home}
-      className="inline-flex items-center justify-center gap-2 h-10 px-5 rounded-md text-sm font-medium border border-[#E2DDD8] bg-white text-[#1F1D1B] hover:bg-[#F0ECE9] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]"
+      className={`inline-flex items-center justify-center gap-2 text-[#1F1D1B] hover:bg-[#F0ECE9] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] ${
+        quiet ? "min-h-11 w-full rounded-2xl px-4 py-2 text-center text-base font-semibold" : "h-10 px-5 rounded-md text-sm font-medium border border-[#E2DDD8] bg-white"
+      }`}
     >
       <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
         <path
@@ -154,23 +157,17 @@ export function DidNotLoad() {
   return (
     <div className="fixed inset-0 z-[110] flex items-center justify-center">
       <div className="fixed inset-0 bg-black/40" onClick={step === "waiting" ? undefined : close} />
-      <div role="dialog" aria-modal="true" className="relative mx-4 w-full max-w-sm rounded-xl border border-[#E2DDD8] bg-white shadow-2xl">
-        <div className="p-5">
-          <h3 className="flex items-center gap-3 text-base font-semibold text-[#1F1D1B]">
-            {step === "waiting" && <span className="h-5 w-5 animate-spin rounded-full border-2 border-[#E2DDD8] border-t-[#6B5C32]" />}
-            {title}
-          </h3>
-          <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-[#4B5563]">{text}</p>
+      <div role="dialog" aria-modal="true" className="relative mx-4 max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-[26px] bg-white p-6 text-[#1F1D1B] shadow-2xl">
+        <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#6B5C32]/10 text-[#6B5C32]" aria-hidden="true">
+          {step === "waiting" ? <span className="h-6 w-6 animate-spin rounded-full border-2 border-[#E2DDD8] border-t-[#6B5C32]" /> : <CloudOff className="h-7 w-7" />}
         </div>
-        <div className="flex justify-end gap-2 border-t border-[#E2DDD8] bg-[#FAF9F7] p-3">
-          <Button variant="outline" size="sm" onClick={close}>
+        <h3 className="text-[22px] font-bold leading-tight">{title}</h3>
+        <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-[#5A5550]">{text}</p>
+        <div className="mt-6 space-y-1">
+          {step === "ask" && <SheetButton onClick={() => void reload()}>Reload page</SheetButton>}
+          <SheetButton look="quiet" onClick={close}>
             {{ ask: "Not now", waiting: "Cancel", silent: "OK" }[step]}
-          </Button>
-          {step === "ask" && (
-            <Button size="sm" onClick={() => void reload()} className="bg-[#6B5C32] text-white hover:bg-[#4D4224]">
-              Reload page
-            </Button>
-          )}
+          </SheetButton>
         </div>
       </div>
     </div>

@@ -112,7 +112,7 @@ export function useBatchConfirm<T>(opts: BatchConfirmOptions<T>): {
             ))}
           </ul>
         </div>
-        <div className="flex justify-end border-t border-[#E2DDD8] bg-[#FAF9F7] p-3">
+        <div className="flex justify-end border-t border-[#E2DDD8] bg-[#FAF9F7] rounded-b-[inherit] p-3">
           <Button size="sm" onClick={() => setResult(null)} className="bg-[#6B5C32] text-white hover:bg-[#4D4224]">
             OK
           </Button>

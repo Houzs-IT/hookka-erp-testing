@@ -200,18 +200,18 @@ export default function WorkerLayout() {
     <div className="min-h-screen bg-[#F0ECE9] flex flex-col text-[#1F1D1B]" style={{ paddingTop: "var(--review-cover, 0px)" }}>
       {/* ----- Top bar ----- */}
       <header className="bg-[#1F1D1B] text-white sticky top-0 z-30" style={{ top: "var(--review-cover, 0px)" }}>
-        <div className="max-w-md mx-auto px-4 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="max-w-md mx-auto px-4 py-2 min-h-14 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <div className="flex min-w-0 items-center gap-2">
             {/* 黑底白字 (owner 2026-06-27): the real Hookka logo straight on the
                 black bar, no white tile. The logo PNG is dark-on-transparent, so
                 brightness(0)+invert(1) flips it to pure white for the dark bar. */}
             <img
               src="/hookka-logo.png"
               alt="Hookka"
-              className="h-8 w-auto object-contain"
+              className="h-8 w-auto shrink-0 object-contain"
               style={{ filter: "brightness(0) invert(1)" }}
             />
-            <span className="text-base font-semibold tracking-tight">
+            <span className="min-w-0 text-base font-semibold leading-snug tracking-tight break-words">
               {t("brand.title")}
             </span>
           </div>
@@ -347,7 +347,7 @@ function LanguageMenu() {
   }, [open]);
 
   return (
-    <div className="relative" data-lang-menu>
+    <div className="relative ml-auto" data-lang-menu>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}

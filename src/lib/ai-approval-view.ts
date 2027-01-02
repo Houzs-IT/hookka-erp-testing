@@ -28,6 +28,20 @@ export function niceField(label: string): string {
   return label.replace(/\b[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)+\b/g, (w) => FIELD_WORDS[w] ?? w.replace(/Sen$/, "").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase());
 }
 
+/** "customer delivery date" → "Customer delivery date". */
+export const sentenceCase = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** Stored days inside a text read as 2 Jan 2027. A date that is part of a code (PO-2027-01-02) stays as it is. */
+export const plainDates = (text: string): string =>
+  // No look-behind: iOS 15 has none (tests/phone-old-ios).
+  text.replace(/(^|[^\w-])(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?![\w-])/g, (_, lead: string, y: string, m: string, d: string) => `${lead}${Number(d)} ${MONTHS[Number(m) - 1]} ${y}`);
+/** The Malaysian day of an ISO instant, as 2 Jan 2027. */
+export function dayOf(iso: string): string {
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? "" : plainDates(new Date(t + 8 * 3_600_000).toISOString().slice(0, 10));
+}
+
 /** The document part of a before -> after line, left out when the title already names it. */
 export function pairDoc(doc: string, title: string): string {
   return doc && title.includes(doc) ? "" : doc;

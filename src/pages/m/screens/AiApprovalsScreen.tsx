@@ -18,9 +18,10 @@ import { retryableIds, selectableIds } from "@/lib/ai-approval-select";
 import { APPROVAL_FILTERS, approveAllText, expiresClock, niceModule, rejectAllText, requestedByText, timeLeft, type ApprovalFilter } from "@/lib/ai-approvals";
 import { usePicks, type Pick } from "@/pages/settings/ai-pick";
 import { useAiApprovals, type Approval } from "@/pages/settings/useAiApprovals";
-import { PAGE, niceField, noteLine, pairDoc, hasBefore, headlinePair, niceValue, shownPairs } from "@/lib/ai-approval-view";
+import { PAGE, dayOf, noteLine, headlinePair, plainDates, shownPairs } from "@/lib/ai-approval-view";
 import { forOwnerTag } from "@/lib/ai-delegation";
 import { MobileHeader } from "../components/MobileHeader";
+import { PhoneChange } from "../components/PhoneChange";
 import { PickAll, PickFrame, PickRoom, RowTick, SelectButton } from "../components/PhonePick";
 import { SegmentedSwitch } from "../components/SegmentedSwitch";
 import { CHIP_ROW, CHIP_ROW_CLASS, chip } from "../lib/control-styles";
@@ -226,9 +227,7 @@ export function AiApprovalsScreen() {
             ))}
           </section>
         )}
-        <div style={{ margin: "0 -20px" }}>
-          <AiDelegationPanel />
-        </div>
+        <AiDelegationPanel phone />
         {mineNow && (pick.on || again.on) && <PickRoom />}
       </div>
     </>
@@ -249,7 +248,7 @@ function UnfinishedRow({ r, busy, selected, onSelect, onContinue, onRetry }: { r
         {why}
         {r.bulkRows && r.rowResults ? ` — ${ok} of ${r.bulkRows} rows done` : ""}
       </div>
-      {r.result && <div style={{ fontSize: 12, color: M.ink, wordBreak: "break-word" }}>{r.result}</div>}
+      {r.result && <div style={{ fontSize: 12, color: M.ink, wordBreak: "break-word" }}>{plainDates(r.result)}</div>}
       <button type="button" disabled={busy !== null} onClick={r.reproposable ? onContinue : onRetry} style={{ height: 44, borderRadius: 8, border: 0, background: "#6B5C32", color: "#fff", fontFamily: "inherit", fontSize: 14, fontWeight: 600 }}>
         {busy === r.id ? "Working…" : r.reproposable ? "Continue" : "Retry"}
       </button>
@@ -268,7 +267,7 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
   const first = headlinePair(pairs);
   const small = { fontSize: 12, color: M.ink } as const;
   return (
-    <div style={{ background: selected ? "#FBF7EC" : M.card, border: "1px solid #EADFC2", borderRadius: 10, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6 }}>
+    <div style={{ background: selected ? "#FBF7EC" : M.card, border: "1px solid #EADFC2", borderRadius: 16, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
         {onSelect && <RowTick name={r.title} checked={selected} busy={busy !== null} onSelect={onSelect} />}
         <div style={{ minWidth: 0, flex: 1, fontSize: 14, fontWeight: 600, color: M.raisin, lineHeight: 1.35 }}>
@@ -278,23 +277,19 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
         </div>
         <span style={{ ...small, flexShrink: 0 }}>{timeLeft(r.expiresAt)}</span>
       </div>
-      {first && (
-        <div style={{ ...small, wordBreak: "break-word" }}>
-          {niceField(first.field)}: {hasBefore(first.before) && (<><span style={{ textDecoration: "line-through" }}>{niceValue(first.before, true, first.field)}</span> → </>)}<b style={{ color: "#4D4224" }}>{niceValue(first.after, true, first.field)}</b>
-          {pairs.length > 1 ? ` +${pairs.length - 1} more` : ""}
+      {first && !open && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <PhoneChange p={first} title={r.title} short />
+          {pairs.length > 1 && <div style={small}>+{pairs.length - 1} more {pairs.length === 2 ? "change" : "changes"}</div>}
         </div>
       )}
       {r.blocked && <div style={{ fontSize: 12, color: "#B42318" }}>You can't approve this: you do not have {blockedWords(r.blocked)}.</div>}
       {open && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13, color: M.ink, wordBreak: "break-word" }}>
-          <div style={small}>{[r.module ? niceModule(r.module) : "", `Expires ${expiresClock(r.expiresAt)}`, requestedByText(r.requestedBy)].filter(Boolean).join(" · ")}</div>
-          {(r.bulkRows ?? 0) > 0 ? <AiConnectorBulkPreview title={r.title} rows={r.bulkRows!} pairs={pairs} /> : pairs.map((p, i) => (
-            <div key={i}>
-              {[pairDoc(p.doc, r.title), niceField(p.field)].filter(Boolean).join(" · ")}: {hasBefore(p.before) && (<><span style={{ textDecoration: "line-through" }}>{niceValue(p.before, false, p.field)}</span> → </>)}<b style={{ color: "#4D4224" }}>{niceValue(p.after, false, p.field)}</b>
-            </div>
-          ))}
-          {!pairs.length && r.lines.map((l, i) => <div key={i}>{l}</div>)}
-          {!r.plain && r.notes.length > 0 && <div>{noteLine(r.notes, pairs.length > 0)}</div>}
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 13, color: M.ink, wordBreak: "break-word" }}>
+          <div style={small}>{[r.module ? niceModule(r.module) : "", `Expires ${expiresClock(r.expiresAt)} on ${dayOf(r.expiresAt)}`, requestedByText(r.requestedBy)].filter(Boolean).join(" · ")}</div>
+          {(r.bulkRows ?? 0) > 0 ? <AiConnectorBulkPreview title={r.title} rows={r.bulkRows!} pairs={pairs} /> : pairs.map((p, i) => <PhoneChange key={i} p={p} title={r.title} short={false} />)}
+          {!pairs.length && r.lines.map((l, i) => <div key={i}>{plainDates(l)}</div>)}
+          {!r.plain && r.notes.length > 0 && <div>{plainDates(noteLine(r.notes, pairs.length > 0))}</div>}
           {(r.sent?.length ?? 0) > 0 && (
             <details>
               <summary style={{ cursor: "pointer", color: "#6B5C32" }}>Everything that is sent</summary>
@@ -325,13 +320,13 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
         </div>
       )}
       <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr) minmax(0, 1fr)", gap: 6 }}>
-        <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} style={{ height: 40, padding: "0 10px", borderRadius: 8, border: 0, background: "transparent", color: "#6B5C32", fontFamily: "inherit", fontSize: 13, fontWeight: 600 }}>
+        <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} style={{ minHeight: 44, height: 40, padding: "0 10px", borderRadius: 14, border: 0, background: "transparent", color: "#6B5C32", fontFamily: "inherit", fontSize: 13, fontWeight: 600 }}>
           {open ? "Less" : "More"}
         </button>
-        <button type="button" disabled={busy !== null} onClick={() => onDecide(r.id, "reject")} style={{ height: 40, borderRadius: 8, border: "1px solid #D9D4C7", background: "#fff", color: M.raisin, fontFamily: "inherit", fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
+        <button type="button" disabled={busy !== null} onClick={() => onDecide(r.id, "reject")} style={{ minHeight: 44, height: 40, borderRadius: 14, border: "1px solid #D9D4C7", background: "#fff", color: M.raisin, fontFamily: "inherit", fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
           Reject
         </button>
-        <button type="button" disabled={busy !== null || !!r.blocked} onClick={() => onDecide(r.id, "approve")} style={{ height: 40, borderRadius: 8, border: 0, background: "#6B5C32", color: "#fff", fontFamily: "inherit", fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
+        <button type="button" disabled={busy !== null || !!r.blocked} onClick={() => onDecide(r.id, "approve")} style={{ minHeight: 44, height: 40, borderRadius: 14, border: 0, background: "#6B5C32", color: "#fff", fontFamily: "inherit", fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
           {busy === r.id ? "Working…" : "Approve"}
         </button>
       </div>

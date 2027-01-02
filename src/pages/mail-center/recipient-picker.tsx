@@ -223,7 +223,7 @@ export function RecipientPicker({
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-[#E2DDD8] bg-[#FAF9F7] px-4 py-3">
+        <div className="flex items-center justify-between gap-2 border-t border-[#E2DDD8] bg-[#FAF9F7] rounded-b-[inherit] px-4 py-3">
           <p className="text-[11px] text-[#6B7280]">
             {picked.size === 0 ? "Tick people to add." : `${picked.size} picked`}
           </p>
