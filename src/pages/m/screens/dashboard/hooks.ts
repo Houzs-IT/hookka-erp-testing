@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { SUMMARY_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { todayYmdMY } from "@/lib/utils";
-import { opensOnToday, type Period } from "../../../dashboards/dashboard-shared-lib";
+import { monthsForPicker, opensOnToday, type Period } from "../../../dashboards/dashboard-shared-lib";
 import { LEGACY, TAB_SUBS } from "../../../dashboards/dashboard-url-state-lib";
 import { useFrozenWhileHidden } from "../../../dashboards/keep-alive";
 import { readPeriod, resolvePeriod, writePeriod } from "./dashboard-m-lib";
@@ -13,13 +13,13 @@ import type { DashboardFeed } from "./types";
 /**
  * What the period picker needs, from the small summary cut of the dashboard feed
  * (the same request as the desktop page's). `months` = months that actually have
- * sales, oldest → newest (same list the desktop PeriodPicker is driven by).
+ * sales plus the current month, oldest → newest (same list the desktop PeriodPicker is driven by).
  */
 export function useDashboardFeed() {
   const r = useCachedJson<DashboardFeed>(SUMMARY_FEED_URL, 300, { retryStale: true });
   const feed = r.data;
   const months = useMemo(
-    () => feed?.meta?.monthsWithSales ?? feed?.meta?.months ?? [],
+    () => monthsForPicker(feed?.meta?.monthsWithSales ?? feed?.meta?.months ?? [], todayYmdMY()),
     [feed],
   );
   return { feed, months, latestDay: feed?.summary?.latestDay ?? "", loading: r.loading, error: r.error, refresh: r.refresh };

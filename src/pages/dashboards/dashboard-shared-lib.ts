@@ -239,9 +239,9 @@ export function dayList(dates: string[], max = 3): string {
  * this month with `day` = today - because the daily check is the common visit
  * (owner 2026-09-22). Every dated figure then narrows to the day via inFocus,
  * while trend charts keep drawing the whole month around it. Clearing the
- * highlight writes the month into the URL, so it stays cleared. If the book
- * has nothing in today's month yet, it opens on the newest month instead,
- * with no day: a highlighted day outside the charted month helps nobody.
+ * highlight writes the month into the URL, so it stays cleared. The
+ * callers' list always holds the current month (monthsForPicker), so a new
+ * month opens from its first day even before its first sales order.
  *
  * Overview and Sales are the exception (owner 2026-09-21): they are read by
  * the month, so the shells pass `openOnToday` = false for them (see
@@ -271,6 +271,16 @@ const MONTHLY_TABS = new Set(["overview", "sales", "ocr", "operations", "people"
 
 export function opensOnToday(tab: string | undefined): boolean {
   return !MONTHLY_TABS.has(tab ?? "");
+}
+
+/**
+ * The months the picker offers: the ones with sales, plus the current Malaysia
+ * month, so a new month can be opened before its first order. An empty list
+ * stays empty: resolvePeriod reads that as "the feed has not loaded".
+ */
+export function monthsForPicker(months: string[], today: string): string[] {
+  const now = today.slice(0, 7);
+  return months.length === 0 || months.includes(now) ? months : [...months, now].sort();
 }
 
 // ---- Period picker logic (pure: tests/dashboard-period.test.mjs) ----------
