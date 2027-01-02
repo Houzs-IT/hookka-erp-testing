@@ -166,7 +166,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .asset-history
-          key: asset-history-${{ github.ref_name }}-${{ github.run_id }}
+          # The attempt is part of the name so that a re-run, which is how an older
+          # release is put back, takes the NEWEST files. Without it the re-run found
+          # its own first save, and a page opened from the newer release lost its files.
+          key: asset-history-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             asset-history-${{ github.ref_name }}-
 
@@ -299,6 +302,7 @@ jobs:
 
       - name: Deploy to Cloudflare Pages (main / branch push)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        id: publish
         uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -310,7 +314,19 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: .asset-history
-          key: asset-history-${{ github.ref_name }}-${{ github.run_id }}
+          key: asset-history-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # For about a minute after a release Cloudflare does not have the new
+      # Functions everywhere and answers "Deployment Not Found" for what goes
+      # through them. The page's files no longer do (BUG-2027-01-03-010153); this
+      # is the proof at every release, and turns red when a file never arrives.
+      # Publishing twice (first the old page with the new files) was weighed and
+      # left out: files that were there all along were answered that way too, and
+      # the API would have had two such minutes.
+      - name: Check that the new start-up files arrive
+        if: github.ref == 'refs/heads/main'
+        timeout-minutes: 4
+        run: node scripts/check-release-files.mjs "${{ steps.publish.outputs.deployment-url }}" https://erp.hookka.com
 
       # The proof, not the intention. Take the entry chunk the PREVIOUS
       # deployment served and ask the live site for it: 200 with a JS

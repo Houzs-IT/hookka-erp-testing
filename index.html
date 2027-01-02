@@ -29,9 +29,11 @@
     <script>
       // Right after a deploy the new page can arrive before all of its files. src/main.tsx
       // cannot recover from that: when one of its own imports 404s, it never runs. So reload
-      // from here, for about 95 s in all, then ask the user to (BUG-2026-12-25-920).
+      // from here, for about 3.5 minutes in all, then ask the user to (BUG-2026-12-25-920).
+      // Cloudflare keeps a "not found" for 3 minutes, so a browser without a service worker
+      // (a private window, some in-app browsers) gets the file before the tries end.
       (function () {
-        var KEY = "hookka-boot-attempts";
+        var KEY = "hookka-boot-attempts", TRIES = 28;
         var waiting = false;
         function onError(e) {
           var t = e.target;
@@ -40,11 +42,11 @@
           waiting = true;
           var tries = Number(sessionStorage.getItem(KEY) || 0);
           // For System Health: src/lib/fe-rum.ts is one of the files that did not come.
-          if (!tries || tries >= 14) try {
+          if (!tries || tries >= TRIES) try {
             fetch("/api/fe-rum/event", { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
               body: JSON.stringify({ events: [{ kind: "error", route: location.pathname, msg: tries ? "The app could not load" : "A page file is missing at the start", stack: url, ts: Date.now() }] }) }).catch(function () {});
           } catch (e) {}
-          if (tries >= 14) {
+          if (tries >= TRIES) {
             sessionStorage.removeItem(KEY);
             var msg = document.getElementById("boot-message");
             if (msg) msg.textContent = "The app could not load. Please refresh the page.";
@@ -67,11 +69,12 @@
                 .then(isFile, function () { return true; });
             })).then(function (came) {
               // Cloudflare itself remembers it as missing: only the service worker gets
-              // round that (getBuildFile in sw.js), so start it before the reload.
+              // round that (getBuildFile in sw.js), so start it before the reload. Under a name
+              // nobody asked for yet: sw.js itself can be remembered as missing too.
               var sw = typeof navigator === "undefined" ? null : navigator.serviceWorker;
               if (came.indexOf(false) < 0 || !sw || sw.controller) return go();
               sw.addEventListener("controllerchange", go);
-              sw.register("/sw.js?v=start").catch(go);
+              sw.register("/sw.js?v=start-" + Date.now()).catch(go);
             }).catch(go);
             setTimeout(go, 8000);
           }, Math.min(1000 * Math.pow(2, tries), 8000));
