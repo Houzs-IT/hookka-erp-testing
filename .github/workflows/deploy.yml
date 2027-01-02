@@ -166,7 +166,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .asset-history
-          key: asset-history-${{ github.ref_name }}-${{ github.run_id }}
+          # The attempt is part of the name so that a re-run, which is how an older
+          # release is put back, takes the NEWEST files. Without it the re-run found
+          # its own first save, and a page opened from the newer release lost its files.
+          key: asset-history-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             asset-history-${{ github.ref_name }}-
 
@@ -311,7 +314,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: .asset-history
-          key: asset-history-${{ github.ref_name }}-${{ github.run_id }}
+          key: asset-history-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       # For about a minute after a release Cloudflare does not have the new
       # Functions everywhere and answers "Deployment Not Found" for what goes

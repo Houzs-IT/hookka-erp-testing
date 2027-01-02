@@ -52,7 +52,7 @@ export async function check(html, own, live, opts = {}) {
   const again = await settled(files, (f) => `${live}${f}?check=${Date.now()}-${n++}`, { rounds: 4, limitMs: 75_000, ...opts });
   const seen = `${again.missed} of ${again.asked} requests were answered "not found", the last one after ${Math.round(again.lastMiss / 1000)} s`;
   return again.ok
-    ? { ok: true, text: `All ${files.length} start-up files arrive. ${seen}.` }
+    ? { ok: true, text: `All ${files.length} start-up files are online (asked under throw-away names, so a "not found" that Cloudflare already keeps under a real name does not show here). ${seen}.` }
     : { ok: false, text: `Still missing on the live site: ${again.missing.join(" ") || "now and then"}. ${seen}.` };
 }
 

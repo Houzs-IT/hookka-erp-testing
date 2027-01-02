@@ -56,7 +56,28 @@ test("the start page under a file's name, an error and a dropped line do not cou
   }
 });
 
-test("the longest it can take stays under its step's limit, and it runs for main only, after the files are saved", () => {
+test("the longest it can take stays under its step's limit", async () => {
+  // Every request hangs until its 10 s are over; the own address answers at the last moment.
+  let t = 0, round = 0;
+  const get = async (u) => {
+    if (u.includes("index-a")) { t += 10_000; round++; }
+    if (u.startsWith(OWN) && t > 40_000) return file(u.includes(".css") ? "text/css" : undefined);
+    throw new Error("timed out");
+  };
+  assert.equal((await check(html, OWN, LIVE, { now: () => t, pause: async (ms) => { t += ms; }, get })).ok, false);
+  const minutes = Number(/- name: Check that the new start-up files arrive[\s\S]*?timeout-minutes: (\d+)/.exec(readFileSync(".github/workflows/deploy.yml", "utf8"))[1]);
+  assert.ok(round > 5 && t < minutes * 60_000, `${t} ms`);
+});
+
+test("a re-run of an older release carries the newest files, not the ones it saved the first time", () => {
+  const wf = readFileSync(".github/workflows/deploy.yml", "utf8");
+  const keys = [...wf.matchAll(/^ +key: (asset-history-.*)$/gm)].map((m) => m[1]);
+  assert.equal(keys.length, 2);
+  for (const k of keys) assert.match(k, /github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/);
+  assert.match(wf, /restore-keys: \|\n +asset-history-\$\{\{ github\.ref_name \}\}-\n/);
+});
+
+test("the check runs for main only, after the files are saved", () => {
   const wf = readFileSync(".github/workflows/deploy.yml", "utf8");
   const at = wf.indexOf("- name: Check that the new start-up files arrive");
   const step = wf.slice(at, wf.indexOf("\n\n", at));
