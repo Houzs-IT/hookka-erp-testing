@@ -1,24 +1,20 @@
 // ============================================================
-// PwaInstallPrompt — "Add to Home Screen" card for the Worker Portal
+// PwaInstallPrompt — "Install app" card and the notification opt-in for the Worker Portal
 //
-// PWA Phase 1 install UX. Behaviour by platform:
-//   - Android / Chromium: the browser fires `beforeinstallprompt`;
-//     src/lib/pwa-install stashes it at page load, then we show an "Install app" button
-//     that calls .prompt() on tap. After the user responds the event is
-//     single-use, so we hide the card.
-//   - iOS Safari: there is NO beforeinstallprompt. We detect iOS + Safari and
-//     show a one-line "Share -> Add to Home Screen" hint instead.
-//   - Already installed (standalone display-mode, or navigator.standalone on
-//     iOS): render nothing — there is nothing to install.
+// Install is offered on a COMPUTER only (phones and tablets get the app from the store):
+//   - The browser fires `beforeinstallprompt`; src/lib/pwa-install stashes it at page
+//     load, then we show an "Install app" button that calls .prompt() on tap. After the
+//     user responds the event is single-use, so we hide the card.
+//   - Already installed (standalone display-mode): render nothing.
 //   - Dismissed: persisted in localStorage so the card never nags again.
 //
 // Self-contained: no props. Mount once inside the worker layout.
 // ============================================================
 import { useEffect, useState } from "react";
-import { Bell, Download, Home, PlusSquare, Share, X } from "lucide-react";
+import { Bell, Download, X } from "lucide-react";
 import { getWorkerToken, workerFetch } from "@/layouts/WorkerLayout";
 import {
-  isIosSafari,
+  isComputer,
   isStandalone,
   promptInstall,
   useInstallOffer,
@@ -77,12 +73,10 @@ function pushSupported(): boolean {
 }
 
 export default function PwaInstallPrompt() {
-  // Android/Chromium install offer, caught at page load by src/lib/pwa-install.
+  // The browser's install offer, caught at page load by src/lib/pwa-install.
   const offer = useInstallOffer();
   const [dismissed, setDismissed] = useState(wasDismissed);
-  // iOS variant (manual hint) vs Android variant (one-tap button).
-  const iosHint = !offer && isIosSafari();
-  const show = !dismissed && !isStandalone() && (offer !== null || iosHint);
+  const show = !dismissed && isComputer() && !isStandalone() && offer !== null;
 
   // Notification opt-in card — shown separately from the install card. Only
   // surfaces when the browser supports push, a worker is logged in, permission
@@ -212,78 +206,17 @@ export default function PwaInstallPrompt() {
           <p className="text-sm font-semibold text-[#1F1D1B]">
             Install Hookka app
           </p>
-          {iosHint ? (
-            // iOS Safari can't one-tap install — there's no beforeinstallprompt
-            // event — so the worker must add it by hand. A single sentence was
-            // easy to miss / get stuck on, so spell it out as a compact 3-step
-            // visual guide with the actual iOS glyphs (Share / Add-to-Home).
-            <div className="mt-1.5 space-y-1.5">
-              <p className="text-xs text-[#6B655C]">
-                Add it to your home screen in 3 steps:
-              </p>
-              <ol className="space-y-1.5">
-                {[
-                  {
-                    icon: <Share className="h-4 w-4" aria-hidden="true" />,
-                    text: (
-                      <>
-                        Tap the <span className="font-semibold">Share</span>{" "}
-                        button (bottom bar).
-                      </>
-                    ),
-                  },
-                  {
-                    icon: <PlusSquare className="h-4 w-4" aria-hidden="true" />,
-                    text: (
-                      <>
-                        Scroll and tap{" "}
-                        <span className="font-semibold">
-                          "Add to Home Screen"
-                        </span>
-                        .
-                      </>
-                    ),
-                  },
-                  {
-                    icon: <Home className="h-4 w-4" aria-hidden="true" />,
-                    text: (
-                      <>
-                        Open{" "}
-                        <span className="font-semibold">Hookka</span> from your
-                        home screen.
-                      </>
-                    ),
-                  },
-                ].map((step, i) => (
-                  <li key={i} className="flex items-center gap-2">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#EFEAE3] text-[11px] font-bold text-[#6B5C32]">
-                      {i + 1}
-                    </span>
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[#6B5C32] text-white">
-                      {step.icon}
-                    </span>
-                    <span className="min-w-0 flex-1 text-xs leading-snug text-[#3F3A33]">
-                      {step.text}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          ) : (
-            <p className="mt-0.5 text-xs text-[#6B655C]">
-              Add it to your home screen for faster, full-screen access.
-            </p>
-          )}
-          {!iosHint && (
-            <button
-              type="button"
-              onClick={install}
-              className="mt-2 inline-flex items-center gap-1.5 rounded bg-[#6B5C32] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#5a4d2a]"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Install app
-            </button>
-          )}
+          <p className="mt-0.5 text-xs text-[#6B655C]">
+            Add it to your home screen for faster, full-screen access.
+          </p>
+          <button
+            type="button"
+            onClick={install}
+            className="mt-2 inline-flex items-center gap-1.5 rounded bg-[#6B5C32] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#5a4d2a]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Install app
+          </button>
         </div>
         <button
           type="button"

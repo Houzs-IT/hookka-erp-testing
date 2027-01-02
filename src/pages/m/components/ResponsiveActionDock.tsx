@@ -57,6 +57,8 @@ export function ResponsiveActionDock({
           : tabletBottom > 0
             ? `calc(${tabletBottom}px + env(safe-area-inset-bottom))`
             : 0,
+        // A tablet has no tabs: the "Update ready" card rests at the bottom, and the dock stands above it.
+        marginBottom: phone ? undefined : "var(--update-card-h, 0px)",
         display: "flex",
         justifyContent: "center",
         pointerEvents: "none",

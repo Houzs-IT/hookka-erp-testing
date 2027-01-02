@@ -1,6 +1,9 @@
-// The small bar that says a newer version is ready (src/lib/use-version-check.ts). It never blocks:
-// the app loads the version by itself at a quiet moment, and "Refresh now" loads it at once.
-import { useState } from "react";
+// The small card that says a newer version is ready (src/lib/use-version-check.ts). It never blocks:
+// the app loads the version by itself at a quiet moment, and "Update now" loads it at once.
+// It sits above the bottom tabs and tells the page how tall it is (--update-card-h), so the page
+// and its docked buttons keep clear of it.
+import { useEffect, useRef, useState } from "react";
+import { RefreshCw, X } from "lucide-react";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { couldLose } from "@/lib/busy";
 import { savesInFlight } from "@/lib/saves-in-flight";
@@ -9,10 +12,10 @@ import { useTimeout } from "@/lib/scheduler";
 const LATER_MS = 30 * 60_000;
 
 const ENGLISH = {
-  message: "A newer version is ready. It will load by itself when you are free.",
-  refresh: "Refresh now",
+  message: "Update ready",
+  refresh: "Update now",
   later: "Later",
-  title: "Refresh now?",
+  title: "Update now?",
   ask: "Anything typed or picked here and not saved will be lost.",
   stay: "Stay",
 };
@@ -24,14 +27,33 @@ function refreshNow(): void {
   else window.setTimeout(refreshNow, 300);
 }
 
-/**
- * `inline` = the bar takes its own room in the page: the phone screens, whose action buttons float above the tabs.
- * `underHeader` = the page already clears the phone's status bar and has its own padding (the worker portal).
- */
-export function NewVersionBar({ words = ENGLISH, inline = false, underHeader = false }: { words?: typeof ENGLISH; inline?: boolean; underHeader?: boolean }) {
+/** Where the card rests: above whatever is at the bottom of that screen. */
+const PLACES = {
+  // The computer pages: a phone showing them has its own bottom tabs, about 5rem high.
+  office: "bottom-[calc(5rem+env(safe-area-inset-bottom))] md:bottom-4",
+  phoneApp: "bottom-[calc(var(--m-tabbar-bottom)+var(--m-tabbar-h)+8px)]",
+  tabletApp: "bottom-[calc(1rem+env(safe-area-inset-bottom))]",
+  worker: "bottom-[calc(65px+env(safe-area-inset-bottom))]",
+} as const;
+
+export function NewVersionBar({ words = ENGLISH, place = "office" }: { words?: typeof ENGLISH; place?: keyof typeof PLACES }) {
   const { confirm } = useConfirm();
   const [hidden, setHidden] = useState(false);
+  const card = useRef<HTMLDivElement>(null);
   useTimeout(() => setHidden(false), hidden ? LATER_MS : null);
+
+  useEffect(() => {
+    const el = card.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement.style;
+    const watch = new ResizeObserver(() => root.setProperty("--update-card-h", el.offsetHeight ? `${el.offsetHeight + 8}px` : "0px"));
+    watch.observe(el);
+    return () => {
+      watch.disconnect();
+      root.removeProperty("--update-card-h");
+    };
+  }, [hidden]);
+
   if (hidden) return null;
 
   const refresh = async () => {
@@ -39,23 +61,24 @@ export function NewVersionBar({ words = ENGLISH, inline = false, underHeader = f
     refreshNow();
   };
 
-  const inPage = underHeader ? "mb-3" : "mx-3 mb-2 mt-[calc(0.5rem+env(safe-area-inset-top))]";
-
   return (
     <div
+      ref={card}
       role="status"
-      className={`${inline ? inPage : "fixed inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-md shadow-lg md:bottom-4"} flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md border border-[#D8D2CC] bg-white px-3 py-2 text-sm text-[#1F1D1B] print:hidden`}
+      // While a phone's keyboard is up the card steps aside, so it lies over no field.
+      className={`fixed inset-x-3 ${PLACES[place]} z-40 mx-auto flex max-w-sm items-center gap-2 rounded-2xl border border-[#E2DDD8] bg-white p-2 text-[#1F1D1B] shadow-lg print:hidden max-md:[body:has(input:not([type=checkbox],[type=radio]):focus,textarea:focus)_&]:hidden`}
       data-new-version-bar
     >
-      <span className="min-w-0 flex-1 basis-48">{words.message}</span>
-      <span className="flex gap-2">
-        <button type="button" onClick={() => setHidden(true)} className="min-h-11 rounded-md px-3 text-[#5A5550] md:min-h-8">
-          {words.later}
-        </button>
-        <button type="button" onClick={() => void refresh()} className="min-h-11 rounded-md bg-[#6B5C32] px-3 font-medium text-white md:min-h-8">
-          {words.refresh}
-        </button>
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#6B5C32]/10 text-[#6B5C32] max-[359px]:hidden" aria-hidden="true">
+        <RefreshCw className="h-5 w-5" />
       </span>
+      <span className="min-w-0 flex-1 px-1 text-[15px] font-bold leading-snug">{words.message}</span>
+      <button type="button" onClick={() => void refresh()} className="min-h-11 shrink-0 rounded-xl bg-[#6B5C32]/10 px-3 text-sm font-semibold text-[#4D4224] max-[359px]:px-2">
+        {words.refresh}
+      </button>
+      <button type="button" onClick={() => setHidden(true)} aria-label={words.later} title={words.later} className="flex h-11 w-9 shrink-0 items-center justify-center rounded-xl text-[#5A5550]">
+        <X className="h-4 w-4" aria-hidden="true" />
+      </button>
     </div>
   );
 }

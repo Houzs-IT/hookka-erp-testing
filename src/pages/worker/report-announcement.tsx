@@ -22,6 +22,7 @@ export function ReportAnnouncement({ id }: { id: string }) {
       words={{
         message: t("report.message"),
         person: t("report.person"),
+        to: t("report.to"),
         reasons: { rude: t("report.rude"), sexual: t("report.sexual"), spam: t("report.spam"), other: t("report.other") },
         note: t("report.note"),
         send: t("report.send"),

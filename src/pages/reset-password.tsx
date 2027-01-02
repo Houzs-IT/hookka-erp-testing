@@ -11,6 +11,8 @@
 // ---------------------------------------------------------------------------
 import { useState, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { Check, KeyRound, Link2Off } from "lucide-react";
+import { AUTH_INPUT, AUTH_LABEL, AuthButton, AuthTaskPage } from "@/components/auth-task-page";
 import PasswordStrengthMeter from "@/components/PasswordStrengthMeter";
 import { validatePasswordStrength } from "@/api/lib/password-strength";
 
@@ -66,229 +68,89 @@ export default function ResetPasswordPage() {
   // No token in URL = unhelpful state. Send them back.
   if (!token) {
     return (
-      <div
-        className="min-h-screen flex items-center justify-center px-4"
-        style={{ background: "#0F0E0C" }}
+      <AuthTaskPage
+        icon={<Link2Off className="h-7 w-7" />}
+        title="Set a new password"
+        lead="This reset link is not complete. Open the link from your email again, or ask for a new one."
       >
-        <div
-          className="w-full max-w-md rounded-lg p-8 text-center"
-          style={{
-            background: "rgba(35, 32, 27, 0.85)",
-            border: "1px solid rgba(139, 122, 78, 0.2)",
-            color: "rgba(255,255,255,.75)",
-          }}
-        >
-          <p className="mb-4">
-            This reset link is not complete. Open the link from your email
-            again, or ask for a new one.
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate("/forgot-password")}
-            className="px-4 py-2 rounded-md hover:underline"
-            style={{
-              background: "rgba(139, 122, 78, 0.2)",
-              color: "#C9B97E",
-              border: "1px solid rgba(139, 122, 78, 0.4)",
-              cursor: "pointer",
-              fontSize: "13px",
-            }}
-          >
-            Request a new link
-          </button>
-        </div>
-      </div>
+        <AuthButton onClick={() => navigate("/forgot-password")}>Request a new link</AuthButton>
+      </AuthTaskPage>
     );
   }
 
   return (
-    <div
-      className="min-h-screen flex items-center justify-center px-4"
-      style={{ background: "#0F0E0C" }}
+    <AuthTaskPage
+      icon={success ? <Check className="h-7 w-7" /> : <KeyRound className="h-7 w-7" />}
+      title={success ? "Password updated" : "Set a new password"}
+      lead={success ? "You can now sign in with your new password." : "Choose something you'll remember — at least 12 characters with upper, lower, a number and a symbol."}
     >
-      <div
-        className="w-full max-w-md rounded-lg p-8"
-        style={{
-          background: "rgba(35, 32, 27, 0.85)",
-          border: "1px solid rgba(139, 122, 78, 0.2)",
-        }}
-      >
-        <div className="mb-6">
-          <h1
-            className="text-2xl font-semibold mb-2"
-            style={{ color: "#F4EFE3" }}
-          >
-            Set a new password
-          </h1>
-          <p style={{ color: "rgba(255,255,255,.5)", fontSize: "13px" }}>
-            Choose something you'll remember — at least 12 characters with
-            upper, lower, a number and a symbol.
-          </p>
-        </div>
-
-        {success ? (
-          <div
-            className="rounded-md p-4 mb-6"
-            style={{
-              background: "rgba(75, 124, 58, 0.15)",
-              border: "1px solid rgba(75, 124, 58, 0.4)",
-              color: "rgba(255,255,255,.85)",
-              fontSize: "13.5px",
-              lineHeight: 1.55,
-            }}
-          >
-            <p className="font-medium mb-1" style={{ color: "#A4D08E" }}>
-              Password updated
-            </p>
-            <p>You can now sign in with your new password.</p>
-            <button
-              type="button"
-              onClick={() => navigate("/login")}
-              className="mt-3 w-full py-2.5 rounded-md"
-              style={{
-                background:
-                  "linear-gradient(180deg, #A38444 0%, #8B6F32 100%)",
-                color: "#1F1D1B",
-                fontSize: "14px",
-                fontWeight: 600,
-                border: "none",
-                cursor: "pointer",
-              }}
-            >
-              Go to sign in
-            </button>
+      {success ? (
+        <AuthButton onClick={() => navigate("/login")}>Go to sign in</AuthButton>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label htmlFor="pw1" className={AUTH_LABEL}>
+              New password
+            </label>
+            <input
+              id="pw1"
+              type="password"
+              autoComplete="new-password"
+              value={pw}
+              onChange={(e) => setPw(e.target.value)}
+              required
+              autoFocus
+              disabled={submitting}
+              className={`${AUTH_INPUT} ${weak ? "border-[#9A3A2D]" : "border-[#8B7A4E]/40"}`}
+            />
+            {/* Live strength feedback + first-failing-rule message.
+                Renders nothing while the field is empty. */}
+            <PasswordStrengthMeter password={pw} />
           </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label
-                htmlFor="pw1"
-                className="block mb-1.5 uppercase tracking-wider"
-                style={{
-                  color: "rgba(255,255,255,.55)",
-                  fontSize: "11px",
-                  fontWeight: 500,
-                }}
-              >
-                New password
-              </label>
-              <input
-                id="pw1"
-                type="password"
-                value={pw}
-                onChange={(e) => setPw(e.target.value)}
-                required
-                autoFocus
-                disabled={submitting}
-                className="w-full px-3 py-2.5 rounded-md"
-                style={{
-                  background: "rgba(20, 18, 15, 0.6)",
-                  border: `1px solid ${weak ? "rgba(154, 58, 45, 0.6)" : "rgba(139, 122, 78, 0.35)"}`,
-                  color: "#F4EFE3",
-                  fontSize: "14px",
-                }}
-              />
-              {/* Live strength feedback + first-failing-rule message.
-                  Renders nothing while the field is empty. */}
-              <PasswordStrengthMeter password={pw} />
-            </div>
-            <div>
-              <label
-                htmlFor="pw2"
-                className="block mb-1.5 uppercase tracking-wider"
-                style={{
-                  color: "rgba(255,255,255,.55)",
-                  fontSize: "11px",
-                  fontWeight: 500,
-                }}
-              >
-                Confirm new password
-              </label>
-              <input
-                id="pw2"
-                type="password"
-                value={pw2}
-                onChange={(e) => setPw2(e.target.value)}
-                required
-                disabled={submitting}
-                className="w-full px-3 py-2.5 rounded-md"
-                style={{
-                  background: "rgba(20, 18, 15, 0.6)",
-                  border: `1px solid ${mismatch ? "rgba(154, 58, 45, 0.6)" : "rgba(139, 122, 78, 0.35)"}`,
-                  color: "#F4EFE3",
-                  fontSize: "14px",
-                }}
-              />
-              {mismatch && (
-                <p
-                  className="mt-1.5"
-                  style={{ color: "#E8AFA4", fontSize: "12px" }}
-                >
-                  Passwords don't match.
-                </p>
-              )}
-            </div>
-
-            {errorMsg && (
-              <div
-                className="rounded-md px-3 py-2.5"
-                style={{
-                  background: "rgba(154, 58, 45, 0.15)",
-                  border: "1px solid rgba(154, 58, 45, 0.4)",
-                  color: "#E8AFA4",
-                  fontSize: "13px",
-                }}
-              >
-                {errorMsg}
-              </div>
+          <div>
+            <label htmlFor="pw2" className={AUTH_LABEL}>
+              Confirm new password
+            </label>
+            <input
+              id="pw2"
+              type="password"
+              autoComplete="new-password"
+              value={pw2}
+              onChange={(e) => setPw2(e.target.value)}
+              required
+              disabled={submitting}
+              className={`${AUTH_INPUT} ${mismatch ? "border-[#9A3A2D]" : "border-[#8B7A4E]/40"}`}
+            />
+            {mismatch && (
+              <p className="mt-1.5 text-xs text-[#E8AFA4]">
+                Passwords don't match.
+              </p>
             )}
+          </div>
 
-            {offerNewLink && (
-              <button
-                type="button"
-                onClick={() => navigate("/forgot-password")}
-                className="w-full underline"
-                style={{ color: "#C9B97E", fontSize: "13px", background: "none", border: "none", cursor: "pointer" }}
-              >
-                Link no longer working? Use Forgot password to get a new one
-              </button>
-            )}
+          {errorMsg && (
+            <div role="alert" className="rounded-xl border border-[#9A3A2D]/40 bg-[#9A3A2D]/15 px-3 py-2.5 text-sm text-[#E8AFA4]">
+              {errorMsg}
+            </div>
+          )}
 
-            <button
-              type="submit"
-              disabled={submitting || !pw || !pw2 || !!mismatch || weak}
-              className="w-full py-2.5 rounded-md"
-              style={{
-                background:
-                  "linear-gradient(180deg, #A38444 0%, #8B6F32 100%)",
-                color: "#1F1D1B",
-                fontSize: "14px",
-                fontWeight: 600,
-                opacity:
-                  submitting || !pw || !pw2 || mismatch || weak ? 0.5 : 1,
-                cursor:
-                  submitting || !pw || !pw2 || mismatch || weak
-                    ? "not-allowed"
-                    : "pointer",
-                border: "none",
-              }}
-            >
-              {submitting ? "Saving…" : "Set password"}
-            </button>
-          </form>
-        )}
+          {offerNewLink && (
+            <AuthButton look="quiet" className="underline" onClick={() => navigate("/forgot-password")}>
+              Link no longer working? Use Forgot password to get a new one
+            </AuthButton>
+          )}
 
-        <div className="mt-6 text-center">
-          <button
-            type="button"
-            onClick={() => navigate("/login")}
-            className="hover:underline bg-transparent border-0 p-0"
-            style={{ color: "#8B7A4E", fontSize: "13px", cursor: "pointer" }}
-          >
-            ← Back to sign in
-          </button>
-        </div>
-      </div>
-    </div>
+          <AuthButton type="submit" disabled={submitting || !pw || !pw2 || !!mismatch || weak}>
+            {submitting ? "Saving…" : "Set password"}
+          </AuthButton>
+        </form>
+      )}
+
+      {!success && (
+        <AuthButton look="quiet" className="mt-2" onClick={() => navigate("/login")}>
+          Back to sign in
+        </AuthButton>
+      )}
+    </AuthTaskPage>
   );
 }

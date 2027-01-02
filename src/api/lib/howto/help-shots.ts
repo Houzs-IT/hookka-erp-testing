@@ -2274,13 +2274,6 @@ export const HELP_SHOTS: HelpShot[] = [
     "y": 254,
     "w": 1044,
     "h": 66
-   },
-   {
-    "label": "Install app",
-    "x": 217,
-    "y": 340,
-    "w": 1044,
-    "h": 66
    }
   ]
  },

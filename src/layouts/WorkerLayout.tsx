@@ -206,21 +206,7 @@ export default function WorkerLayout() {
       </header>
 
       {/* ----- Page body ----- */}
-      <main data-load-frame className="flex-1 max-w-md w-full mx-auto px-4 py-4 pb-28">
-        {newVersion && (
-          <NewVersionBar
-            inline
-            underHeader
-            words={{
-              message: t("update.ready"),
-              refresh: t("update.refresh"),
-              later: t("update.later"),
-              title: t("update.title"),
-              ask: t("update.ask"),
-              stay: t("common.cancel"),
-            }}
-          />
-        )}
+      <main data-load-frame className="flex-1 max-w-md w-full mx-auto px-4 py-4 [padding-bottom:calc(7rem+var(--update-card-h,0px))]">
         {/* PWA install card — Android one-tap install / iOS Add-to-Home hint.
             Self-hides when already installed or once dismissed. Skipped on the
             login screen (nothing to anchor an install decision to yet). */}
@@ -230,6 +216,20 @@ export default function WorkerLayout() {
         {/* A phone left open overnight starts the day with a new page: yesterday's punch and dates are gone. */}
         <Outlet key={day} />
       </main>
+
+      {newVersion && (
+        <NewVersionBar
+          place="worker"
+          words={{
+            message: t("update.ready"),
+            refresh: t("update.refresh"),
+            later: t("update.later"),
+            title: t("update.title"),
+            ask: t("update.ask"),
+            stay: t("common.cancel"),
+          }}
+        />
+      )}
 
       {/* ----- Bottom tab bar (hidden on login) ----- */}
       {/* Wei Siang 2026-06-05: Scan promoted to a permanent bottom-nav tab so

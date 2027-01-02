@@ -1,8 +1,9 @@
 // "Report message" / "Report this person" under something another person wrote,
 // and "Report this answer" under an AI answer. Plain buttons (touch and keyboard,
-// nothing on hover) that open the reasons in place: no dialog, so it works the
-// same inside a popup, a list row and a phone screen.
+// nothing on hover) that open the reasons in a sheet over the page, above any
+// popup, so it works the same inside a popup, a list row and a phone screen.
 import { useId, useState } from "react";
+import { SheetButton, TaskSheet } from "@/components/ui/task-sheet";
 import {
   MAX_REPORT_NOTE,
   REPORT_REASONS,
@@ -68,6 +69,11 @@ export function ReportContent({
     }
   }
 
+  const close = () => {
+    setAbout(null);
+    setError("");
+  };
+
   if (sent) {
     return <p role="status" className="py-1 text-[11px] text-[#3C763D]">{words.thanks}</p>;
   }
@@ -85,14 +91,15 @@ export function ReportContent({
         )}
       </div>
       {about && (
-        <fieldset className="mt-1 max-w-sm rounded-md border border-[#E2DDD8] bg-white p-3 text-left text-sm text-[#1F1D1B]">
-          <legend className="px-1 text-xs font-semibold">{about === "person" ? words.person : words.message}</legend>
-          {REPORT_REASONS.map((r) => (
-            <label key={r} className="flex min-h-[44px] sm:min-h-0 items-center gap-2 py-0.5">
-              <input type="radio" name={name} checked={reason === r} onChange={() => setReason(r)} />
-              {words.reasons[r]}
-            </label>
-          ))}
+        <TaskSheet title={about === "person" ? words.person : words.message} lead={words.to} onClose={close}>
+          <div role="radiogroup" aria-label={about === "person" ? words.person : words.message} className="mt-3">
+            {REPORT_REASONS.map((r) => (
+              <label key={r} className="flex min-h-[52px] cursor-pointer items-center gap-3 border-b border-[#E2DDD8] py-2 text-base has-[:checked]:font-semibold">
+                <input type="radio" name={name} checked={reason === r} onChange={() => setReason(r)} className="h-5 w-5 shrink-0 accent-[#6B5C32]" />
+                {words.reasons[r]}
+              </label>
+            ))}
+          </div>
           <textarea
             value={note}
             onChange={(e) => setNote(e.target.value)}
@@ -100,18 +107,14 @@ export function ReportContent({
             rows={2}
             placeholder={words.note}
             aria-label={words.note}
-            className="mt-1 w-full rounded border border-[#E2DDD8] p-2 text-base sm:text-sm"
+            className="mt-4 w-full rounded-xl border border-[#D8D2CC] bg-white p-3 text-base"
           />
-          {error && <p role="alert" className="mt-1 text-xs text-[#9A3A2D]">{error}</p>}
-          <div className="mt-2 flex gap-2">
-            <button type="button" disabled={busy} onClick={() => void submit()} className="min-h-[44px] sm:min-h-0 rounded bg-[#1F1D1B] px-3 py-1.5 text-white disabled:opacity-50">
-              {words.send}
-            </button>
-            <button type="button" disabled={busy} onClick={() => { setAbout(null); setError(""); }} className="min-h-[44px] sm:min-h-0 rounded border border-[#E2DDD8] px-3 py-1.5">
-              {words.cancel}
-            </button>
+          {error && <p role="alert" className="mt-2 text-sm text-[#9A3A2D]">{error}</p>}
+          <div className="mt-4 space-y-1">
+            <SheetButton disabled={busy} onClick={() => void submit()}>{words.send}</SheetButton>
+            <SheetButton look="quiet" disabled={busy} onClick={close}>{words.cancel}</SheetButton>
           </div>
-        </fieldset>
+        </TaskSheet>
       )}
     </div>
   );

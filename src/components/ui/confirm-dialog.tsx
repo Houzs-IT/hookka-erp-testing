@@ -34,6 +34,7 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { pushEscape } from "@/lib/escape-stack";
+import { SheetButton, TaskSheet } from "@/components/ui/task-sheet";
 
 export type ConfirmOptions = {
   // Optional heading. Defaults to "Please confirm" when omitted.
@@ -46,6 +47,8 @@ export type ConfirmOptions = {
   // `tone: "danger"` is the legacy alias for `danger: true` — either works.
   danger?: boolean;
   tone?: "default" | "danger";
+  // A notice a person reads and agrees to: drawn as a sheet with this icon in its tile.
+  sheetIcon?: ReactNode;
 };
 
 type ConfirmFn = (opts: ConfirmOptions) => Promise<boolean>;
@@ -102,7 +105,17 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   return (
     <ConfirmContext.Provider value={confirm}>
       {children}
-      {opts && (
+      {opts?.sheetIcon ? (
+        <TaskSheet title={opts.title ?? "Please confirm"} icon={opts.sheetIcon} onClose={() => settle(false)} backCloses={false}>
+          <div className="mt-3 text-[15px] leading-relaxed text-[#1F1D1B]">{opts.message}</div>
+          <div className="mt-6 space-y-1">
+            <SheetButton onClick={() => settle(true)}>{opts.confirmLabel ?? "Confirm"}</SheetButton>
+            <SheetButton look="quiet" onClick={() => settle(false)}>
+              {opts.cancelLabel ?? leaveAloneLabel(opts.title ?? opts.message)}
+            </SheetButton>
+          </div>
+        </TaskSheet>
+      ) : opts && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center">
           {/* Backdrop click = cancel (same as the Cancel button / Esc). */}
           <div

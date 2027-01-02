@@ -350,7 +350,8 @@ body[data-theme="dark"] {
 body {
   --m-tabbar-h: 64px;
   --m-tabbar-bottom: max(14px, calc(env(safe-area-inset-bottom, 0px) - 12px));
-  --m-tabbar-top: calc(var(--m-tabbar-bottom) + var(--m-tabbar-h));
+  /* --update-card-h: set while the "Update ready" card rests above the tabs (new-version-bar.tsx). */
+  --m-tabbar-top: calc(var(--m-tabbar-bottom) + var(--m-tabbar-h) + var(--update-card-h, 0px));
   --m-tabbar-side: clamp(8px, 3.6vw, 14px);
 }
 

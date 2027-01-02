@@ -1,5 +1,7 @@
 // Request account removal, on the worker's own Me screen. Sends a request to IT only.
 import { useEffect, useState } from "react";
+import { Check, Trash2 } from "lucide-react";
+import { SheetButton, TaskSheet } from "@/components/ui/task-sheet";
 import { workerFetch } from "@/layouts/WorkerLayout";
 import { useT } from "@/lib/worker-i18n";
 
@@ -35,33 +37,45 @@ export function WorkerAccountRemoval() {
     }
   }
 
-  if (sentAt) {
-    return (
-      <p role="status" className="bg-white rounded-xl p-4 border border-[#D8D2CC] text-sm">
-        {t("me.removal.sent")} {new Date(sentAt).toLocaleDateString("en-GB")}. {t("me.removal.contact")}
-      </p>
-    );
-  }
-  if (!asking) {
-    return (
-      <button type="button" onClick={() => setAsking(true)} className="w-full h-12 text-sm text-[#8A8680] underline">
-        {t("me.removal.title")}
-      </button>
-    );
-  }
+  const close = () => {
+    if (busy) return;
+    setAsking(false);
+    setFailed(false);
+  };
+
   return (
-    <div className="bg-white rounded-xl p-4 border border-[#D8D2CC] space-y-2 text-sm">
-      <p className="font-semibold">{t("me.removal.title")}</p>
-      <p>{t("me.removal.to")}</p>
-      <p>{t("me.removal.removes")}</p>
-      <p>{t("me.removal.keep")}</p>
-      {failed && <p role="alert" className="text-[#9A3A2D]">{t("me.removal.failed")}</p>}
-      <button type="button" onClick={() => void send()} disabled={busy} className="w-full h-12 rounded-lg bg-[#6B5C32] text-white font-semibold disabled:opacity-50">
-        {t("me.removal.send")}
-      </button>
-      <button type="button" onClick={() => setAsking(false)} disabled={busy} className="w-full h-11 rounded-lg border border-[#D8D2CC] font-semibold">
-        {t("me.removal.cancel")}
-      </button>
-    </div>
+    <>
+      {sentAt ? (
+        <p role="status" className="bg-white rounded-xl p-4 border border-[#D8D2CC] text-sm">
+          {t("me.removal.sent")} {new Date(sentAt).toLocaleDateString("en-GB")}. {t("me.removal.contact")}
+        </p>
+      ) : (
+        <button type="button" onClick={() => setAsking(true)} className="w-full h-12 text-sm text-[#6B655C] underline">
+          {t("me.removal.title")}
+        </button>
+      )}
+      {asking && !sentAt && (
+        <TaskSheet title={t("me.removal.title")} lead={t("me.removal.to")} icon={<Trash2 className="h-7 w-7" />} tone="danger" onClose={close}>
+          <div className="mt-4 space-y-2 rounded-2xl bg-[#F0ECE9] p-4 text-sm leading-relaxed text-[#4D4842]">
+            <p>{t("me.removal.removes")}</p>
+            <p>{t("me.removal.keep")}</p>
+          </div>
+          {failed && <p role="alert" className="mt-3 text-sm text-[#9A3A2D]">{t("me.removal.failed")}</p>}
+          <div className="mt-6 space-y-1">
+            <SheetButton look="danger" onClick={() => void send()} disabled={busy}>
+              {t("me.removal.send")}
+            </SheetButton>
+            <SheetButton look="quiet" onClick={close} disabled={busy}>
+              {t("me.removal.cancel")}
+            </SheetButton>
+          </div>
+        </TaskSheet>
+      )}
+      {asking && sentAt && (
+        <TaskSheet title={t("me.removal.sentTitle")} lead={t("me.removal.contact")} icon={<Check className="h-7 w-7" />} tone="success" onClose={close}>
+          <SheetButton className="mt-6" onClick={close}>{t("me.removal.done")}</SheetButton>
+        </TaskSheet>
+      )}
+    </>
   );
 }
