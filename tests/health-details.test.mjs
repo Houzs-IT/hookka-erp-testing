@@ -18,9 +18,14 @@ const signals = (over = {}) => ({
   scans: { waiting: 0, oldestMinutes: 0, failed24h: 0 },
   goodsLeft: 0,
   background: { at: "2027-01-02T03:58:00.000Z", failing: {} },
-  banner: { live: true, inputs: { p50: 90, p95: 300, waits: { day: "2027-01-02", waits: 1, opens: 400 }, cacheHitRatio: 0.5, fiveXX: 0, feErrCount: 0 }, status: { tone: "green", detail: "" } },
-  endpoints: [], slowTimes: slow, problems: [],
-  jobs: { mailIn: { note: note(), filesNotSaved: 0 }, chatNotices: "off", ledger: { note: note(), missing: 0 }, backup: note(undefined, { bytes: 9e8, parts: 3 }), push: "off", sister: "unused" },
+  banner: { live: true, inputs: { p50: 90, p95: 300, waits: { day: "2027-01-02", waits: 1, opens: 400 }, cacheHitRatio: 0.5, fiveXX: 2, feErrCount: 0 }, status: { tone: "green", detail: "" }, statuses: [{ status: "500", count: 2 }, { status: "404", count: 9 }] },
+  endpoints: [
+    { route: "/api/sales-orders", hits: 120, p50: 300, p95: 2600, avgDur: 500, avgDb: 250, dbPct: 50 },
+    { route: "/api/internal/warm-lists", hits: 200, p50: 900, p95: 64000, avgDur: 1000, avgDb: 100, dbPct: 10 },
+    { route: "/api/products", hits: 80, p50: 80, p95: 400, avgDur: 120, avgDb: 30, dbPct: 25 },
+  ],
+  slowTimes: slow, problems: [],
+  jobs: { mailIn: { note: note(), filesNotSaved: 0 }, chatNotices: "off", ledger: { note: note(), missing: 0 }, backup: note(undefined, { bytes: 9e8, parts: 3 }), push: "off", sister: "unused", hrmsPush: { at: "2027-01-02T03:40:00.000Z", status: "ok", summary: "sent 5: saved 2, updated 1, already there 2, rejected 0", error: null } },
   transferItems: [{ at: "2027-01-02T02:00:00.000Z", what: "An email could not be sent", where: "Mail Center", error: "SO-2612-001 to [email] for RM 1,250.00 refused", transfer: "email" }],
   ...over,
 });
@@ -36,6 +41,7 @@ const ROWS = {
   fe_stuck: [{ route: "/worker/scan", who: "worker:Invented Person", n: 1, worst: 15001, last_at: AT }],
   fe_freeze: [{ route: "/planning", started: "click", file: "mrp-a1.js", fn: "sort", answer: "/api/mrp", n: 2, worst: 4100, last_at: AT }],
   slow_sql: [{ route: "/api/customers/ACME", op: "all", snippet: "SELECT a FROM t WHERE name = 'Invented Customer' AND n > 123456", n: 5, average: 900, worst: 3500, last_at: AT }],
+  fe_perf: [{ metric: "ttfb", n: 300, average: 180, worst: 2100 }, { metric: "lcp", n: 280, average: 1200, worst: 4600 }, { metric: "fcp", n: 280, average: 700, worst: 2900 }],
 };
 const kindOf = (sql) => /blob1 = '(\w+)'/.exec(sql)[1];
 const ask = async (sql) => ({ data: ROWS[kindOf(sql)] });
@@ -53,6 +59,8 @@ const COLUMNS = {
   transfers: ["key", "label", "status", "note", "handled_by", "can_close", "open", "waiting", "oldest_waiting_min", "failed", "refused", "older", "last_good_at"],
   transfer_items: ["transfer", "what", "status", "reason", "at"],
   errors: ["kind", "place", "message", "count", "people", "last_at"],
+  status_codes: ["name", "status", "seen_by", "count", "note", "last_at"],
+  endpoints: ["endpoint", "status", "hits", "p50_ms", "p95_ms", "db_share"],
   backups: ["name", "status", "note", "last_at"],
   database: ["name", "status", "value", "note", "read_at"],
   services: ["name", "status", "value", "note", "last_at"],
@@ -100,7 +108,7 @@ test("slow pages by part of the day, failed calls, stuck pages, freezes and slow
 
 test("what could not be read is not measured, never green", async () => {
   const fail = async () => { throw new Error("no"); };
-  const s = signals({ emails: null, goodsLeft: null, dbSizeBytes: null, slowTimes: null, transferItems: undefined, jobs: { mailIn: null, chatNotices: null, ledger: null, backup: null, push: null, sister: null } });
+  const s = signals({ emails: null, goodsLeft: null, dbSizeBytes: null, slowTimes: null, transferItems: undefined, endpoints: null, banner: { live: false, reason: "AE query failed" }, jobs: { mailIn: null, chatNotices: null, ledger: null, backup: null, push: null, sister: null } });
   const { sections } = await build({ readKeys: fail, readGithub: fail, measure: fail, db: dbOf(() => { throw new Error("no"); }) }, s);
   for (const [name, x] of Object.entries(sections)) assert.notEqual(x.status, "ok", name);
   for (const name of ["transfer_items", "errors", "services", "sign_ins", "backups"]) assert.equal(sections[name].status, "not_measured", name);
@@ -109,6 +117,39 @@ test("what could not be read is not measured, never green", async () => {
   assert.equal(part.sections.errors.status, "not_measured");
   assert.match(part.sections.errors.summary, /Could not be read: slow and failed calls/);
   assert.ok(part.sections.errors.rows.length > 0);
+});
+
+test("the status codes, the whole endpoint table and the page speeds reach IT", async () => {
+  const { sections } = await build();
+  const codes = sections.status_codes;
+  assert.equal(codes.rows.find((r) => r.name === "No answer (status 0)").status, "warning");
+  assert.equal(codes.rows.find((r) => r.name === "HTTP 500" && r.seen_by === "The server").count, 2);
+  assert.equal(codes.rows.find((r) => r.name === "HTTP 200").status, "ok");
+  assert.equal(codes.status, "warning");
+  assert.match(codes.summary, /^6 failed or unanswered calls in 24 hours, by status code$/);
+  const table = sections.endpoints;
+  assert.deepEqual(table.rows.map((r) => [r.endpoint, r.status]), [
+    ["/api/internal/warm-lists (background job)", "ok"],
+    ["/api/sales-orders", "warning"],
+    ["/api/products", "ok"],
+  ], "the whole table, slowest first, and nobody waits for a background job");
+  assert.deepEqual([table.status, table.rows[1].db_share, table.rows[1].p50_ms], ["warning", "50%", 300]);
+  const speed = sections.errors.rows.filter((r) => r.kind === "Page speed");
+  assert.deepEqual(speed.map((r) => r.place), ["The page shows its content (LCP)", "The first thing on the screen (FCP)", "The server starts answering (TTFB)"]);
+  assert.match(speed[0].message, /1\.2 s on average, up to 4\.6 s, in 280 measurements/);
+  const hrms = sections.jobs.rows.find((r) => r.name === "Clock records to Houzs HRMS, every 30 minutes");
+  assert.deepEqual([hrms.status, hrms.last_at], ["ok", "2027-01-02T03:40:00.000Z"]);
+});
+
+test("status codes and the endpoint table say when they were not read", async () => {
+  const s = signals({ endpoints: null, banner: { live: true, inputs: { p50: 90, p95: 300, cacheHitRatio: 0.5, fiveXX: 0, feErrCount: 0 }, status: { tone: "green", detail: "" } } });
+  const { sections } = await build({}, s);
+  assert.equal(sections.endpoints.status, "not_measured");
+  assert.equal(sections.status_codes.status, "warning", "the pages' status-0 calls still warn; the missing source never makes it green");
+  assert.match(sections.status_codes.summary, /Could not be read: the server's answers/);
+  const gone = await build({ measure: async () => null }, s);
+  assert.equal(gone.sections.status_codes.status, "not_measured");
+  assert.equal(gone.sections.status_codes.summary, "The status codes could not be read");
 });
 
 test("not set up is said as such", async () => {

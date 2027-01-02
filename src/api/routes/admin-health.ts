@@ -2592,7 +2592,14 @@ export async function measureBannerWaits(env: unknown, db: D1Database, readSlow 
 }
 
 export async function measureHealthBanner(env: unknown, db: D1Database, readSlow?: () => Promise<SlowTimes | null>): Promise<
-  | { live: true; inputs: HealthInputs; status: ReturnType<typeof computeHealthStatus>; recent: RecentFigures | null }
+  | {
+      live: true;
+      inputs: HealthInputs;
+      status: ReturnType<typeof computeHealthStatus>;
+      recent: RecentFigures | null;
+      hourly: number[];
+      statuses: Array<{ status: string; count: number }>;
+    }
   | { live: false; reason: string }
 > {
   const e = env as { ERP_METRICS?: unknown; CF_ACCOUNT_ID?: string; AE_QUERY_TOKEN?: string };
@@ -2625,7 +2632,10 @@ export async function measureHealthBanner(env: unknown, db: D1Database, readSlow
       keysRefused: keys.refused,
       keysNoAnswer: keys.noAnswer,
     };
-    return { live: true, inputs, status: computeHealthStatus(inputs), recent };
+    // The hourly counts and the per-code statuses ride along: the IT Hub report
+    // (lib/health-hub.ts counts, lib/health-details.ts status_codes) reads them,
+    // and they were already queried for the inputs above.
+    return { live: true, inputs, status: computeHealthStatus(inputs), recent, hourly: kpis.sparkline, statuses };
   } catch (err) {
     return { live: false, reason: err instanceof Error ? err.message : String(err) };
   }

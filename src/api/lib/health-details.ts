@@ -18,7 +18,7 @@ import type { KeyProbeResult } from "../../lib/key-probe";
 import { normalise, titleForPath } from "../../lib/route-titles";
 import type { SlowTimes } from "../../lib/slow-times";
 import { auditTsNear } from "./audit-window";
-import { scrubError, TIMER_JOBS, type HubCheck, type HubHealthReport, type HubSignals } from "./health-hub";
+import { maskRoute, scrubError, SLOW_MS, TIMER_JOBS, type HubCheck, type HubHealthReport, type HubSignals } from "./health-hub";
 import type { AskMeasurements } from "./slow-times-read";
 
 export type DetailStatus = HubCheck["status"] | "not_measured";
@@ -87,11 +87,13 @@ function jobsSection(checks: Checks, s: HubSignals, readAt: string): DetailSecti
   const jobs = s.jobs;
   const mail = jobs?.mailIn && jobs.mailIn !== "off" ? jobs.mailIn.note.at : null;
   const reminder = jobs?.push && jobs.push !== "off" ? jobs.push.reminder?.at ?? null : null;
+  const hrms = jobs?.hrmsPush && jobs.hrmsPush !== "off" ? jobs.hrmsPush : null;
   const rows = [
     row("background", "Work every 5 minutes", s.background?.at ?? null),
     row("mail_in", "Bringing in email", mail),
     row("ledger", "Purchase invoices into the ledger, every night", jobs?.ledger?.note.at ?? null),
     row("phone_notices", "Clock reminders and phone notices", reminder),
+    ...(jobs?.hrmsPush !== undefined ? [row("hrms_clock_push", "Clock records to Houzs HRMS, every 30 minutes", hrms?.at ?? null)] : []),
     row("finished_goods", "Finished orders into stock"),
   ].sort((a, b) => RANKS[b.status] - RANKS[a.status]);
   const wrong = rows.filter(needsLook).length;
@@ -207,6 +209,10 @@ export type Measured = {
   /** Which of the questions got no answer, in words. */
   missing: string[];
   slowSql: { route: string; op: string; sql: string; n: number; avgMs: number; worstMs: number; at: string | null }[] | null;
+  /** The pages' own calls of 24 hours by status code; "0" = no answer ever came. null = not read. */
+  callStatuses: { status: string; count: number; at: string | null }[] | null;
+  /** How fast the pages open: LCP, FCP, TTFB and friends over 24 hours. null = not read. */
+  fePerf: { metric: string; count: number; avgMs: number; worstMs: number }[] | null;
 };
 
 const YESTERDAY = "timestamp > NOW() - INTERVAL '1' DAY";
@@ -260,7 +266,17 @@ const callSay: Say = (r) => {
 };
 
 /** How many rows of each kind are sent at most: one bad day of one kind must not push the others out. */
-const SHARE = { server: 22, screen: 18, calls: 22, stuck: 10, freezes: 10, slowPages: 18 };
+const SHARE = { perf: 6, server: 22, screen: 18, calls: 22, stuck: 10, freezes: 10, slowPages: 18 };
+
+/** The fe_perf metric names (routes/fe-rum.ts), in the order IT reads them. */
+const PERF_WORDS: Record<string, string> = {
+  lcp: "The page shows its content (LCP)",
+  fcp: "The first thing on the screen (FCP)",
+  ttfb: "The server starts answering (TTFB)",
+  longtask: "The screen blocked by code (long task)",
+  nav: "The whole page load",
+};
+const PERF_ORDER = Object.keys(PERF_WORDS);
 
 /** The pages people waited on, part of the day by part of the day, as the old page's "When is it slow" showed them. */
 export function slowPageRows(t: SlowTimes): Row[] {
@@ -293,7 +309,7 @@ export async function readMeasured(ask: AskMeasurements, slow: SlowTimes | null)
       return null;
     }
   };
-  const [server, screen, calls, stuck, freezes, sql] = await Promise.all([
+  const [server, screen, calls, stuck, freezes, sql, perf] = await Promise.all([
     read("server errors", `
       SELECT blob2 AS route, blob5 AS method, blob6 AS msg, count() AS n, MAX(timestamp) AS last_at
       FROM hookka_erp_metrics WHERE blob1 = 'req' AND blob3 LIKE '5%' AND ${YESTERDAY}
@@ -318,9 +334,41 @@ export async function readMeasured(ask: AskMeasurements, slow: SlowTimes | null)
       SELECT blob2 AS route, blob3 AS op, blob4 AS snippet, count() AS n, avg(double1) AS average, max(double1) AS worst, MAX(timestamp) AS last_at
       FROM hookka_erp_metrics WHERE blob1 = 'slow_sql' AND ${YESTERDAY}
       GROUP BY route, op, snippet ORDER BY worst DESC LIMIT 30`),
+    read("page speed", `
+      SELECT blob3 AS metric, count() AS n, avg(double1) AS average, max(double1) AS worst
+      FROM hookka_erp_metrics WHERE blob1 = 'fe_perf' AND ${YESTERDAY}
+      GROUP BY metric ORDER BY metric ASC LIMIT 20`),
   ]);
+  const perfOrder = (metric: string) => { const i = PERF_ORDER.indexOf(metric); return i < 0 ? PERF_ORDER.length : i; };
+  const fePerf = perf && perf
+    .map((r) => ({ metric: text(r.metric), count: num(r.n), avgMs: Math.round(num(r.average)), worstMs: Math.round(num(r.worst)) }))
+    .filter((p) => p.metric && p.count > 0)
+    .sort((a, b) => perfOrder(a.metric) - perfOrder(b.metric));
+  const callStatuses = calls && (() => {
+    const by = new Map<string, { status: string; count: number; at: string | null }>();
+    for (const r of calls) {
+      const status = text(r.status) || "0";
+      const x = by.get(status) ?? { status, count: 0, at: null };
+      x.count += num(r.n);
+      const at = isoOf(r.last_at);
+      if (at && (!x.at || at > x.at)) x.at = at;
+      by.set(status, x);
+    }
+    return [...by.values()].sort((a, b) => b.count - a.count);
+  })();
   const failedFirst = (a: Found, b: Found) => Number(a.kind === "Slow call") - Number(b.kind === "Slow call") || b.count - a.count;
   const lists: { rows: Row[]; max: number }[] = [
+    {
+      max: SHARE.perf,
+      rows: (fePerf ?? []).map((p) => ({
+        kind: "Page speed",
+        place: PERF_WORDS[p.metric] ?? p.metric,
+        message: `${seconds(p.avgMs)} on average, up to ${seconds(p.worstMs)}, in ${counted(p.count, "measurement")}`,
+        count: p.count,
+        people: null,
+        last_at: null,
+      })),
+    },
     { max: SHARE.server, rows: gather(server ?? [], (r) => ({ kind: "Server error", place: `${text(r.method)} ${maskPath(text(r.route))}`.trim(), message: safeText(r.msg) })).map((f) => asRow(f)) },
     { max: SHARE.screen, rows: gather(screen ?? [], (r) => ({ kind: "Screen error", place: page(r.route), message: safeText(r.msg) })).map((f) => asRow(f)) },
     { max: SHARE.calls, rows: gather(calls ?? [], callSay).sort(failedFirst).map((f) => asRow(f, true)) },
@@ -345,6 +393,8 @@ export async function readMeasured(ask: AskMeasurements, slow: SlowTimes | null)
     errorsTotal: lists.reduce((n, l) => n + l.rows.length, 0),
     missing,
     slowSql: sql && sql.map((r) => ({ route: text(r.route), op: text(r.op), sql: shapeOf(text(r.snippet)), n: num(r.n), avgMs: Math.round(num(r.average)), worstMs: Math.round(num(r.worst)), at: isoOf(r.last_at) })),
+    callStatuses,
+    fePerf,
   };
 }
 
@@ -360,6 +410,82 @@ export function errorsSection(checks: Checks, m: Measured | null, readAt: string
     readAt,
     m.errors,
     n,
+  );
+}
+
+// ── Status codes and the whole endpoint table ─────────────────────────────────
+
+/** What each code means for the person who met it; the rest read "Refused" or "Server error". */
+const STATUS_WORDS: Record<string, string> = {
+  "0": "No answer ever came: the call timed out or the connection broke off",
+  "400": "Refused: the request was not understood",
+  "401": "Refused: signed out, or the session expired",
+  "403": "Refused: no right to this",
+  "404": "Not found",
+  "409": "Refused: someone else changed it first",
+  "413": "Refused: too large",
+  "422": "Refused: the input was not accepted",
+  "429": "Refused: too many requests at once",
+};
+
+const statusWords = (status: string): string =>
+  STATUS_WORDS[status]
+  ?? (status.startsWith("5") ? "Server error" : status.startsWith("4") ? "Refused" : "Answered, but slowly (the page only reports calls over 3 seconds or failed)");
+
+/** Every 4xx/5xx of the day by its own code, and what the pages saw — including the "0" no-answer class the server never logs. */
+export function statusCodesSection(checks: Checks, s: HubSignals, m: Measured | null, readAt: string): DetailSection {
+  const light = statusOf(checks.get("speed_errors"));
+  if (light === "off") return { ...unread("Speed and error measuring is not set up on this site"), status: "off" };
+  const server = s.banner?.live ? s.banner.statuses ?? null : null;
+  const calls = m?.callStatuses ?? null;
+  if (!server && !calls) return unread("The status codes could not be read");
+  const row = (seenBy: string, status: string, count: number, lastAt: string | null): Row & { status: DetailStatus } => ({
+    name: status === "0" ? "No answer (status 0)" : `HTTP ${status}`,
+    status: status === "0" || status.startsWith("5") ? "warning" : "ok",
+    seen_by: seenBy,
+    count,
+    note: statusWords(status),
+    last_at: lastAt,
+  });
+  const rows = [
+    ...(server ?? []).map((x) => row("The server", x.status, x.count, null)),
+    ...(calls ?? []).map((x) => row("The page that called", x.status, x.count, x.at)),
+  ].sort((a, b) => RANKS[b.status] - RANKS[a.status] || num(b.count) - num(a.count));
+  const missing = [...(server ? [] : ["the server's answers"]), ...(calls ? [] : ["the pages' calls"])];
+  const bad = rows.filter((r) => r.status === "warning").reduce((n, r) => n + num(r.count), 0);
+  const all = [...rows.map((r) => r.status), ...(missing.length ? ["not_measured" as const] : [])];
+  return section(
+    all.length ? worst(all) : "ok",
+    `${bad ? counted(bad, "failed or unanswered call") : "No failed call"} in 24 hours, by status code${missing.length ? `. Could not be read: ${missing.join(", ")}` : ""}`,
+    readAt,
+    rows,
+  );
+}
+
+/** The whole speed table of the measured routes, not only the few the report's light can name. */
+export function endpointsSection(s: HubSignals, readAt: string): DetailSection {
+  if (!s.endpoints) return unread("The endpoint speeds could not be read");
+  const rows = [...s.endpoints]
+    .sort((a, b) => b.p95 - a.p95)
+    .map((r) => {
+      const job = r.route.startsWith(TIMER_JOBS);
+      return {
+        endpoint: `${maskRoute(r.route)}${job ? " (background job)" : ""}`,
+        status: (r.p95 >= SLOW_MS && !job ? "warning" : "ok") as DetailStatus,
+        hits: r.hits,
+        p50_ms: r.p50 ?? null,
+        p95_ms: r.p95,
+        db_share: typeof r.dbPct === "number" ? `${r.dbPct}%` : null,
+      };
+    });
+  const slowCount = rows.filter((r) => r.status === "warning").length;
+  return section(
+    rows.length ? worst(rows.map((r) => r.status)) : "ok",
+    rows.length
+      ? `The ${rows.length} busiest addresses of 24 hours, the whole table${slowCount ? `: ${slowCount} slow for the people waiting` : ", none slow"}`
+      : "No request in 24 hours",
+    readAt,
+    rows,
   );
 }
 
@@ -535,6 +661,8 @@ export async function buildHealthDetails(deps: DetailDeps, s: HubSignals, report
       transfers: transfersSection(checks, s, readAt),
       transfer_items: itemsSection(s, readAt),
       errors: errorsSection(checks, measured, readAt),
+      status_codes: statusCodesSection(checks, s, measured, readAt),
+      endpoints: endpointsSection(s, readAt),
       backups: backupsSection(checks, s, github, readAt),
       database: databaseSection(checks, s, measured, tables, readAt),
       services: servicesSection(keys, statusOf(banner) === "not_measured" ? null : banner?.status !== "off", readAt),
